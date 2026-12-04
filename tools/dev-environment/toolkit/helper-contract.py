@@ -11,8 +11,14 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from publication import ADDED, RETAINED, SCOPE, expected_files
+from publication import RETAINED, expected_files
 from stage import digest, read_regular, require, verify_toolkit
+
+# The import-isolation upgrade rehearsal retains the scope of the be0c135 checkpoint.
+SCOPE = {"AGENTS.md", "dev.sh", "helpers/controls.sh", "helpers/boundary.py",
+         "helpers/restore.py", "helpers/smoke.py"}
+ADDED = {"helpers/stressfrei/" + name for name in
+         ("boundary.py", "controls.py", "portal_ops.py", "restore.py", "smoke.py", "synthetic.py")}
 
 
 def module_dispatch(helpers, name):

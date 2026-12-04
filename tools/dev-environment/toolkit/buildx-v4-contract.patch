@@ -1,0 +1,8 @@
+--- a/tests/dev_environment_smoke.py
++++ b/tests/dev_environment_smoke.py
+@@ -854 +854 @@
+-           "assert not (path/'config.json').exists()"
++           "assert r['json'].loads((path/'config.json').read_text()) == {'auths': {'stressfrei.invalid': {}}}"
+@@ -864 +864 @@
+-          (None, False, fixture.endpoint), "credential-free package builder readback")
++          ("fixture-team", True, fixture.endpoint), "credential-free package builder readback")

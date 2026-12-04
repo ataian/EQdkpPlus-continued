@@ -205,7 +205,7 @@
       ],
       "read_only": true,
       "tmpfs": [
-        "/run",
+        "/run/mysqld:mode=0700",
         "/tmp"
       ],
       "logging": {

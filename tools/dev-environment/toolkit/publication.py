@@ -10,14 +10,10 @@ import sys
 
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
-SCOPE = {"AGENTS.md", "dev.sh", "helpers/controls.sh", "helpers/boundary.py",
-         "helpers/restore.py", "helpers/smoke.py"}
-ADDED = {"helpers/stressfrei/" + name for name in
-         ("boundary.py", "controls.py", "portal_ops.py", "restore.py", "smoke.py", "synthetic.py")}
+SCOPE = {"AGENTS.md", "compose.yaml", "helpers/dev-runner.py", "helpers/stressfrei/portal_ops.py"}
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "1baae353817e9856489b25220a28528a8b6cd094"
-CHECKPOINT_SCOPE = {"AGENTS.md", "helpers/operator.py", "helpers/dev-runner.py"}
-CHECKPOINT_SHA = "70b514a7d04a613aeb9fbf0dbc064c5ff35062d06a38ab675c77b3141f632fc7"
+CHECKPOINT = "be0c135e0eaa31bed0be29ca9bc3799d1bdf55ba"
+CHECKPOINT_SHA = "952e11ccb2b0c35988856dd9ba164a93bee44d9734437f0586bcfba7e73b9603"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -58,7 +54,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True)
+    verify_toolkit(toolkit, corrected=True, v4=True)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -91,19 +87,18 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
     missing = expected.keys() - current_files.keys()
 
     if verb == "capture":
-        require(changed == SCOPE and missing == ADDED
+        require(changed == SCOPE and not missing
                 and all(current_files[name][1] == expected[name][1] for name in SCOPE),
                 "installer replacement scope differs")
-        previous = current_files | {"helpers/operator.py": read_regular(target / "helpers/operator.py")}
-        require(scope_hash(previous, CHECKPOINT_SCOPE) == CHECKPOINT_SHA,
-                "installed checkpoint differs from the approved E1 scope")
+        require(scope_hash(current_files, SCOPE) == CHECKPOINT_SHA,
+                "installed checkpoint differs from the approved replacement scope")
         record.mkdir(mode=0o700)
         rollback = record / "rollback-render"
-        (rollback / "helpers").mkdir(parents=True)
+        (rollback / "helpers/stressfrei").mkdir(parents=True)
         (rollback / "dev.json").write_bytes(source_config)
         for name in sorted(SCOPE):
             payload, mode = current_files[name]
-            path = record / "previous-dev.sh" if name == "dev.sh" else rollback / name
+            path = record / "previous-dev-runner.py" if name == "helpers/dev-runner.py" else rollback / name
             path.write_bytes(payload)
             path.chmod(mode)
         write_json(record / "approved-before.json", {"files": {name: digest(current_files[name][0]) for name in sorted(SCOPE)}})
@@ -114,7 +109,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
         require(not changed and not missing, "installed bytes or modes differ from the approved render and corrected toolkit")
         require(json.loads(read_regular(record / "identity.json")[0]) == identity,
                 "candidate or opaque installed configuration changed across publication")
-        print(f"Installed replacement and addition scope SHA-256 {scope_hash(current_files, SCOPE | ADDED)}")
+        print(f"Installed replacement scope SHA-256 {scope_hash(current_files, SCOPE)}")
         print("Installed launcher, unchanged configuration and resolving guide pointer verified")
     else:
         raise ValueError("expected capture or readback")

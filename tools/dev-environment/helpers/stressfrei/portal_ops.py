@@ -471,35 +471,86 @@ def observe_failed_import(bound):
     print("Synthetic failed import remained unavailable")
 
 
-def teardown(bound):
-    require(not READY.exists(), "close the portal before teardown")
-    resources = bound.resources()
-    require(not any(item["State"]["Running"] for item in resources.values()), "stop owned services first")
-    require(PRIVATE.joinpath("db").resolve() == PRIVATE / "db", "database state path changed")
-    bound.dc("run", "--rm", "--no-deps", "--pull", "never", "-T", "--user", "0:0",
-             "--entrypoint", "/bin/sh", "db", "-ec",
-             "find /var/lib/mysql -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +")
-    bound.dc("down", "--timeout", "10")
+def require_no_listener():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.settimeout(2)
+        require(listener.connect_ex(("127.0.0.1", 18083)) != 0, "a listener remains")
+
+
+def verify_private_mounts():
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        field = line.split()[4]
+        mount = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), field))
+        require(not mount.is_relative_to(PRIVATE) and not mount.is_relative_to(CACHE),
+                "unexpected private host mount")
+
+
+def clear_mapped_data(bound, path, target, image):
+    require(path.is_dir() and path.resolve() == path, "owned data bind changed")
+    # Container root maps to the launcher. Return the empty bind root to that owner.
+    program = 'find "$1" -xdev -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; chown 0:0 "$1"; chmod 0700 "$1"'
+    bound.docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                 "--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges:true", "--log-driver", "none",
+                 "--label", f"com.docker.compose.project={MODEL}", "--user", "0:0",
+                 "--mount", f"type=bind,source={path},target={target},bind-recursive=disabled",
+                 "--entrypoint", "/bin/sh", image, "-ec", program, "cleanup", target)
+    observed = path.stat()
+    require(observed.st_uid == os.geteuid() and stat.S_IMODE(observed.st_mode) == 0o700
+            and not any(path.iterdir()), "owned data bind is not empty and accessible after cleanup")
+
+
+def require_no_owned_resources(bound):
     require(not bound.resources() and not bound.docker("network", "ls", "-q", "--filter",
             f"label=com.docker.compose.project={MODEL}").strip(), "owned engine resources remain")
+
+
+def remove_owned_state():
+    require_no_listener()
+    shutil.rmtree(PRIVATE)
+    shutil.rmtree(CACHE)
+    require_no_listener()
+    print("Owned project state and listener absent")
+
+
+def teardown(bound):
+    require(not READY.exists(), "close the portal before teardown")
+    require(not any(item["State"]["Running"] for item in bound.resources().values()), "stop owned services first")
+    require_no_listener()
+    verify_private_mounts()
     if (CACHE / "archive-opened").is_file():
         with os.fdopen(os.open(ARCHIVE, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive_stream:
             digest = hashlib.sha256()
             for chunk in iter(lambda: archive_stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         require(digest.hexdigest() == ARCHIVE_HASH, "original archive checksum changed")
-    require(not os.path.ismount(PRIVATE) and not any(os.path.ismount(path) for path in PRIVATE.rglob("*")
-                if not path.is_symlink()), "unexpected private host mount")
-    shutil.rmtree(PRIVATE)
-    shutil.rmtree(CACHE)
-    try:
-        connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=2)
-        connection.connect()
-    except OSError:
-        print("Owned project state and listener absent")
-    else:
-        connection.close()
-        raise Rejected("a listener remains")
+    clear_mapped_data(bound, PRIVATE / "db", "/var/lib/mysql", DB_IMAGE)
+    data = PRIVATE / "web/data"
+    if data.exists() or data.is_symlink():
+        clear_mapped_data(bound, data, "/owned-data", PORTAL_IMAGE)
+    bound.dc("down", "--timeout", "10")
+    require_no_owned_resources(bound)
+    remove_owned_state()
+
+
+def teardown_synthetic_remainder(bound, identities):
+    require(len(identities) == 3, "expected the approved state, datadir and cache identities")
+    db = PRIVATE / "db"
+    for path, identity in zip((PRIVATE, db, CACHE), identities):
+        require(path.is_dir() and path.resolve() == path, "retained state path changed")
+        observed = path.stat()
+        require(identity == f"{observed.st_dev}:{observed.st_ino}" and stat.S_IMODE(observed.st_mode) == 0o700,
+                "retained state identity or mode changed")
+    require(PRIVATE.stat().st_uid == CACHE.stat().st_uid == os.geteuid(), "retained state ownership changed")
+    require(set(PRIVATE.iterdir()) == {db} and set(CACHE.iterdir()) == {CACHE / "mode"},
+            "expected only the verified synthetic cleanup remainder")
+    mode = CACHE / "mode"
+    require(mode.is_file() and mode.resolve() == mode and mode.read_text() == "synthetic\n",
+            "retained state is outside the synthetic cleanup scope")
+    require_no_owned_resources(bound)
+    require_no_listener()
+    verify_private_mounts()
+    clear_mapped_data(bound, db, "/var/lib/mysql", DB_IMAGE)
+    remove_owned_state()
 
 
 def main(action, operands):
@@ -521,6 +572,9 @@ def main(action, operands):
         require(not operands, "unexpected operator arguments")
         build_images()
         return
+    if action == "teardown-synthetic-remainder":
+        teardown_synthetic_remainder(Bound(), operands)
+        return
     require_owned()
     if action == "fixture":
         case, = operands
@@ -533,6 +587,17 @@ def main(action, operands):
     bound = Bound()
     if action == "readback":
         bound.readback()
+    elif action == "synthetic-start-readback":
+        require((CACHE / "mode").read_text() == "synthetic\n" and not READY.exists()
+                and not (CACHE / "archive-opened").exists(), "startup readback requires closed synthetic state")
+        db = bound.resources().get("db")
+        require(db is not None, "no owned DB container for startup readback")
+        state = db["State"]
+        health = state.get("Health", {}).get("Status", "none")
+        require(health in {"none", "starting", "healthy", "unhealthy"}, "unknown DB health state")
+        require(type(state["ExitCode"]) is int and type(state["OOMKilled"]) is bool,
+                "unexpected DB process state")
+        print(f"DB exit {state['ExitCode']}; health {health}; OOM killed {state['OOMKilled']}")
     elif action == "before-start":
         bound.inspect_model()
         require(not READY.exists() and not any(item["State"]["Running"] for item in bound.resources().values()),
