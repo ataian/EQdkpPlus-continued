@@ -19,6 +19,25 @@ erste Commit ist der Stand, der am 2026-12-04 auf dem Produktivserver lag.
 `eqdkp10_`. Ziel ist PHP 8.3; die bekannten harten Brüche stehen in `libraries/icalcreator`,
 `libraries/diff/engine.php` und `libraries/phpseclib`.
 
+## Was der Baum enthält
+
+Nur das, was die Instanz tatsächlich ausliefert:
+
+- `templates/eqdkp_bfa` (aktiver Style 16) sowie `templates/base_template` und
+  `templates/maintenance` als Framework-Bestandteile
+- sechs aktive Plugins: `boardpns`, `epgpimport`, `guildrequest`, `mediacenter`,
+  `raidlogimport`, `shoutbox`
+- neun Portalmodule, die in den Layouts platziert sind: `articleslider`, `birthday`, `lastraids`,
+  `latestposts`, `menu`, `mybars`, `nextevents`, `whoisonline`, `wowprogress`
+- `smf-themes/StressfreiV4` (Gäste- und Mitglieder-Theme des Forums)
+
+## `archived/` — stillgelegt, nicht gelöscht
+
+Acht ungenutzte EQdkp-Styles, sechs ungenutzte SMF-Themes, das deaktivierte Plugin
+`localitembase` und vier nicht platzierte Portalmodule liegen unter [archived/](archived/README.md)
+in ihrer alten relativen Struktur. Zurückholen mit einem `git mv`, Einzelheiten in der dortigen
+README.
+
 ## Lizenz
 
 AGPL-3.0, Copyright (C) 2006–2021 EQdkp-Plus Developer Team. Der vollständige Lizenztext steht im
