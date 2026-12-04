@@ -1,0 +1,87 @@
+{
+  "cache_dir": "@PROJECT@/.local/dev-cache",
+  "checkouts": {
+    "portal": {
+      "host_path": "@CHECKOUT@",
+      "mount": "/workspace"
+    }
+  },
+  "commands": {
+    "check": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "/bin/sh",
+          "/opt/project-dev/check.sh"
+        ]
+      }
+    ],
+    "restore": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "timeout",
+          "240",
+          "python3",
+          "-B",
+          "/opt/project-dev/restore.py",
+          "import"
+        ]
+      }
+    ],
+    "verify-restore": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "timeout",
+          "240",
+          "python3",
+          "-B",
+          "/opt/project-dev/restore.py",
+          "compare"
+        ]
+      }
+    ],
+    "check-controls": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "/bin/sh",
+          "/opt/project-dev/controls.sh"
+        ]
+      }
+    ],
+    "test": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "timeout",
+          "30",
+          "python3",
+          "-B",
+          "/opt/project-dev/smoke.py"
+        ]
+      }
+    ],
+    "isolation-probe": [
+      {
+        "checkout": "portal",
+        "workdir": ".",
+        "argv": [
+          "python3",
+          "-B",
+          "/opt/project-dev/boundary.py",
+          "tools"
+        ]
+      }
+    ]
+  },
+  "services": [
+    "portal"
+  ]
+}

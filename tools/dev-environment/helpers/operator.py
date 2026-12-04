@@ -1,0 +1,575 @@
+"""Operate only the published Phase 1 model and its current private state."""
+
+import gzip
+import hashlib
+import http.client
+import json
+import os
+import re
+import runpy
+import secrets
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
+from restore import ARCHIVE_HASH, DATABASE, Rejected, require
+from synthetic import make
+
+INSTALL = Path(__file__).resolve().parents[1]
+PROJECT = INSTALL.parent
+CHECKOUT = PROJECT / "src/portal"
+PRIVATE = PROJECT / ".local/portal-state"
+CACHE = PROJECT / ".local/dev-cache/stressfrei-phase1"
+SYNTHETIC_PROOF = CACHE.with_name("stressfrei-phase1-synthetic-verified")
+CANDIDATE = "@CANDIDATE@"
+MODEL = "@MODEL_ID@"
+PORTAL_IMAGE = "@PORTAL_IMAGE@"
+DB_IMAGE = "mariadb:10.11"
+DATA_FOLDER = "@DATA_FOLDER@"
+ARCHIVE = PROJECT / "database/stressfreisql6_2026-12-04_150830.sql.gz"
+READY = PRIVATE / "web/.phase1-ready"
+
+
+def run(argv, *, data=None, timeout=60, expected=0):
+    result = subprocess.run(argv, input=data, capture_output=True, timeout=timeout)
+    require(result.returncode == expected, "required command failed")
+    return result.stdout
+
+
+def git(*args):
+    return run(["git", "-C", CHECKOUT, *args])
+
+
+def require_candidate():
+    require(INSTALL == PROJECT / "dev" and CHECKOUT.resolve() == CHECKOUT, "wrong project installation")
+    require(git("rev-parse", "HEAD").strip() == CANDIDATE.encode(), "wrong candidate revision")
+    require(not git("status", "--porcelain", "--untracked-files=all"), "checkout has local input")
+    for name in ("config.php", "data", "news"):
+        path = CHECKOUT / name
+        require(not path.exists() and not path.is_symlink(), "private or ignored checkout input exists")
+    require(PRIVATE.parent.resolve() == PRIVATE.parent and CACHE.parent.resolve() == CACHE.parent,
+            "private state parent changed")
+
+
+def write(path, text, mode=0o600):
+    with path.open("x") as stream:
+        stream.write(text)
+    path.chmod(mode)
+
+
+def prepare(mode):
+    require(mode in {"real", "synthetic"}, "unsupported state scope")
+    if mode == "real":
+        require(SYNTHETIC_PROOF.is_file() and SYNTHETIC_PROOF.read_text().strip() == CANDIDATE,
+                "synthetic isolation and teardown evidence required")
+    require(not PRIVATE.exists() and not CACHE.exists(), "an owned state directory already exists")
+    # These directories are private even when individual files need a mapped container reader.
+    PRIVATE.mkdir(mode=0o700)
+    CACHE.mkdir(mode=0o700)
+    write(PRIVATE / "owner", CANDIDATE + "\n" + MODEL + "\n")
+    for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("web", 0o755)):
+        (PRIVATE / name).mkdir(mode=mode_bits)
+    web = PRIVATE / "web"
+    tmp = web / "data" / DATA_FOLDER / "tmp"
+    tmp.mkdir(parents=True)
+    tmp.chmod(0o555)
+    (web / "data" / DATA_FOLDER / "eqdkp/templates").mkdir(parents=True)
+    for entry in git("ls-tree", "-r", "-z", CANDIDATE).split(b"\0"):
+        if not entry:
+            continue
+        attributes, name = entry.split(b"\t", 1)
+        relative = Path(os.fsdecode(name))
+        if relative.parts[0] in {"archived", "smf-themes", "install", "tools", "data", "news"}:
+            continue
+        require(attributes.split()[0] in {b"100644", b"100755"}, "unsupported checkout entry")
+        if relative.name.startswith(".") or relative.name in {"config.php", "cronjob.php"}:
+            continue
+        target = web / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(Path("/workspace") / relative)
+    credentials = PRIVATE / "credentials"
+    for filename, user in (("root", "root"), ("import", "portal_import"), ("app", "portal_app")):
+        password = secrets.token_hex(32)
+        write(credentials / (filename + ".cnf"), f"[client]\nuser={user}\npassword={password}\n", 0o444)
+        if user == "root":
+            write(credentials / "root", password + "\n", 0o444)
+    template = (INSTALL / "helpers/instance.php.in").read_text()
+    write(web / "config.php", template.replace("@FRESH_KEY@", secrets.token_hex(16)), 0o444)
+    write(CACHE / "mode", mode + "\n")
+    print("Private target prepared")
+
+
+def require_owned():
+    for path in (PRIVATE, CACHE):
+        info = path.stat()
+        require(path.resolve() == path and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
+                "private state ownership changed")
+    require((PRIVATE / "owner").read_text() == CANDIDATE + "\n" + MODEL + "\n", "wrong owned state")
+
+
+class Bound:
+    def __init__(self):
+        runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
+        config = json.loads((INSTALL / "dev.json").read_text())
+        self.engine = runner["Engine"](config["engine"])
+        self.compose = runner["compose_command"](self.engine, MODEL, INSTALL / "compose.yaml")
+        self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0"}
+        require(self.engine.rootless, "expected the approved rootless binding")
+
+    def docker(self, *args, data=None, timeout=30, expected=0):
+        self.engine.verify()
+        return run([*self.engine.command, *args], data=data, timeout=timeout, expected=expected)
+
+    def dc(self, *args, data=None, timeout=60, expected=0):
+        self.engine.verify()
+        result = subprocess.run([*self.compose, *args], input=data, capture_output=True,
+                                env=self.env, timeout=timeout)
+        require(result.returncode == expected, "bound Compose command failed")
+        return result.stdout
+
+    def sql(self, sql):
+        return self.dc("exec", "-T", "db", "mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
+                       "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
+                       "--raw", "--skip-reconnect", data=sql.encode(), timeout=40).decode().splitlines()
+
+    def resources(self):
+        names = self.docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={MODEL}").splitlines()
+        if not names:
+            return {}
+        resources = json.loads(self.docker("inspect", *[name.decode() for name in names]))
+        result = {}
+        for item in resources:
+            labels = item["Config"]["Labels"]
+            name = labels.get("com.docker.compose.service")
+            require(labels.get("com.docker.compose.project") == MODEL and name in {"portal", "db"}
+                    and name not in result, "unexpected container in project scope")
+            require(labels.get("com.docker.compose.project.config_files") == str(INSTALL / "compose.yaml"),
+                    "container belongs to another model")
+            result[name] = item
+        return result
+
+    def inspect_model(self):
+        model = json.loads(self.dc("config", "--format", "json"))
+        require(set(model["services"]) == {"portal", "db", "tools"}
+                and set(model["networks"]) == {"runtime"} and not model.get("volumes"),
+                "unexpected resolved model")
+        require(model["networks"]["runtime"].get("internal") is True
+                and all(set(x["networks"]) == {"runtime"} and x.get("pull_policy") == "never"
+                        and x.get("dns") == ["127.0.0.1"] and x.get("read_only") is True
+                        and not any(x.get(key) for key in ("privileged", "cap_add", "network_mode", "pid", "build"))
+                        for x in model["services"].values()), "invalid runtime network or image policy")
+        portal, db, tools = (model["services"][name] for name in ("portal", "db", "tools"))
+        require(portal["image"] == tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
+                and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
+                and not tools.get("ports") and not db.get("ports"), "unexpected service image, dependency or port")
+        for service in (portal, db, tools):
+            for mount in service.get("volumes", []):
+                source = Path(mount["source"])
+                require(mount["type"] == "bind" and mount.get("bind", {}).get("create_host_path", False) is False
+                        and source.resolve(strict=True) == source
+                        and (source == CHECKOUT or source.is_relative_to(INSTALL / "helpers")
+                             or source.is_relative_to(PRIVATE) or source == CACHE.parent),
+                        "unexpected host mount source")
+        for tag in {PORTAL_IMAGE, DB_IMAGE}:
+            image, = json.loads(self.docker("image", "inspect", tag))
+            require(re.fullmatch(r"sha256:[a-f0-9]{64}", image["Id"]), "image pre-acquisition did not verify")
+        return model
+
+    def readback(self):
+        model = self.inspect_model()
+        resources = self.resources()
+        require(set(resources) == {"portal", "db"}, "expected portal and db")
+        network = model["networks"]["runtime"]["name"]
+        network_info, = json.loads(self.docker("network", "inspect", network))
+        require(network_info["Internal"] and network_info["Driver"] == "bridge"
+                and network_info["Labels"].get("com.docker.compose.project") == MODEL
+                and set(network_info["Containers"]) == {i["Id"] for i in resources.values()},
+                "unexpected runtime network membership")
+        for name, item in resources.items():
+            service = model["services"][name]
+            host = item["HostConfig"]
+            require(item["State"]["Running"] and host["ReadonlyRootfs"] and not host["Privileged"]
+                    and not host.get("CapAdd") and not host.get("PidMode") and host.get("IpcMode") != "host"
+                    and host.get("Dns") == ["127.0.0.1"] and host["LogConfig"]["Type"] == "none"
+                    and "no-new-privileges:true" in host.get("SecurityOpt", [])
+                    and set(item["NetworkSettings"]["Networks"]) == {network},
+                    "unexpected live process or isolation settings")
+            expected = {bind["target"]: (bind["source"], not bind.get("read_only", False))
+                        for bind in service["volumes"]}
+            for secret in service["secrets"]:
+                key = secret["source"]
+                expected["/run/secrets/" + key] = (model["secrets"][key]["file"], False)
+            live = {mount["Destination"]: (mount["Source"], mount["RW"])
+                    for mount in item["Mounts"] if mount["Type"] != "tmpfs"}
+            require(live == expected, "live mount differs from the resolved model")
+            tag = service["image"]
+            image, = json.loads(self.docker("image", "inspect", tag))
+            require(item["Image"] == image["Id"], "running image differs from the acquired image")
+            print(f"{name} image {image['Id']}")
+            for digest in image.get("RepoDigests") or ():
+                print(f"{name} registry digest {digest}")
+            ports = {key: value for key, value in item["NetworkSettings"]["Ports"].items() if value}
+            require(ports == ({"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18083"}]}
+                              if name == "portal" else {}), "unexpected live listener binding")
+        require(resources["db"]["State"]["Health"]["Status"] == "healthy", "database readiness failed")
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                boundary()
+                break
+            except OSError:
+                require(time.monotonic() < deadline, "loopback listener readiness timed out")
+                time.sleep(1)
+
+
+def boundary():
+    for path, expected in (("/__phase1_boundary", {200}), ("/config.php", {403, 404}),
+                           ("/.git/config", {403, 404}), ("/install/index.php", {403, 404}),
+                           ("/cronjob.php", {403, 404})):
+        connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            require(response.status in expected and response.getheader("Location") is None,
+                    "loopback boundary response failed")
+            body = response.read(4097)
+            require(body == b"phase1-boundary\n" if expected == {200} else
+                    len(body) <= 4096 and b"<?php" not in body and b"portal_app" not in body,
+                    "unexpected protected response")
+        finally:
+            connection.close()
+    interfaces = json.loads(run(["ip", "-j", "-4", "address", "show"]))
+    nonloopback = [address["local"] for interface in interfaces if interface["ifname"] != "lo"
+                   for address in interface["addr_info"] if address["scope"] != "host"]
+    require(nonloopback, "no local non-loopback address for the listener control")
+    for address in nonloopback:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+            client.settimeout(2)
+            try:
+                reachable = client.connect_ex((address, 18083)) == 0
+            except TimeoutError:
+                reachable = False
+            require(not reachable, "non-loopback connection succeeded")
+
+
+def binding_negative():
+    runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
+    binding = json.loads((INSTALL / "dev.json").read_text())["engine"]
+    runner["Engine"](binding)
+    control = binding | {"daemon_id": "phase1-deliberate-mismatch-" + secrets.token_hex(16)}
+    try:
+        runner["Engine"](control)
+    except ValueError as error:
+        require(str(error) == "engine daemon identity or rootless type changed", "unexpected mismatch control result")
+        print("Wrong expected daemon ID rejected before Compose")
+        return
+    raise Rejected("wrong expected daemon ID accepted")
+
+
+def isolation(bound):
+    require((CACHE / "mode").read_text().strip() == "synthetic" and not READY.exists(),
+            "canary requires the closed synthetic target")
+    bound.readback()
+    connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
+    try:
+        connection.request("GET", "/index.php?a=1")
+        require(connection.getresponse().status in {403, 404}, "unreleased article route was accessible")
+    finally:
+        connection.close()
+    name = MODEL + "-canary-" + secrets.token_hex(8)
+    label = "org.stressfrei.phase1.canary=" + name
+    network = bound.docker("network", "create", "--internal", "--label", label, name).decode().strip()
+    canary = ""
+    probe_file = CACHE / "canary-ip"
+    helper = ("--mount", f"type=bind,source={INSTALL / 'helpers'},target=/opt/project-dev,readonly")
+    flags = ("--network", network, "--pull", "never", "--read-only", "--cap-drop", "ALL",
+             "--security-opt", "no-new-privileges:true", "--log-driver", "none", "--label", label)
+    script = "/opt/project-dev/boundary.py"
+    try:
+        canary = bound.docker("run", "-d", *flags, *helper, PORTAL_IMAGE, "python3", "-B", script, "serve").decode().strip()
+        resource, = json.loads(bound.docker("inspect", canary))
+        require(resource["Config"]["Labels"]["org.stressfrei.phase1.canary"] == name, "wrong canary owner")
+        address = resource["NetworkSettings"]["Networks"][name]["IPAddress"]
+        require(re.fullmatch(r"[0-9.]+", address), "canary address unavailable")
+        canary_client = ("run", "--rm", *flags, *helper, PORTAL_IMAGE, "python3", "-B", script)
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                initial = json.loads(bound.docker(*canary_client, "counts", address))
+                break
+            except Rejected:
+                require(time.monotonic() < deadline, "synthetic canary readiness timed out")
+                time.sleep(1)
+        require(initial == [0, 0], "canary received unexpected traffic")
+        bound.docker(*canary_client, "probe", address, "reachable")
+        db_client = ("run", "--rm", *flags, "--tmpfs", "/var/lib/mysql",
+                     "--entrypoint", "/bin/bash", DB_IMAGE)
+        dns_query = "".join(f"\\0{byte:03o}" for byte in DNS_QUERY)
+        tcp = ('timeout 2 /bin/bash -c \'exec 3<>/dev/tcp/$1/$2\' phase1 "$1" "$2"')
+        dns = ('exec 3<>/dev/udp/$1/$2 || exit 1; printf "%b" "$3" >&3 || exit 1; '
+               'IFS= read -r -t 2 -n 1 -u 3 first && test "$first" = b')
+        for probe, port in ((tcp, TCP_PORT), (dns, DNS_PORT)):
+            bound.docker(*db_client, "-c", probe, "phase1", address, str(port), dns_query)
+        baseline = json.loads(bound.docker(*canary_client, "counts", address))
+        require(baseline == [2, 2], "synthetic canary positive controls did not verify")
+        bound.dc("exec", "-T", "portal", "python3", "-B", script, "probe", address, "blocked")
+        for probe, port in ((tcp, TCP_PORT), (dns, DNS_PORT)):
+            bound.dc("exec", "-T", "db", "/bin/bash", "-c", "! ( " + probe + " )", "phase1",
+                     address, str(port), dns_query)
+        write(probe_file, address)
+        run([INSTALL / "dev.sh", "isolation-probe"], timeout=45)
+        require(json.loads(bound.docker(*canary_client, "counts", address)) == baseline,
+                "synthetic canary observed a connection or DNS probe")
+        write(CACHE / "canary-complete", CANDIDATE)
+        print("Synthetic TCP and DNS controls verified")
+    finally:
+        probe_file.unlink(missing_ok=True)
+        if canary:
+            bound.docker("rm", "-f", canary)
+        bound.docker("network", "rm", network)
+
+
+def fixture(case):
+    require((CACHE / "mode").read_text().strip() == "synthetic", "fixture requires synthetic state")
+    compressed = gzip.compress(make(case, CHECKOUT).encode(), mtime=0)
+    with (PRIVATE / "synthetic.sql.gz").open("xb") as stream:
+        stream.write(compressed)
+    (PRIVATE / "synthetic.sql.gz").chmod(0o600)
+    digest = "0" * 64 if case == "bad-hash" else hashlib.sha256(compressed).hexdigest()
+    write(CACHE / "synthetic-sha256", digest)
+    write(CACHE / "synthetic-case", case)
+    print("Synthetic fixture prepared")
+
+
+def settings():
+    return {
+        "server_path": "/", "debug": "0", "auth_method": "db", "cmsbridge_active": "0",
+        "lib_email_method": "mail", "lib_email_sendmail_path": "/bin/false",
+        "sp_facebook_share": "0", "sp_twitter_share": "0", "sp_whatsapp_share": "0",
+        "sp_facebook_like": "0", "sp_opengraph_tags": "0", "session_last_cleanup": "2147483647",
+        "data_folder": DATA_FOLDER, "cookie_name": "stressfrei_phase1",
+    }
+
+
+def safe_state(bound):
+    config = settings()
+    clauses = " OR ".join(f"(config_name='{key}' AND BINARY config_value='{value}')" for key, value in config.items())
+    valid = bound.sql(
+        f"SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND ({clauses}); "
+        "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='pdc' AND config_name='mode' AND config_value='none'; "
+        "SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE active<>0 OR extern<>0 OR ajax<>0; "
+        "SELECT COUNT(*) FROM mysql.user WHERE User='portal_import'; "
+        "SELECT @@global.event_scheduler,@@global.general_log,@@global.slow_query_log,@@global.local_infile;"
+    )
+    require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    installed = INSTALL / "helpers/portal.ini"
+    expected = hashlib.sha256(installed.read_bytes()).hexdigest().encode()
+    live = bound.dc("exec", "-T", "portal", "sha256sum", "/usr/local/etc/php/conf.d/zz-phase1.ini").split()
+    require(live and live[0] == expected, "PHP runtime settings bind differs")
+    bound.dc("exec", "-T", "portal", "/bin/sh", "-ec",
+             "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
+
+
+def activate(bound):
+    require((CACHE / "comparison-complete").is_file() and not READY.exists(), "restore comparison is required")
+    bound.readback()
+    require(bound.sql("SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
+                      "config_name='plus_version' AND config_value='2.3.39.0'; "
+                      "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
+                      "config_name='pk_maintenance_mode' AND config_value NOT IN ('','0');") == ["1", "0"],
+            "application version or maintenance state requires review")
+    cron = [path.name.removesuffix("_crontask.class.php")
+            for path in (CHECKOUT / "core/cronjobs").glob("*_crontask.class.php")]
+    require(cron and all(re.fullmatch(r"[a-z0-9_]+", name) for name in cron), "unknown system cron task")
+    selected = ",".join(f"'{name}'" for name in sorted(cron))
+    require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE id IN ({selected});") == [str(len(cron))],
+            "a system task could register itself during the first request")
+    values = ", ".join(f"('{key}','core','{value}')" for key, value in settings().items()) + ",('mode','pdc','none')"
+    bound.sql(
+        "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
+        "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
+        " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
+        "GRANT INSERT, UPDATE, DELETE ON portaldev.eqdkp10_sessions TO 'portal_app'@'%'; "
+        "DROP USER 'portal_import'@'%';"
+    )
+    safe_state(bound)
+    write(CACHE / "safe-settings-complete", CANDIDATE)
+    write(READY, CANDIDATE, 0o444)
+    print("Safe portal configuration verified")
+
+
+def source_path():
+    mode = (CACHE / "mode").read_text().strip()
+    if mode == "synthetic":
+        return PRIVATE / "synthetic.sql.gz"
+    require(mode == "real" and (CACHE / "isolation-approved").is_file(), "isolation checkpoint is required")
+    require(ARCHIVE.parent.resolve() == PROJECT / "database", "archive source directory changed")
+    return ARCHIVE
+
+
+def launch_restore(verb):
+    source = source_path()
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        observed = os.fstat(stream.fileno())
+        require(stat.S_ISREG(observed.st_mode) and stat.S_IMODE(observed.st_mode) == 0o600,
+                "archive file type or mode changed")
+        if source == ARCHIVE and not (CACHE / "archive-opened").exists():
+            write(CACHE / "archive-opened", CANDIDATE)
+        result = subprocess.run([INSTALL / "dev.sh", verb], cwd=CHECKOUT, stdin=stream, timeout=260)
+    require(result.returncode == 0, "launcher restore gate failed")
+
+
+def observe_smoke(bound):
+    require(READY.is_file() and (CACHE / "safe-settings-complete").is_file(), "portal is not released")
+    safe_state(bound)
+    probe = "SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) FROM eqdkp10_cronjobs ORDER BY id;"
+    before = bound.sql(probe)
+    require(before, "cron readback is empty")
+    result = subprocess.run([INSTALL / "dev.sh", "test"], cwd=CHECKOUT, timeout=40)
+    require(result.returncode == 0, "launcher smoke gate failed")
+    require(bound.sql(probe) == before, "cron execution state changed")
+    if (CACHE / "mode").read_text().strip() == "synthetic":
+        require(bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE next_run=1 AND last_run=0;") ==
+                bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs;"), "synthetic due job changed")
+    safe_state(bound)
+    print("Cron state unchanged across the normal GET")
+
+
+def observe_failed_import(bound):
+    case = (CACHE / "synthetic-case").read_text().strip()
+    require((CACHE / "mode").read_text().strip() == "synthetic" and case in {"partial", "wrong-target", "bad-hash"},
+            "expected one failed synthetic fixture")
+    require(not READY.exists() and not (CACHE / "import-complete").exists()
+            and not (CACHE / "comparison-complete").exists(), "failed target became available")
+    expected_attempt = case != "bad-hash"
+    require((CACHE / "restore-attempted").is_file() == expected_attempt, "unexpected failed import lifecycle")
+    count = bound.sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE();")
+    require(count == (["2"] if case == "partial" else ["0"]), "failed import mutated an unexpected target")
+    if case == "partial":
+        require(bound.sql("SELECT COUNT(*) FROM eqdkp10_example;") == ["2"], "expected partial write absent")
+    print("Synthetic failed import remained unavailable")
+
+
+def teardown(bound):
+    require(not READY.exists(), "close the portal before teardown")
+    resources = bound.resources()
+    require(not any(item["State"]["Running"] for item in resources.values()), "stop owned services first")
+    require(PRIVATE.joinpath("db").resolve() == PRIVATE / "db", "database state path changed")
+    bound.dc("run", "--rm", "--no-deps", "--pull", "never", "-T", "--user", "0:0",
+             "--entrypoint", "/bin/sh", "db", "-ec",
+             "find /var/lib/mysql -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +")
+    bound.dc("down", "--timeout", "10")
+    require(not bound.resources() and not bound.docker("network", "ls", "-q", "--filter",
+            f"label=com.docker.compose.project={MODEL}").strip(), "owned engine resources remain")
+    if (CACHE / "archive-opened").is_file():
+        with os.fdopen(os.open(ARCHIVE, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive_stream:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: archive_stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        require(digest.hexdigest() == ARCHIVE_HASH, "original archive checksum changed")
+    require(not os.path.ismount(PRIVATE) and not any(os.path.ismount(path) for path in PRIVATE.rglob("*")
+                if not path.is_symlink()), "unexpected private host mount")
+    shutil.rmtree(PRIVATE)
+    shutil.rmtree(CACHE)
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=2)
+        connection.connect()
+    except OSError:
+        print("Owned project state and listener absent")
+    else:
+        connection.close()
+        raise Rejected("a listener remains")
+
+
+def main(action, operands):
+    if action not in {"stop", "teardown"}:
+        require_candidate()
+    if action == "prepare":
+        mode, = operands
+        prepare(mode)
+        return
+    if action == "confirm-synthetic":
+        require(not operands and not PRIVATE.exists() and not CACHE.exists(), "synthetic teardown is required")
+        write(SYNTHETIC_PROOF, CANDIDATE + "\n")
+        return
+    if action == "binding-negative":
+        require(not operands, "unexpected operator arguments")
+        binding_negative()
+        return
+    require_owned()
+    if action == "fixture":
+        case, = operands
+        fixture(case)
+        return
+    require(not operands, "unexpected operator arguments")
+    if action in {"restore", "verify-restore"}:
+        launch_restore(action)
+        return
+    bound = Bound()
+    if action == "readback":
+        bound.readback()
+    elif action == "before-start":
+        bound.inspect_model()
+        require(not READY.exists() and not any(item["State"]["Running"] for item in bound.resources().values()),
+                "expected closed, stopped state before startup")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+            client.settimeout(2)
+            require(client.connect_ex(("127.0.0.1", 18083)) != 0, "a loopback listener already exists")
+        print("Resolved model, owned resources and preloaded images verified")
+    elif action == "isolation":
+        isolation(bound)
+    elif action == "arm":
+        bound.readback()
+        if (CACHE / "mode").read_text().strip() == "synthetic":
+            require((CACHE / "canary-complete").read_text() == CANDIDATE, "synthetic canary evidence is required")
+        write(CACHE / "isolation-approved", CANDIDATE)
+        print("Operator isolation checkpoint recorded")
+    elif action == "activate":
+        activate(bound)
+    elif action == "smoke":
+        observe_smoke(bound)
+    elif action == "failed-import":
+        observe_failed_import(bound)
+    elif action == "stop":
+        READY.unlink(missing_ok=True)
+        owned = bound.resources()
+        try:
+            if (CACHE / "safe-settings-complete").is_file() and owned.get("db", {}).get("State", {}).get("Running"):
+                identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
+                require(re.fullmatch(rb"[0-9]+:[0-9]+", identity), "database state identity is unavailable")
+                restart = CACHE / "retained-db"
+                restart.unlink(missing_ok=True)
+                write(restart, owned["db"]["Id"] + "\n" + identity.decode())
+        finally:
+            bound.dc("stop", "--timeout", "10", "portal", "db")
+        require(not any(item["State"]["Running"] for item in bound.resources().values()),
+                "an owned service is still running")
+    elif action == "reopen":
+        require((CACHE / "safe-settings-complete").read_text() == CANDIDATE, "safe configuration is required")
+        bound.readback()
+        safe_state(bound)
+        identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
+        require((CACHE / "retained-db").read_text() == bound.resources()["db"]["Id"] + "\n" + identity.decode(),
+                "restart did not retain the same database")
+        write(READY, CANDIDATE, 0o444)
+    elif action == "teardown":
+        teardown(bound)
+    else:
+        raise Rejected("unsupported operator action")
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    try:
+        main(sys.argv[1], sys.argv[2:])
+    except Rejected as error:
+        print(f"Operator gate failed: {error}", file=sys.stderr)
+        sys.exit(1)
+    except (OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError, http.client.HTTPException):
+        print("Operator gate failed: state, bound command or readback error", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,62 @@
+"""Private synthetic fixture inputs for E3 and E4. Contains no selected data."""
+
+import re
+
+SMALL = (
+    "CREATE TABLE `eqdkp10_example` (`id` INT PRIMARY KEY,`value` TEXT) ENGINE=InnoDB;\n"
+    "CREATE TABLE `eqdkp10_empty` (`id` INT) ENGINE=InnoDB;\n"
+    r"INSERT INTO `eqdkp10_example` VALUES (1,'escaped \' quote and (,)'),(2,'two '' quotes');" "\n"
+)
+
+
+def maintenance_hash(checkout):
+    # The synthetic fixture has neither an installed game nor active plugins.
+    import hashlib
+
+    names = sorted(path.parent.name for path in (checkout / "maintenance/includes/tasks").glob("*/*.class.php")
+                   if path.stem == path.parent.name + ".class")
+    serialized = "".join(f'i:{index};s:{len(name)}:"{name}";' for index, name in enumerate(names))
+    return hashlib.md5(f"a:{len(names)}:{{{serialized}}}".encode(), usedforsecurity=False).hexdigest()
+
+
+def page(checkout):
+    schema = checkout / "install/schemas"
+    fixture = ((schema / "mysql_structure.sql").read_text() + "\n" +
+               (schema / "mysql_data.sql").read_text())
+    fixture = re.sub(r"(?m)^INSERT INTO `__(?:articles|article_categories)`.*\n", "", fixture)
+    fixture = re.sub(r"(?m)^CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", fixture)
+    fixture = re.sub(r"(?m)^(DROP TABLE IF EXISTS |CREATE TABLE |INSERT INTO )`?__(\w+)`?",
+                     lambda match: f"{match[1]}`eqdkp10_{match[2]}`", fixture)
+    fixture = re.sub(r"(?m)^\)\s+DEFAULT CHARSET=", ") ENGINE=InnoDB DEFAULT CHARSET=", fixture)
+    config = {
+        "plus_version": "2.3.39.0", "default_style": "1", "default_lang": "english",
+        "default_locale": "C", "timezone": "UTC", "default_game": "dummy", "eqdkp_layout": "normal",
+        "pk_known_task_hash": maintenance_hash(checkout), "pk_maintenance_mode": "0",
+    }
+    fixture += "\n" + "\n".join(
+        f"INSERT INTO `eqdkp10_config` (config_name,config_value) VALUES ('{key}','{value}');"
+        for key, value in config.items()
+    )
+    fixture += """
+INSERT INTO `eqdkp10_article_categories` (id,name,description,permissions,published,aggregation) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
+INSERT INTO `eqdkp10_articles` (id,title,text,category,published,previewimage,tags) VALUES (1,'Phase 1 synthetic article','This is the Phase 1 synthetic article marker.',1,1,'','');
+"""
+    fixture += "\n".join(
+        "INSERT INTO `eqdkp10_cronjobs` (id,repeat_interval,active,extern,ajax,next_run,path) "
+        f"VALUES ('{name}',1,1,1,1,1,'core/cronjobs/');"
+        for name in sorted(p.name.removesuffix("_crontask.class.php")
+                           for p in (checkout / "core/cronjobs").glob("*_crontask.class.php"))
+    )
+    return fixture + "\n"
+
+
+def make(case, checkout):
+    if case == "page":
+        return page(checkout)
+    if case == "partial":
+        return SMALL + "INSERT INTO `eqdkp10_example` VALUES (1,'duplicate primary key');\n"
+    if case == "wrong-target":
+        return "USE mysql;\n" + SMALL
+    if case in {"good", "bad-hash"}:
+        return SMALL
+    raise ValueError("unsupported synthetic fixture")

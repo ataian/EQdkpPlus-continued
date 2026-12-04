@@ -1,0 +1,15 @@
+<?php
+$ftphost = 'localhost';
+$ftpport = '21';
+$ftpuser = $ftppass = $ftproot = '';
+$use_ftp = '0';
+$dbtype = 'mysqli';
+$dbhost = 'db';
+$dbname = 'portaldev';
+$dbuser = 'portal_app';
+$dbpass = parse_ini_file('/run/secrets/portal_app', true, INI_SCANNER_RAW)['client']['password'];
+$table_prefix = 'eqdkp10_';
+$encryptionKey = '@FRESH_KEY@';
+define('EQDKP_INSTALLED', true);
+define('NO_PHP_LOGGING', true);
+define('NO_CONFIG_CACHE', true);
