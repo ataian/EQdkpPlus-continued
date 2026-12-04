@@ -1,0 +1,82 @@
+"""Stage the installed toolkit pin with the Stressfrei launcher correction."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+
+PIN = "889654e965d2848d9b3c025aed13b105387333e2"
+RUNNER = "scripts/dev-runner.py"
+PINNED = {
+    "SKILL.md": ("e0ea73d73d4d17218cb378ed7c9cca085a7199f25e2fac234a281e4bfd61d462", 0o644),
+    "references/install.md": ("91741a27ea2b5401255bf562345d8d8504402928948bf5750f3e62c4c2542840", 0o644),
+    "references/toolchain.md": ("baf558726b972fbb0b18f2c230588195399a784936d944a860e735d8b0ab6eb0", 0o644),
+    "scripts/dev.sh": ("787098bca7c41bf04dc37af55216f7ad583d2e20d19371ba7a9c3bfe3c66cd8f", 0o755),
+    RUNNER: ("aaea631e492e6fda3fcd6ad30bb9908cf9cc1bf29ae79820c0f32b7d4e898489", 0o644),
+    "scripts/install.py": ("dd4b65f2f0abe7af3dd03362f2091bd787306a634d0350d37ca8d6826435541a", 0o644),
+    "scripts/run-in-tools.sh": ("0476b8a960a0b21d9eb7df3bd6c71710ee5e2918a02cfa9c07a0920c8e04dd39", 0o755),
+}
+CORRECTED_RUNNER = "d0f7a53342f4c406146d30566699b5278690e654b25879b4028486873c62bb66"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def read_regular(path):
+    require(path.is_file() and path.resolve() == path, f"expected canonical regular file: {path.name}")
+    return path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+
+
+def manifest(root):
+    require(root.is_dir() and root.resolve() == root, "expected canonical artifact directory")
+    entries = []
+    for path in sorted(root.rglob("*")):
+        require(not path.is_symlink(), "artifact contains a symlink")
+        if not path.is_dir():
+            payload, mode = read_regular(path)
+            entries.append(f"{mode:04o} {digest(payload)}  {path.relative_to(root)}\n")
+    return digest("".join(entries).encode())
+
+
+def verify_toolkit(root, *, corrected):
+    expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
+    for name, (sha, mode) in expected.items():
+        payload, actual_mode = read_regular(root / name)
+        require((digest(payload), actual_mode) == (sha, mode), f"toolkit file differs from pin: {name}")
+
+
+def stage(source, destination):
+    verify_toolkit(source, corrected=False)
+    parent = destination.parent
+    require(parent.resolve() == parent and parent.stat().st_uid == os.geteuid()
+            and stat.S_IMODE(parent.stat().st_mode) == 0o700, "expected private staging parent")
+    destination.mkdir(mode=0o700)
+    for name in PINNED:
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / name, target)
+    verify_toolkit(destination, corrected=False)
+    patch = Path(__file__).with_name("buildx-context.patch").resolve()
+    subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
+                   cwd=destination, check=True, stdout=subprocess.DEVNULL)
+    verify_toolkit(destination, corrected=True)
+    require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
+            == set(PINNED), "unexpected staged toolkit file")
+    print(f"Toolkit {PIN} corrected manifest SHA-256 {manifest(destination)}")
+
+
+if __name__ == "__main__":
+    try:
+        source, destination = map(Path, sys.argv[1:])
+        stage(source, destination)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Toolkit staging failed: {error}")

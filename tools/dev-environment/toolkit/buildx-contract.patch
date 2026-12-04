@@ -1,0 +1,100 @@
+--- a/tests/dev_environment_smoke.py
++++ b/tests/dev_environment_smoke.py
+@@ -63,0 +64 @@
++    cli_context = None
+@@ -69 +70,7 @@
+-        route = f"context:{args[1]}"
++        cli_context = args[1]
++        config = Path(os.environ["DOCKER_CONFIG"])
++        metadata = config / "contexts/meta" / hashlib.sha256(cli_context.encode()).hexdigest() / "meta.json"
++        context = read_json(metadata)
++        equal(context["Name"], cli_context, "private Context name")
++        route = context["Endpoints"]["docker"]["Host"]
++        equal(route, os.environ["STUB_ENDPOINT"], "private Context endpoint")
+@@ -102,0 +110,2 @@
++            if cli_context and "STUB_PRIVATE_DAEMON_ID" in os.environ:
++                daemon_id = os.environ["STUB_PRIVATE_DAEMON_ID"]
+@@ -108 +117,2 @@
+-        record("buildx")
++        client = Path(os.environ["DOCKER_CONFIG"])
++        record("buildx", context=cli_context, config_present=(client / "config.json").is_file())
+@@ -130,0 +141,2 @@
++        if "STUB_BUILDER_TEXT_ERROR" in os.environ:
++            print('  Error: additional instances of driver "docker" cannot be created')
+@@ -157 +169 @@
+-    elif args[0] == "build" or args[:2] == ["image", "build"]:
++    elif args[0] == "build" or args[:2] in (["image", "build"], ["buildx", "build"]):
+@@ -174,0 +187,11 @@
++        if "STUB_CONTEXT_BACKED" in os.environ:
++            client = Path(os.environ["DOCKER_CONFIG"])
++            instance = client / "buildx/instances" / os.environ["STUB_BUILDER_NAME"]
++            if instance.exists():
++                print('additional instances of driver "docker" cannot be created', file=sys.stderr)
++                return 1
++            equal(cli_context, os.environ["STUB_CONTEXT"], "active private build Context")
++            equal(args[:2], ["buildx", "build"], "explicit Buildx command")
++            equal(read_json(client / "config.json"), {"auths": {"synthetic.invalid": {"auth": "fixture"}}},
++                  "private client configuration")
++            equal((client / "config.json").stat().st_mode & 0o777, 0o600, "private client config mode")
+@@ -786,0 +810,58 @@
++def check_context_refresh(fixture):
++    fixture.install_package()
++    home = Path(fixture.env["HOME"]) / ".docker"
++    instance = home / "buildx/instances/fixture-team"
++    instance.parent.mkdir(parents=True)
++    auth = {"auths": {"synthetic.invalid": {"auth": "fixture"}}, "currentContext": "unrelated"}
++    write_json(home / "config.json", auth)
++    active = "dev-" + hashlib.sha256(os.fsencode(fixture.install)).hexdigest()[:24]
++    active += "-tools:" + sha256_file(fixture.dockerfile)
++    settings = {"STUB_CONTEXT_BACKED": "1"}
++    for existing in (False, True):
++        if existing:
++            write_json(instance, {"Name": "fixture-team", "Driver": "docker",
++                                  "Nodes": [{"Name": "fixture-team", "Endpoint": "fixture-team"}]})
++        fixture.clear_calls()
++        status(fixture.invoke("update", **settings), 0, "Context-backed Buildx refresh")
++        build, = fixture.calls("build")
++        verify_build(fixture, build, refresh=True)
++        built, = fixture.calls("built")
++        tag, = fixture.calls("tag")
++        equal((tag["source"], tag["target"]), (built["image"], active), "promote inspected candidate")
++    current = image_key(fixture.state, active).read_text()
++    for environment, expected, diagnostic in (
++        ({"STUB_DAEMON_ID": "other"}, 2, "engine daemon identity or rootless type changed"),
++        ({"STUB_PRIVATE_DAEMON_ID": "other"}, 2, "engine daemon identity or rootless type changed"),
++        ({"STUB_BUILDER_TEXT_ERROR": "1"}, 2, "expected an explicit single-node docker-driver builder"),
++        ({"STUB_FAIL_BUILD": "1"}, 41, BUILD_FAILURE),
++    ):
++        fixture.clear_calls()
++        result = fixture.invoke("update", **settings, **environment)
++        status(result, expected, f"Context refresh control {next(iter(environment))}")
++        require(diagnostic in result.stdout, "Context refresh control did not reach the expected gate")
++        equal(len(fixture.calls("build")), int(expected == 41), "unexpected build on target mismatch")
++        equal(fixture.calls("tag"), [], "failed refresh promoted an image")
++        equal(image_key(fixture.state, active).read_text(), current, "failed refresh changed active image")
++    equal(read_json(home / "config.json"), auth, "original client configuration")
++
++    # Call the same credential-free environment and validator used by package builds.
++    runner = fixture.helpers / "dev-runner.py"
++    code = "import os,runpy,sys,tempfile; from pathlib import Path; " \
++           "r=runpy.run_path(sys.argv[1]); config=r['json'].loads(Path(sys.argv[2]).read_text()); " \
++           "engine=r['Engine'](config['engine']); " \
++           "temp=tempfile.TemporaryDirectory(); path=Path(temp.name); " \
++           "engine.builder_env(path, os.environ, credentials=False); " \
++           "assert not (path/'config.json').exists()"
++    fixture.clear_calls()
++    probe = fixture.caller / "package-builder.py"
++    probe.write_text(code)
++    result = subprocess.run([sys.executable, "-B", probe, runner, fixture.config_path],
++                            cwd=fixture.caller, env=fixture.env, timeout=15, text=True,
++                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++    status(result, 0, "package builder remains credential-free")
++    inspect, = fixture.calls("buildx")
++    equal((inspect["context"], inspect["config_present"], inspect["route"]),
++          (None, False, fixture.endpoint), "credential-free package builder readback")
++    equal(fixture.calls("build", "tag"), [], "package environment control built an image")
++
++
+@@ -847,0 +929,2 @@
++    with TemporaryDirectory(prefix="dev context refresh ") as directory:
++        check_context_refresh(Fixture(Path(directory).resolve()))

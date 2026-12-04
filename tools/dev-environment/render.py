@@ -10,6 +10,7 @@ from pathlib import Path
 
 ASSET_ROOT = "tools/dev-environment"
 BASE = "dbd3a9166eb11d9c2234944d619dc01d7f9f8244"
+CHECKPOINT = "f24e276413dc65058ba0099034ecf1c5bba6c8e4"
 
 
 def git(checkout, *args):
@@ -21,14 +22,15 @@ def render(project, checkout, revision, destination):
     assert checkout.resolve(strict=True) == checkout == project / "src/portal"
     assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
     assert re.fullmatch(r"[0-9a-f]{40}", revision)
-    assert git(checkout, "rev-parse", revision + "^").decode().strip() == BASE
+    assert git(checkout, "rev-parse", revision + "^").decode().strip() == CHECKPOINT
+    assert git(checkout, "rev-parse", CHECKPOINT + "^").decode().strip() == BASE
     assert not destination.exists() and not destination.is_symlink()
     assert destination.parent.resolve(strict=True) == destination.parent
     assert destination.parent.stat().st_uid == os.geteuid()
     assert destination.parent.stat().st_mode & 0o077 == 0
     assert not any(c in str(project) for c in '"\\$\n\r')
     changed = git(checkout, "diff-tree", "--no-commit-id", "-r", "--name-only", revision).decode().splitlines()
-    assert all(path == "AGENTS.md" or path.startswith(ASSET_ROOT + "/") for path in changed)
+    assert changed and all(path.startswith(ASSET_ROOT + "/") for path in changed)
     install = project / "dev"
     definition = git(checkout, "show", f"{revision}:{ASSET_ROOT}/Dockerfile")
     model_id = "dev-" + hashlib.sha256(os.fsencode(install)).hexdigest()[:24]
@@ -47,7 +49,7 @@ def render(project, checkout, revision, destination):
         metadata, raw_path = line.split(b"\t", 1)
         mode, kind, object_id = metadata.split()
         relative = Path(os.fsdecode(raw_path)).relative_to(ASSET_ROOT)
-        if relative == Path("render.py"):
+        if relative == Path("render.py") or relative.parts[0] == "toolkit":
             continue
         assert kind == b"blob" and mode in (b"100644", b"100755")
         data = git(checkout, "cat-file", "blob", object_id.decode())

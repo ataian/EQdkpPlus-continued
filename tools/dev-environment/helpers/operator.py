@@ -271,6 +271,22 @@ def binding_negative():
     raise Rejected("wrong expected daemon ID accepted")
 
 
+def build_images():
+    require(not PRIVATE.exists() and not PRIVATE.is_symlink(), "E1 image readback requires absent Portal state")
+    bound = Bound()
+    for tag in (PORTAL_IMAGE, DB_IMAGE):
+        image_id, repositories = bound.docker(
+            "image", "inspect", "--format", "{{.Id}}\t{{json .RepoDigests}}", tag
+        ).decode().strip().split("\t", 1)
+        require(re.fullmatch(r"sha256:[a-f0-9]{64}", image_id), "image ID did not verify")
+        digests = json.loads(repositories) or []
+        require(all(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", entry) for entry in digests),
+                "registry digest did not verify")
+        print(f"{tag} {image_id}")
+        for entry in digests:
+            print(entry)
+
+
 def isolation(bound):
     require((CACHE / "mode").read_text().strip() == "synthetic" and not READY.exists(),
             "canary requires the closed synthetic target")
@@ -500,6 +516,10 @@ def main(action, operands):
     if action == "binding-negative":
         require(not operands, "unexpected operator arguments")
         binding_negative()
+        return
+    if action == "e1-images":
+        require(not operands, "unexpected operator arguments")
+        build_images()
         return
     require_owned()
     if action == "fixture":
