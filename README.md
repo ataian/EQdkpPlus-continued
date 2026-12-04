@@ -10,6 +10,7 @@ erste Commit ist der Stand, der am 2026-12-04 auf dem Produktivserver lag.
 - Dort gibt es **keine Versionskontrolle** (kein `.git`, `.svn`, `.hg`); der Stand wurde per `tar`
   über SSH gezogen.
 - Abweichungen gegen die 31 Upstream-Repositories: [UPSTREAM.md](UPSTREAM.md)
+- Original-README des Upstream: [README.upstream.md](README.upstream.md)
 - Nicht im Repository: `data/` (3,0 GB Cache), `news/` (182 MB Artikelbilder), `config.php`
   (Zugangsdaten, Vorlage: `config.php.example`), `install_*_backup/` — diese Pfade bleiben auf dem
   Server. Ein Repository ersetzt kein Backup.
@@ -18,40 +19,7 @@ erste Commit ist der Stand, der am 2026-12-04 auf dem Produktivserver lag.
 `eqdkp10_`. Ziel ist PHP 8.3; die bekannten harten Brüche stehen in `libraries/icalcreator`,
 `libraries/diff/engine.php` und `libraries/phpseclib`.
 
-Der folgende Text ist der unveränderte Upstream-README.
+## Lizenz
 
----
-
-# EQdkp Plus Core (Upstream)
-[![Build Status](https://travis-ci.org/EQdkpPlus/core.svg?branch=master)](https://travis-ci.org/EQdkpPlus/core)
-
-## Installation
-See this [wiki article](https://eqdkpplus.github.io/wiki/wiki/Installation.html)
-
-## Extensions
-See this [GitHub Page](https://eqdkpplus.github.io/).
-
-## Support
-
-As the Development and Maintenance of EQdkp Plus has ended, we don't provide support anymore.
-
-## Buy us a Beer
-
-If you find EQdkp Plus still useful, you can buy us a beer using [PayPal](https://paypal.me/EQdkpPlus).
-
-## License
-Copyright (C) 2006-2021 EQdkp-Plus Developer Team
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as published
-by the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program.  If not, see <http://www.gnu.org/licenses/>.
-
+AGPL-3.0, Copyright (C) 2006–2021 EQdkp-Plus Developer Team. Der vollständige Lizenztext steht im
+[Original-README des Upstream](README.upstream.md#license) und in den Lizenz-Headern der Dateien.
