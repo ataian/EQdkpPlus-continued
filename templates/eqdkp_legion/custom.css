@@ -1,0 +1,11 @@
+.article-container {
+    border-top: 1px solid rgba(19,255,41,.2) !important;
+}
+
+table td {
+    border-top: 1px solid rgba(19,255,41,.2) !important;
+}
+
+.menu li {
+    border-bottom: 1px solid rgba(19,255,41,.2) !important;
+}

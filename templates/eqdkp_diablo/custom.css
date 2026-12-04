@@ -1,0 +1,223 @@
+#contentContainer {
+    background-color: #000;
+}
+
+.portalbox_content {
+    background-color: #1A0F08;
+}
+
+.portalbox_head {
+    background: #1A0F08;
+    border: 1px solid #1A0F08;
+}
+
+#contentBody {
+    border: 1px solid #4E4949;
+    background-color: #1A0F08;
+    background-image: none;
+}
+
+.ui-dialog .ui-widget-header {
+    background: linear-gradient(to bottom, #2E1A10 0px, #1A0F08 100%) repeat scroll 0% 0% transparent !important;
+}
+
+ul.breamcrumb {
+      background: linear-gradient(to bottom, #2E1A10 0px, #1A0F08 100%) repeat scroll 0% 0% transparent;
+}
+
+ul.breamcrumb a::after {
+    border-left-color: #1A0F08;
+}
+
+ul.breamcrumb a::before {
+    border-left-color: #4E4949;
+}
+
+ul.breamcrumb a {
+      background-image: linear-gradient(to right, #2E1A10, #1A0F08);
+}
+
+#contentBody th, .portalbox_content th {
+    background: #2E1A10;
+}
+
+.ui-widget-content {
+    border: 1px solid #4E4949;   
+    background: #1A0F08 !important;
+}
+
+.ui-widget-header {
+    background: #2E1A10;
+}
+
+#contentBody2 tbody {
+    background: #1A0F08;
+}
+
+.sf-menu a:focus, .sf-menu a:hover, .sf-menu a:active {
+    background: #753B08;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.sf-menu .link_indexphp {
+    padding-bottom: 14px !important;
+}
+
+select, textarea, input[type="text"], input[type="password"], input[type="datetime"], input[type="datetime-local"], input[type="date"], input[type="month"], input[type="time"], input[type="week"], input[type="number"], input[type="email"], input[type="url"], input[type="search"], input[type="tel"], input[type="color"], .uneditable-input {
+    border: 1px solid #4E4949;
+}
+
+#contentBody th.footer, #contentBody .ui-tabs th.footer {
+    background-color: #2E1A10 !important;
+}
+
+#contentFooter {
+    border-bottom: 1px solid #27100E;
+}
+
+.ui-state-default, .ui-widget-content .ui-state-default, .ui-widget-header .ui-state-default {
+    background-color: #753B08;
+    color: #EDDAA8;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.blue, .button, input[type="submit"], input[type="button"], input[type="reset"], button {
+    background-color: #753B08;
+    border: none;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.button:hover,input[type="submit"]:hover,input[type="button"]:hover,input[type="reset"]:hover,button:hover {
+    background-color: #753B08;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.sf-ddm>li {
+    background-color: #753B08;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.sf-ddm>li.sfHover {
+    background-color: #753B08;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.sf-ddm li li:hover, .sf-ddm li li:visited, .sf-ddm li li a:hover, .sf-ddm li li a:visited {
+    background: #572C07 !important;
+}
+
+.sf-menu.sf-ddm ul {
+    background-color: #753B08;
+    background-image: -moz-linear-gradient(center top , #914D10, #753B08);
+}
+
+.ui-state-hover, .ui-widget-content .ui-state-hover, .ui-widget-header .ui-state-hover, .ui-state-focus, §.ui-state-focus, .ui-widget-header .ui-state-focus {
+    border: 1px solid #4E4949;
+    box-shadow: none;
+}
+
+table.guesttable {
+    background: #1A0F08;
+}
+
+table.guesttable td {
+    color: #A18E73;
+}
+
+.ui-state-hover a,
+.ui-state-hover a:hover,
+.ui-state-hover a:link,
+.ui-state-hover a:visited,
+.ui-state-focus a,
+.ui-state-focus a:hover,
+.ui-state-focus a:link,
+.ui-state-focus a:visited{color:#EDDAA8;text-decoration:none}
+.ui-state-hover, .ui-widget-content .ui-state-hover, .ui-widget-header .ui-state-hover, .ui-state-focus, .ui-widget-content .ui-state-focus, .ui-widget-header .ui-state-focus {
+    border:none;
+    box-shadow:none
+}
+
+#viewraidcal_colapse_0 .ui-state-hover, #viewraidcal_colapse_1 .ui-state-hover, #viewraidcal_colapse_2 .ui-state-hover, #viewraidcal_colapse_3 .ui-state-hover {
+    border: 1px solid #4E4949;
+}
+
+.ui-widget-header .ui-icon, .ui-state-default .ui-icon {
+  background-image: url("../../../../../templates/eqdkp_diablo/images/ui-icons_ffffff_256x240.png") !important;
+}
+
+.row1, .colorswitch tr:nth-child(even), .colorswitch>td:nth-child(even), .colorswitch>div:nth-child(even) {
+  background: #1F120B !important;
+  color: #B39265;
+}
+
+table.leaderboard tbody tr td table.borderless tbody tr td {
+    border-top: none !important;
+    border-bottom: none !important;
+}
+
+.comment_container, .comment_write_container {
+    background: #2E1A10;
+}
+
+.comment_container::after, .comment_write_container::after {
+    border-color: transparent #2E1A10;
+}
+
+.ui-state-highlight, .ui-widget-content .ui-state-highlight, .ui-widget-header .ui-state-highlight {
+    background: #581f14 !important;
+    border: 1px solid #4E4949;
+    color: #A18E73;
+}
+
+.fc-row .fc-content-skeleton td, .fc-row .fc-helper-skeleton td {
+    border-right: 1px solid #4E4949;
+    border-top: 1px solid #4E4949;
+    border-left: 1px solid #4E4949;
+}
+
+.fc-day-grid-event .fc-time {
+    display: none;   
+}
+
+.fc-title {
+    margin-left: 4px;
+}
+
+.article-container {
+    border-top: 1px solid #6E6E6E;
+}
+
+/* FIXES */
+#viewraidcal_colapse_0 .table .td:first-child, #viewraidcal_colapse_1 .table .td:first-child, #viewraidcal_colapse_2 .table .td:first-child, #viewraidcal_colapse_3 .table .td:first-child {
+width: 20px;
+} 
+@media (max-width: 899px) {
+.responsive .article_content img:not(.itt-icon):not(.classicon):not(.raceicon):not(.rankicon):not(.talenticon):not(.eventicon):not(.roleicon):not(.gameicon) {
+  width: auto !important;
+  max-width: 100%;
+  height: auto;
+} 
+.portal-left, .portal-right {
+    min-width: 100% !important;
+    max-width: 100% !important;
+}
+}
+@media (max-width: 1150px) {
+.fc-view-container td {
+    padding: 1px !important;
+}
+.fc-view-container td img {
+    height: 20px !important;
+}
+}
+
+@media screen {
+    #header {
+        min-height: 200px;   
+    }
+    
+    #logoArea {
+      padding-top: 40px;
+    }
+}
+/* 1A0F08 Dunkel #2E1A10 hell 8F490D orange */

@@ -1,0 +1,16 @@
+# Laufzeitdaten und Inhalte — liegen auf dem Server, nicht im Repo
+/data/
+/news/
+
+# Instanz-Konfiguration mit Zugangsdaten
+/config.php
+
+# Sicherungs- und Altstände
+*.sich
+*.bak
+*~
+/install_20180725_backup/
+/install_20190120_backup/
+
+# Instanz-Zugangsdaten (Twitter-API), Vorlage: twitter.config.php.example
+/libraries/twitter/twitter.config.php

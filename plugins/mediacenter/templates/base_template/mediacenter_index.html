@@ -1,0 +1,174 @@
+<div>
+	<!-- IF S_MC_TOOLBAR --> 
+	<div class="floatRight">
+		<div class="toolbar-button">
+			<span class="{MC_TOOLBAR} toolbar" style="font-size: 18px;"><i class="fa fa-cog"></i></span>
+		</div>
+	</div>
+	<!-- ENDIF -->
+
+	<!-- IF S_MC_SHOW_FEATURED -->
+	<div class="mcDashboardBox">
+		<h2>{L_mc_f_show_featured}</h2>
+		<div class="mc_featured_container">
+			<ul class="rslides" id="slider_mc_featured">
+			
+			<!-- BEGIN mc_featured_row -->
+			<li>
+				<div class="mcPreviewImageBig">
+					<a href="{mc_featured_row.LINK}">
+						{mc_featured_row.PREVIEW_IMAGE}
+					</a>
+				</div>
+				<div class="previewContent">
+					<a href="{mc_featured_row.LINK}"><h3>{mc_featured_row.NAME}</h3></a>
+					<div class="mcPreviewTopInfos">
+					{mc_featured_row.TYPE} &bull; {mc_featured_row.DATE} &bull; {mc_featured_row.AUTHOR} &bull; {mc_featured_row.CATEGORY_AND_ALBUM}<br />
+					{mc_featured_row.VIEWS} mal angesehen {mc_featured_row.ADDITIONAL_TOP_INFO}<br />
+					</div>
+					<div class="mcPreviewDesc">
+					{mc_featured_row.DESCRIPTION}
+					</div>
+					<div class="mcPreviewBottomInfos">
+					{mc_featured_row.ADDITIONAL_BOTTOM_INFO}
+					</div>
+				</div>
+			</li>
+			<!-- END mc_featured_row -->
+		
+		</ul></div>
+
+	</div>
+	<!-- ENDIF -->
+
+	<!-- IF S_MC_SHOW_NEWEST -->
+	<div class="mcDashboardBox">
+		<h2>{L_mc_f_show_newest}</h2>
+		<div class="mcFileList TripleColumn">
+			<ul>
+				<!-- BEGIN mc_newest_row -->
+				<li>
+					<div class="mcPreviewImageSmall">
+						<a href="{mc_newest_row.LINK}">
+							{mc_newest_row.PREVIEW_IMAGE}
+						</a>
+					</div>
+					<div>
+						<a href="{mc_newest_row.LINK}"><h3>{mc_newest_row.NAME}</h3></a>
+						{mc_newest_row.TYPE} &bull; {mc_newest_row.DATE} &bull; {mc_newest_row.AUTHOR} &bull; {mc_newest_row.CATEGORY_AND_ALBUM}
+					</div>
+					
+				</li>
+				<!-- END mc_newest_row -->
+			</ul>
+		</div>
+		<div class="clear"></div>
+	</div>
+	<!-- ENDIF -->
+	
+	<!-- IF S_MC_SHOW_CATEGORIES -->
+	<div class="mcCategoriesBox mcDashboardBox contentContrast">
+		<h2>{L_mc_f_show_categories}</h2>
+		<div class="mcNestedCategoryList DoubleColumn">
+			<ul>
+				<!-- BEGIN category_row -->
+				<li><a href="{category_row.CATEGORY_LINK}"><!-- IF category_row.S_HAS_CHILDS --><i class="fa fa-folder-open-o fa-lg"></i><!-- ELSE --><i class="fa fa-folder-o fa-lg"></i><!-- ENDIF --> {category_row.CATEGORY_NAME}</a><span class="badge">{category_row.MEDIA_COUNT}</span>
+					<div class="childCategories">
+						<ul>
+						<!-- BEGIN child_row -->
+							<li><a href="{category_row.child_row.CATEGORY_LINK}"><!-- IF category_row.child_row.S_HAS_CHILDS --><i class="fa fa-folder-open-o fa-lg"></i><!-- ELSE --><i class="fa fa-folder-o fa-lg"></i><!-- ENDIF -->  {category_row.child_row.CATEGORY_NAME}</a><span class="badge">{category_row.child_row.MEDIA_COUNT}</span></li>
+						<!-- END child_row -->
+						</ul>
+					</div>
+				</li>
+				<!-- END category_row -->
+			</ul>
+		</div>
+		<div class="clear"></div>
+	</div>
+	<!-- ENDIF -->
+	
+	<!-- IF S_MC_SHOW_MOSTVIEWED -->
+	<div class="mcDashboardBox">
+		<h2>{L_mc_f_show_mostviewed}</h2>
+		<div class="mcFileList TripleColumn">
+			<ul>
+				<!-- BEGIN mc_mostviewed_row -->
+				<li>
+					<div class="mcPreviewImageSmall">
+						<a href="{mc_mostviewed_row.LINK}">
+							{mc_mostviewed_row.PREVIEW_IMAGE}
+						</a>
+					</div>
+					<div>
+						<a href="{mc_mostviewed_row.LINK}"><h3>{mc_mostviewed_row.NAME}</h3></a>
+						{mc_mostviewed_row.TYPE} &bull; {mc_mostviewed_row.DATE} &bull; {mc_mostviewed_row.AUTHOR} &bull; {mc_mostviewed_row.CATEGORY_AND_ALBUM}
+					</div>
+					
+				</li>
+				<!-- END mc_mostviewed_row -->
+			</ul>
+		</div>
+		<div class="clear"></div>
+	</div>
+	<!-- ENDIF -->
+	
+	<!-- IF S_MC_SHOW_BESTRATED -->
+	<div class="mcDashboardBox">
+		<h2>{L_mc_f_show_bestrated}</h2>
+		<div class="mcFileList TripleColumn">
+			<ul>
+				<!-- BEGIN mc_bestrated_row -->
+				<li>
+					<div class="mcPreviewImageSmall">
+						<a href="{mc_bestrated_row.LINK}">
+							{mc_bestrated_row.PREVIEW_IMAGE}
+						</a>
+					</div>
+					<div>
+						<a href="{mc_bestrated_row.LINK}"><h3>{mc_bestrated_row.NAME}</h3></a>
+						{mc_bestrated_row.TYPE} &bull; {mc_bestrated_row.DATE} &bull; {mc_bestrated_row.AUTHOR} &bull; {mc_bestrated_row.CATEGORY_AND_ALBUM}
+					</div>
+					
+				</li>
+				<!-- END mc_bestrated_row -->
+			</ul>
+		</div>
+		<div class="clear"></div>
+	</div>
+	<!-- ENDIF -->
+	
+	<!-- IF S_MC_SHOW_LATESTCOMMENTS -->
+	<div class="mcDashboardBox">
+		<h2>{L_mc_f_show_latestcomments}</h2>
+		<div class="mcFileList TripleColumn">
+			<ul>
+				<!-- BEGIN mc_lastcomments_row -->
+				<li>
+					<div class="mcPreviewImageSmall">
+						<a href="{mc_lastcomments_row.LINK}">
+							{mc_lastcomments_row.PREVIEW_IMAGE}
+						</a>
+					</div>
+					<div>
+						<a href="{mc_lastcomments_row.LINK}"><h3>{mc_lastcomments_row.NAME}</h3></a>
+						{mc_lastcomments_row.TYPE} &bull; {mc_lastcomments_row.DATE} &bull; {mc_lastcomments_row.AUTHOR} &bull; {mc_lastcomments_row.CATEGORY_AND_ALBUM}
+					</div>
+					
+				</li>
+				<!-- END mc_lastcomments_row -->
+			</ul>
+		</div>
+		<div class="clear"></div>
+	</div>
+	<!-- ENDIF -->
+</div>
+
+<div class="mcStatisticBox contentContrast">
+<i class="fa fa-bar-chart"></i>
+<div>
+	<h3>{L_mc_statistics}</h3>
+	<div>{S_MC_STATS_MEDIA_COUNT} ({S_MC_STATS_VIDEO_COUNT}, {S_MC_STATS_FILE_COUNT}, {S_MC_STATS_IMAGE_COUNT}) - {S_MC_STATS_VIEWS} - {S_MC_STATS_DOWNLOADS} - {S_MC_STATS_SIZE} - {S_MC_STATS_COMMENTS}</div>
+</div>
+<div class="clear"></div>
+</div>

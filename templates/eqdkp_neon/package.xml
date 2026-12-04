@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<install type="template" version="2.3.0.17">
+	<folder>eqdkp_neon</folder>
+	<name>EQdkp Neon</name>
+	<author>Inkraja</author>
+	<authorEmail>inkraja@arcor.de</authorEmail>
+	<creationDate>1561888667</creationDate>
+	<copyright>(C)2016 Inkraja</copyright>
+	<version>2.3.3</version>
+	<level>stable</level>
+</install>

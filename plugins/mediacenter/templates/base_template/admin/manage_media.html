@@ -1,0 +1,147 @@
+<script type="text/javascript">
+	$(function(){
+		$('.eyeToggleTrigger').on('click', function(event){
+			if ($(this).hasClass('eye')){
+				//Hide
+				$(this).siblings('.published_cb').val(0);
+				$(this).removeClass('eye');
+				$(this).addClass('eye-gray');
+			} else {
+				$(this).siblings('.published_cb').val(1);
+				$(this).removeClass('eye-gray');
+				$(this).addClass('eye');
+			}
+		});
+		
+		$('.featuredToggleTrigger').on('click', function(event){
+			if ($(this).hasClass('featured')){
+				//Hide
+				$(this).siblings('.featured_cb').val(0);
+				$(this).removeClass('featured');
+				$(this).addClass('not-featured');
+			} else {
+				$(this).siblings('.featured_cb').val(1);
+				$(this).removeClass('not-featured');
+				$(this).addClass('featured');
+			}
+		});
+		
+		$("#pdh_selectall1").off("click");
+		$("input[name='pdh_selectall']").click(function(){
+			var closest = $(this).closest('table');
+			console.log(closest);
+			
+			var checked_status = this.checked;
+			$(closest).find("input[name='selected_ids[]']").each(function(){
+				$(this).prop('checked', checked_status).trigger('change');
+			});
+		});
+	});
+</script>
+
+	<div class="contentHeader">
+		<h1 class="contentTitle">{L_mc_manage_media}: {CATEGORY_NAME}</h1>
+	</div>
+	<div class="tableHeader">
+		<div>
+			<form method="post" action="">
+			<span style="font-weight:bold;">{L_filter}:</span> <label>{DD_FILTER}</label>
+			</form>
+		</div>
+		<div class="floatRight">
+			<button class="mainoption" type="button" name="addadj" onclick="addmedia('c{CID}');"><i class="fa fa-plus"></i>{L_mc_add_media}</button>
+			<button class="mainoption" type="button" name="addadj" onclick="addalbum();"><i class="fa fa-plus"></i>{L_mc_new_album}</button>
+		</div>
+	</div>
+	<div class="clear"></div>
+	<form method="post" action="{ACTION}&cid={CID}" name="post">
+	<!-- IF S_IN_CATEGORY -->
+	<table width="100%" border="0" cellspacing="1" cellpadding="2" class="table colorswitch">
+		{MEDIA_LIST}
+	</table>
+	<!-- ENDIF -->
+	
+	
+	<!-- BEGIN album_list -->
+	<h2>
+		{album_list.NAME}
+		
+		<!-- IF album_list.S_PERSONAL -->
+			<i class="fa fa-user icon-grey icon-sm1"></i>
+		<!-- ELSE -->
+			<span class="fa-stack fa-lg icon-grey icon-sm3">
+			  <i class="fa fa-user fa-stack-1x"></i>
+			  <i class="fa fa-ban fa-stack-2x"></i>
+			</span>
+		<!-- ENDIF -->
+	
+		<i class="fa fa-pencil icon-sm1 icon-grey hand" onclick="editalbum({album_list.ID})"></i>
+		
+		<i class="fa fa-trash icon-sm1 icon-grey hand" onclick="confirm_album_delete({album_list.ID})"></i>
+		
+		</h2>
+	<div class="tableHeader floatRight">
+		<button class="mainoption" type="button" name="addadj" onclick="addmedia({album_list.ID});"><i class="fa fa-plus"></i>{L_mc_add_media}</button>
+	</div>
+	
+	<table width="100%" border="0" cellspacing="1" cellpadding="2" class="table colorswitch">
+		{album_list.MEDIA_LIST}
+	</table>
+	<!-- END album_list -->
+	<div class="center pagination_wrapper">
+		{PAGINATION}
+	</div>
+	<div class="contentFooter">
+		{BUTTON_MENU}
+		
+		<input type="hidden" name="cid" value="{CID}" />
+		<input type="hidden" name="del" value="1" disabled="disabled" id="mass_del_submit" />
+		<button class="mainoption" type="submit" name="save"><i class="fa fa-check"></i>{L_save}</button>
+		<button class="mainoption" type="button" onclick="window.location='manage_categories.php{SID}'"><i class="fa fa-chevron-left"></i>{L_back}</button>
+	</div>
+{CSRF_TOKEN}
+</form>
+
+<div class="mcReportDialog" style="display:none;" title="{L_mc_report_media}">
+	<form method="post" action="{ACTION}&cid={CID}&unreport">
+	<fieldset class="settings mediumsettings">
+		<dl>
+			<dt><label>{L_user}:</label></dt>
+			<dd id="mcReportDialogUser">
+				
+			</dd>
+		</dl>
+		<dl>
+			<dt><label>{L_mc_report_reason}:</label></dt>
+			<dd id="mcReportDialogReason">
+				
+			</dd>
+		</dl>
+	</fieldset>
+	<input type="hidden" name="id" value="" id="mcReportDialogID" />
+	<button type="submit" onclick="$('.mcReportDialog').dialog('close');"><i class="fa fa-trash fa-lg"></i> {L_mc_delete_report}</button>
+	{CSRF_TOKEN}
+	</form>
+</div>
+
+<script>
+$(function(){
+	$( ".mcReportDialog" ).dialog({
+		height: 380,
+		width: 500,
+		modal: true,
+		autoOpen: false,
+	});
+});
+
+function get_report_media(mediaID){
+	var container = $("#reported_"+mediaID);
+	var user = container.data('user');
+	var reason = container.data('reason');
+	$('#mcReportDialogUser').html(user);
+	$('#mcReportDialogReason').html(reason);
+	$('#mcReportDialogID').val(mediaID);
+	
+	$( ".mcReportDialog" ).dialog('open');
+}
+</script>

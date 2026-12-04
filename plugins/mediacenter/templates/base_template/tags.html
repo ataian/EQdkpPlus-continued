@@ -1,0 +1,61 @@
+<div>
+	<h2>{L_tag}: {MC_CATEGORY_NAME} <span class="badge">{MC_CATEGORY_MEDIA_COUNT}</span></h2>
+</div>
+<div class="">
+	<div class="">
+		<div class="mcSwitcherBar floatRight">
+			<!-- IF not S_LAYOUT_LIST -->{MC_SORT_DD}<!-- ENDIF --> {MC_LAYOUT_DD}
+		</div>
+		{MC_CATEGORY_DESCRIPTION}
+		<div class="mcCategoryList DoubleColumn">
+				<ul>
+				<!-- BEGIN child_row -->
+					<li><a href="{child_row.CATEGORY_LINK}"><!-- IF child_row.S_HAS_CHILDS --><i class="fa fa-folder-open-o fa-lg"></i><!-- ELSE --><i class="fa fa-folder-o fa-lg"></i><!-- ENDIF -->  {child_row.CATEGORY_NAME}</a><span class="badge">{child_row.MEDIA_COUNT}</span></li>
+				<!-- END child_row -->
+				</ul>
+		</div>
+		<div class="clear"></div>
+		
+		<!-- IF S_IN_CATEGORY -->
+		<!-- IF S_LAYOUT_LIST -->
+		<table width="100%" border="0" cellspacing="1" cellpadding="2" class="table colorswitch mcFrontendList">
+			{MEDIA_LIST}
+		</table>
+		<!-- ELSE -->
+		<div>
+			<ul class="mcGridList">
+			<!-- BEGIN mc_media_row -->
+			<li style="background-image:url('{mc_media_row.PREVIEW_IMAGE_URL}');">
+				<a href="{mc_media_row.LINK}"></a>
+				<div>
+					<p>{mc_media_row.NAME}</p>
+					<div>{mc_media_row.TYPE} &nbsp; {mc_media_row.DATE} &bull; {mc_media_row.AUTHOR} {mc_media_row.CATEGORY_AND_ALBUM}<br />
+					<i class="fa fa-eye"></i> {mc_media_row.VIEWS} &nbsp;&nbsp; <i class="fa fa-comment"></i> {mc_media_row.COMMENTS}
+					</div>
+				</div>
+			</li>
+			<!-- END mc_media_row -->
+			</ul>
+		</div>
+		<!-- ENDIF -->
+		<!-- ENDIF -->
+		
+		<div class="center pagination_wrapper">
+			{PAGINATION}
+		</div>
+	</div>
+
+</div>
+<script>
+$(function(){
+	$('#selectsort').change(function() {
+		var base_sort_url = '{MC_BASEURL_SORT}';
+		window.location=base_sort_url+$(this).val();
+	});
+	
+	$('#selectlayout').change(function() {
+		var base_layout_url = '{MC_BASEURL_LAYOUT}';
+		window.location=base_layout_url+$(this).val();
+	});
+});
+</script>

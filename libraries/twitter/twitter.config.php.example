@@ -1,0 +1,10 @@
+<?php
+	if ( !defined('EQDKP_INC') ){
+		header('HTTP/1.0 404 Not Found');exit;
+	}
+
+	define('TWITTER_CONSUMER_KEY', '');
+	define('TWITTER_CONSUMER_SECRET', '');
+	define('TWITTER_OAUTH_TOKEN', '');
+	define('TWITTER_OAUTH_SECRET', '');
+?>

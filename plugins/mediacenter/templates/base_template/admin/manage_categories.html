@@ -1,0 +1,45 @@
+<script type="text/javascript">
+	$(function(){
+		$('.eyeToggleTrigger').on('click', function(event){
+			if ($(this).hasClass('eye')){
+				//Hide
+				$(this).siblings('.published_cb').val(0);
+				$(this).removeClass('eye');
+				$(this).addClass('eye-gray');
+			} else {
+				$(this).siblings('.published_cb').val(1);
+				$(this).removeClass('eye-gray');
+				$(this).addClass('eye');
+			}
+		});
+	});
+</script>
+
+<form method="post" action="{ACTION}" name="post">
+	<div class="contentHeader">
+		<h1 class="contentTitle">{L_mc_manage_categories}</h1>
+	</div>
+	
+	<!-- IF S_SHOW_OLD_INFO -->
+<div class="infobox infobox-large infobox-blue clearfix">
+			<i class="fa fa-info-circle fa-4x pull-left"></i> <a href="index_files.php{SID}">{L_mc_index_info_old}</a>
+		</div>
+<!-- ENDIF -->
+	
+	<div class="tableHeader floatRight">
+		<button class="mainoption" type="button" name="addadj" onclick="window.location='manage_categories.php{SID}&amp;cid=0'"><i class="fa fa-plus"></i>{L_mc_add_category}</button>
+	</div>
+	<div class="clear"></div>
+	<table width="100%" border="0" cellspacing="1" cellpadding="2" class="table colorswitch" id="article_categories-table">
+		{CATEGORY_LIST}
+	</table>
+	<div class="center pagination_wrapper">
+		{PAGINATION}
+	</div>
+	<div class="contentFooter">
+		<button class="mainoption" type="button" name="del" onclick="delete_warning();"><i class="fa fa-times"></i>{L_delete_selected_entries}</button>
+		<input type="hidden" name="del" value="1" disabled="disabled" id="mass_del_submit" />
+		<button class="mainoption" type="submit" name="save"><i class="fa fa-check"></i>{L_save}</button>
+	</div>
+{CSRF_TOKEN}	
+</form>

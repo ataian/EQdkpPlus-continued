@@ -1,0 +1,31 @@
+<?php
+/**
+ * Vorlage für config.php.
+ *
+ * Die echte config.php gehört nicht ins Repo: sie enthält Datenbank- und
+ * FTP-Zugangsdaten sowie den Encryption-Key der Instanz. Für eine neue
+ * Installation diese Datei kopieren, Werte eintragen, als config.php ablegen.
+ */
+
+// FTP (nur nötig, wenn EQdkp Dateien über FTP schreiben soll)
+$ftphost     = 'localhost';
+$ftpport     = '21';
+$ftpuser     = '';
+$ftppass     = '';
+$ftproot     = '/';
+$use_ftp     = '0';
+
+// Datenbank
+$dbtype      = 'mysqli';
+$dbhost      = 'localhost';
+$dbname      = 'eqdkp';
+$dbuser      = 'eqdkp';
+$dbpass      = '';
+
+$table_prefix = 'eqdkp10_';
+
+// Instanz-Schlüssel: bei einer Übernahme aus einer Sicherung unverändert
+// übernehmen, sonst neu erzeugen (32 Zeichen).
+$encryptionKey = '';
+
+define('EQDKP_INSTALLED', true);
