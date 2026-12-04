@@ -20,6 +20,7 @@ PINNED = {
     "scripts/run-in-tools.sh": ("0476b8a960a0b21d9eb7df3bd6c71710ee5e2918a02cfa9c07a0920c8e04dd39", 0o755),
 }
 CORRECTED_RUNNER = "d0f7a53342f4c406146d30566699b5278690e654b25879b4028486873c62bb66"
+ISOLATED_LAUNCHER = "700963a8e14517d31569a01dbbd1eb3bb861906e172a9ef0f6d8bcd4aef53e9f"
 
 
 def require(condition, message):
@@ -47,8 +48,10 @@ def manifest(root):
     return digest("".join(entries).encode())
 
 
-def verify_toolkit(root, *, corrected):
+def verify_toolkit(root, *, corrected, isolated=True):
     expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
+    if corrected and isolated:
+        expected["scripts/dev.sh"] = (ISOLATED_LAUNCHER, 0o755)
     for name, (sha, mode) in expected.items():
         payload, actual_mode = read_regular(root / name)
         require((digest(payload), actual_mode) == (sha, mode), f"toolkit file differs from pin: {name}")
@@ -65,9 +68,10 @@ def stage(source, destination):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / name, target)
     verify_toolkit(destination, corrected=False)
-    patch = Path(__file__).with_name("buildx-context.patch").resolve()
-    subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
-                   cwd=destination, check=True, stdout=subprocess.DEVNULL)
+    for name in ("buildx-context.patch", "python-helpers.patch"):
+        patch = Path(__file__).with_name(name).resolve()
+        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
+                       cwd=destination, check=True, stdout=subprocess.DEVNULL)
     verify_toolkit(destination, corrected=True)
     require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
             == set(PINNED), "unexpected staged toolkit file")

@@ -10,8 +10,14 @@ import sys
 
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
-SCOPE = {"AGENTS.md", "helpers/operator.py", "helpers/dev-runner.py"}
-CHECKPOINT = "f24e276413dc65058ba0099034ecf1c5bba6c8e4"
+SCOPE = {"AGENTS.md", "dev.sh", "helpers/controls.sh", "helpers/boundary.py",
+         "helpers/restore.py", "helpers/smoke.py"}
+ADDED = {"helpers/stressfrei/" + name for name in
+         ("boundary.py", "controls.py", "portal_ops.py", "restore.py", "smoke.py", "synthetic.py")}
+RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
+CHECKPOINT = "1baae353817e9856489b25220a28528a8b6cd094"
+CHECKPOINT_SCOPE = {"AGENTS.md", "helpers/operator.py", "helpers/dev-runner.py"}
+CHECKPOINT_SHA = "70b514a7d04a613aeb9fbf0dbc064c5ff35062d06a38ab675c77b3141f632fc7"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -43,8 +49,8 @@ def verify_pointer(checkout, target):
             "installed guide pointer differs")
 
 
-def scope_hash(files):
-    return digest("".join(f"{digest(files[name][0])}  {name}\n" for name in sorted(SCOPE)).encode())
+def scope_hash(files, scope):
+    return digest("".join(f"{digest(files[name][0])}  {name}\n" for name in sorted(scope)).encode())
 
 
 def main(verb, project, commit, bundle, render_sha, toolkit_sha):
@@ -76,35 +82,39 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
     identity = {
         "commit": commit, "render_sha256": render_sha, "toolkit_sha256": toolkit_sha,
         "installed_config_sha256": digest(installed_config), "installed_config_mode": installed_mode,
+        "retained": {name: scope_hash({name: read_regular(target / name)}, {name}) for name in sorted(RETAINED)},
     }
     expected = expected_files(toolkit, render, target, settings)
-    current_files = {name: read_regular(target / name) for name in expected}
-    changed = {name for name in expected if current_files[name] != expected[name]}
+    current_files = {name: read_regular(target / name) for name in expected
+                     if (target / name).exists() or (target / name).is_symlink()}
+    changed = {name for name in current_files if current_files[name] != expected[name]}
+    missing = expected.keys() - current_files.keys()
 
     if verb == "capture":
-        require(changed == SCOPE and all(current_files[name][1] == expected[name][1] for name in SCOPE),
+        require(changed == SCOPE and missing == ADDED
+                and all(current_files[name][1] == expected[name][1] for name in SCOPE),
                 "installer replacement scope differs")
-        require(digest(current_files["helpers/dev-runner.py"][0]) ==
-                "aaea631e492e6fda3fcd6ad30bb9908cf9cc1bf29ae79820c0f32b7d4e898489",
-                "installed runner differs from the original pin")
+        previous = current_files | {"helpers/operator.py": read_regular(target / "helpers/operator.py")}
+        require(scope_hash(previous, CHECKPOINT_SCOPE) == CHECKPOINT_SHA,
+                "installed checkpoint differs from the approved E1 scope")
         record.mkdir(mode=0o700)
         rollback = record / "rollback-render"
         (rollback / "helpers").mkdir(parents=True)
         (rollback / "dev.json").write_bytes(source_config)
         for name in sorted(SCOPE):
             payload, mode = current_files[name]
-            path = record / "original-dev-runner.py" if name.endswith("/dev-runner.py") else rollback / name
+            path = record / "previous-dev.sh" if name == "dev.sh" else rollback / name
             path.write_bytes(payload)
             path.chmod(mode)
         write_json(record / "approved-before.json", {"files": {name: digest(current_files[name][0]) for name in sorted(SCOPE)}})
         write_json(record / "rollback-before.json", {"files": {name: digest(expected[name][0]) for name in sorted(SCOPE)}})
         write_json(record / "identity.json", identity)
-        print(f"Scoped before-state SHA-256 {scope_hash(current_files)}")
+        print(f"Scoped before-state SHA-256 {scope_hash(current_files, SCOPE)}")
     elif verb == "readback":
-        require(not changed, "installed bytes or modes differ from the approved render and corrected toolkit")
+        require(not changed and not missing, "installed bytes or modes differ from the approved render and corrected toolkit")
         require(json.loads(read_regular(record / "identity.json")[0]) == identity,
                 "candidate or opaque installed configuration changed across publication")
-        print(f"Installed replacement scope SHA-256 {scope_hash(current_files)}")
+        print(f"Installed replacement and addition scope SHA-256 {scope_hash(current_files, SCOPE | ADDED)}")
         print("Installed launcher, unchanged configuration and resolving guide pointer verified")
     else:
         raise ValueError("expected capture or readback")

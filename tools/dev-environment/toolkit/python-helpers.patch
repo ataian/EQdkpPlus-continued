@@ -1,0 +1,5 @@
+--- a/scripts/dev.sh
++++ b/scripts/dev.sh
+@@ -5 +5 @@
+-exec python3 "$dev_dir/helpers/dev-runner.py" "$dev_dir" "$@"
++exec python3 -I "$dev_dir/helpers/dev-runner.py" "$dev_dir" "$@"

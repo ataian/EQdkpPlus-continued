@@ -20,7 +20,7 @@ from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
 from restore import ARCHIVE_HASH, DATABASE, Rejected, require
 from synthetic import make
 
-INSTALL = Path(__file__).resolve().parents[1]
+INSTALL = Path(__file__).resolve().parents[2]
 PROJECT = INSTALL.parent
 CHECKOUT = PROJECT / "src/portal"
 PRIVATE = PROJECT / ".local/portal-state"
@@ -305,7 +305,7 @@ def isolation(bound):
     helper = ("--mount", f"type=bind,source={INSTALL / 'helpers'},target=/opt/project-dev,readonly")
     flags = ("--network", network, "--pull", "never", "--read-only", "--cap-drop", "ALL",
              "--security-opt", "no-new-privileges:true", "--log-driver", "none", "--label", label)
-    script = "/opt/project-dev/boundary.py"
+    script = "/opt/project-dev/stressfrei/boundary.py"
     try:
         canary = bound.docker("run", "-d", *flags, *helper, PORTAL_IMAGE, "python3", "-B", script, "serve").decode().strip()
         resource, = json.loads(bound.docker("inspect", canary))
