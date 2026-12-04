@@ -14,8 +14,8 @@ Messung: `diff -rq` je Komponente gegen Tarball des genannten Stands; Rohdaten i
 Docs/Tests, `package.xml`-Metadaten) sind nicht als Abweichung gezählt.
 
 Alle 31 Repositories liegen zusätzlich als **Archiv-Spiegel** außerhalb dieses Repositories:
-`../upstream/<repo>.git` (bare Mirrors, 180 MB, Stand 2026-12-04, Übersicht in
-`../upstream/MANIFEST.md`). Das ist eine Versicherung gegen das Verschwinden der Quellen,
+`../../upstream/eqdkp/<repo>.git` (bare Mirrors, 180 MB, Stand 2026-12-04, Übersicht in
+`../../upstream/eqdkp/MANIFEST.md`). Das ist eine Versicherung gegen das Verschwinden der Quellen,
 keine Entwicklungsgrundlage.
 
 ## Core
