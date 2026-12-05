@@ -14,7 +14,7 @@ Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate che
 
 ## Optional synthetic Portal
 
-Use disposable synthetic state. Tools join the internal `api` bridge, MariaDB joins the internal `db` bridge, and Portal joins both plus the `default` ingress bridge. Portal alone publishes TCP `127.0.0.1:18083` to its port 80. The launcher checks the projected commit against the installed candidate and owned state before starting services. Apache checks the Host header, gates requests on fixture readiness and protects non-public files, including extension staging. Portal handles routing, sessions, forms and authorization. Source is read-only. App data and the synthetic database can be written by Portal. The app DB user has schema DML and table-specific DROP for the import cache and application logs. Real archives, operational records and real credentials are excluded.
+Use disposable synthetic state. Tools join the internal `api` bridge, MariaDB joins the internal `db` bridge, and Portal joins both plus the `default` ingress bridge. Portal alone publishes TCP `127.0.0.1:18083` to its port 80. The launcher checks the projected commit against the installed candidate and owned state before starting services. Apache checks the Host header, gates requests on fixture readiness and honors Portal-generated extension repository authorization files. Portal handles routing, sessions, forms and authorization. Source is read-only. App data and the synthetic database can be written by Portal. The app DB user has schema DML and table-specific DROP for the import cache and application logs. Real archives, operational records and real credentials are excluded.
 
 After local installation and readback, run these steps from the candidate checkout.
 
@@ -57,6 +57,7 @@ Run the browser journey with one importer at a time. Use private browser context
 2. Select `EQdkpPlus XML Format` and submit `@PROJECT@/.local/portal-state/raid.xml`. Review the matched raid and members, save, and reopen the saved raid link in Raid Management. Confirm `Phase1Aster` and `Phase1Birch` once each and no `Phase1Cedar`. Record the scoped persisted readback before import, after save, and after each negative check with `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance`.
 3. Submit malformed XML in a fresh import attempt. Confirm app rejection and unchanged readback. In a separate browser context sign in as the reader and open the ordinary import route. Confirm app permission denial and unchanged readback.
 4. As the importer, use the administration Logs page to clear the disposable application logs. Verify that prior rows disappear and the app records the log-clear action.
+5. In Extensions, use Manual Upload with a synthetic ZIP containing only a text file. Confirm Portal rejects the missing package manifest, creates `repository/tmp/.htaccess` in the disposable data directory, and returns HTTP 403 for the generated `repository/tmp/index.html`. Check that a shipped public asset still returns HTTP 200.
 
 If the existing authorized SSH route is available, run the same synthetic journey with a local forward while the stack is live. Use the verified login target from the existing route. Using 18083 on the client preserves the application's approved Host header.
 

@@ -106,7 +106,7 @@ def raid(checkout, passwords):
     options = (checkout / "install/schemas/mysql_data.sql").read_text()
     auth = re.findall(r"INSERT INTO __auth_options .+ VALUES \('([a-z0-9_]+)',", options)
     grants = ", ".join(f"(10,{auth.index(permission) + 1},'Y')"
-                       for permission in ("a_raid_upd", "a_logs_view", "a_logs_del"))
+                       for permission in ("a_raid_upd", "a_logs_view", "a_logs_del", "a_extensions_man"))
     calendar_menu = hashlib.md5(b"category6", usedforsecurity=False).hexdigest()
     fixture = page(checkout)
     fixture += "".join(f"CREATE TABLE `eqdkp10_{name}` "

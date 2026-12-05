@@ -8,5 +8,5 @@ test -f /var/www/html/config.php
 test -d /var/www/html/data
 # Only private application state is writable.
 data=/var/www/html/data/@DATA_FOLDER@
-chown www-data:www-data /var/www/html/data "$data" "$data/tmp" "$data/repository" "$data/repository/tmp"
+chown www-data:www-data /var/www/html/data "$data" "$data/tmp"
 exec apache2-foreground

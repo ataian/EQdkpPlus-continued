@@ -60,8 +60,12 @@ def model(assets):
         "REQUEST_METHOD", "QUERY_STRING", "unset Cookie", "form-action", "default-src", "DirectoryIndex disabled",
     )), "Apache still overrides ordinary browser behavior"
     assert ".phase1-ready !-f" in apache and "Require all denied" in apache
-    assert "repository" in apache.partition("<DirectoryMatch")[2].partition("</DirectoryMatch>")[0], (
-        "extension staging directory is unprotected"
+    assert "repository" not in apache.partition("<DirectoryMatch")[2].partition("</DirectoryMatch>")[0], (
+        "Apache replaces the Portal's extension staging denial"
+    )
+    repository = apache.partition('<Directory /var/www/html/data/@DATA_FOLDER@/repository>')[2]
+    assert repository.partition("</Directory>")[0].strip() == "AllowOverride AuthConfig", (
+        "extension staging must use the Portal-generated authorization file"
     )
     compose = json.loads((assets / "compose.yaml").read_text())
     services = compose["services"]
