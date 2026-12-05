@@ -11,12 +11,11 @@ import sys
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {
-    "AGENTS.md", "helpers/portal.sh", "helpers/stressfrei/controls.py",
-    "helpers/stressfrei/portal_ops.py", "helpers/stressfrei/synthetic.py",
+    "AGENTS.md", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
 }
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "63609b2f2d65659463b9ac490e0cc24543aa4512"
-CHECKPOINT_SHA = "5ff6b456d19ebabf3dc5efae5348b3efc30dbe259a04ee4159ee422b66810929"
+CHECKPOINT = "6e9c36a7d5f26ace81583153d9d8b937d721e162"
+CHECKPOINT_SHA = "4be3fc9efd8373edd9583528e7c5b6703c8872e3e3919c2174d08bc4708784e2"
 
 
 def expected_files(toolkit, render, target, settings):

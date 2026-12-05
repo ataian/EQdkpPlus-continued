@@ -5,7 +5,10 @@ if (PHP_SAPI !== 'cli') {
 }
 
 define('EQDKP_INC', true);
-abstract class gen_class {}
+abstract class gen_class {
+    // The production parent unregisters from a registry this isolated harness does not create.
+    public function __destruct() {}
+}
 require '/workspace/libraries/template/template.class.php';
 
 final class MissingMainLayout extends RuntimeException {}

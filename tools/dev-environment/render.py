@@ -10,7 +10,7 @@ from pathlib import Path
 
 ASSET_ROOT = "tools/dev-environment"
 BASE = "dbd3a9166eb11d9c2234944d619dc01d7f9f8244"
-CHECKPOINT = "63609b2f2d65659463b9ac490e0cc24543aa4512"
+CHECKPOINT = "6e9c36a7d5f26ace81583153d9d8b937d721e162"
 INITIAL_CANDIDATE = "f24e276413dc65058ba0099034ecf1c5bba6c8e4"
 
 
@@ -24,7 +24,7 @@ def render(project, checkout, revision, destination):
     assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
     assert re.fullmatch(r"[0-9a-f]{40}", revision)
     assert git(checkout, "rev-parse", revision + "^").decode().strip() == CHECKPOINT
-    assert git(checkout, "rev-parse", CHECKPOINT + "~14").decode().strip() == INITIAL_CANDIDATE
+    assert git(checkout, "rev-parse", CHECKPOINT + "~15").decode().strip() == INITIAL_CANDIDATE
     assert git(checkout, "rev-parse", INITIAL_CANDIDATE + "^").decode().strip() == BASE
     assert not destination.exists() and not destination.is_symlink()
     assert destination.parent.resolve(strict=True) == destination.parent
