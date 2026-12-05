@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -60,6 +61,10 @@ def model(assets):
     assert services["portal"]["ports"] == [
         {"host_ip": "127.0.0.1", "published": "18083", "target": 80, "protocol": "tcp", "mode": "ingress"}
     ]
+    for service in ("tools", "portal-tools", "portal"):
+        workspace, = [mount for mount in services[service]["volumes"] if mount["target"] == "/workspace"]
+        assert workspace["source"] == "${DEV_STRESSFREI_SOURCE:?launcher source projection required}", service
+        assert workspace["read_only"] and not workspace["bind"]["create_host_path"], service
     for service in ("portal", "db"):
         guard, = [mount for mount in services[service]["volumes"]
                   if mount["target"] == "/opt/stressfrei-synthetic"]
@@ -122,6 +127,8 @@ def operator(assets):
                 assert not allowed
             else:
                 assert allowed
+    cleanup_listener(ops, local, wildcard)
+    cleanup_canary(ops)
     try:
         ops["prepare"]("real")
     except ops["Rejected"] as error:
@@ -157,6 +164,64 @@ def operator(assets):
             connect.assert_called_once_with("127.0.0.1", 18083, timeout=5)
             assert session.request.call_args.args == ("GET", "/index.php?a=1")
             session.close.assert_called_once()
+
+
+def cleanup_listener(ops, local, wildcard):
+    absent = ops["require_no_listener"]
+    for output in (b"", local, wildcard, b"LISTEN 0 128 192.0.2.1:18083 0.0.0.0:*\n"):
+        with patch.dict(absent.__globals__, run=lambda *args, **kwargs: output):
+            try:
+                absent()
+            except ops["Rejected"]:
+                assert output
+            else:
+                assert not output, "a host listener was missed"
+    with patch.dict(absent.__globals__, run=lambda *args, **kwargs: denied(ops["Rejected"])):
+        try:
+            absent()
+        except ops["Rejected"]:
+            pass
+        else:
+            raise AssertionError("failed listener inventory was treated as absence")
+
+
+def cleanup_canary(ops):
+    for leftover in (None, "ps", "network"):
+        class Bound:
+            def resources(self):
+                return {}
+
+            def docker(self, *args):
+                return b"owned-id\n" if args[0] == leftover and args[-1].startswith(
+                    "label=org.stressfrei.phase1.canary-owner=") else b""
+
+        try:
+            ops["require_no_owned_resources"](Bound())
+        except ops["Rejected"]:
+            assert leftover
+        else:
+            assert not leftover, "a separately owned canary was missed"
+
+    teardown = ops["teardown"]
+    for leftover in (None, "ps", "network"):
+        with TemporaryDirectory(prefix="stressfrei-teardown-recording-") as directory:
+            private = Path(directory) / "portal-state"
+            cache = Path(directory) / "portal-cache"
+            private.mkdir()
+            cache.mkdir()
+            bound = Bound()
+            steps = []
+            bound.dc = lambda *args: steps.append(args[0])
+            with patch.dict(teardown.__globals__, PRIVATE=private, CACHE=cache, READY=private / "ready",
+                            require_no_listener=lambda: None, verify_private_mounts=lambda: None,
+                            clear_mapped_data=lambda *args: None), redirect_stdout(StringIO()):
+                try:
+                    teardown(bound)
+                except ops["Rejected"]:
+                    assert leftover and private.is_dir() and cache.is_dir()
+                else:
+                    assert not leftover and not private.exists() and not cache.exists()
+            assert steps == ["down"]
 
 
 def runner_tools(normalized, runner):
@@ -207,12 +272,105 @@ def runner_tools(normalized, runner):
     check(drift, "invalid development service dependency: portal-tools")
 
 
+def source_projection(assets, runner):
+    with TemporaryDirectory(prefix="stressfrei-source-recording-") as directory:
+        project = Path(directory)
+        checkout = project / "src/portal"
+        checkout.mkdir(parents=True)
+        (project / ".local").mkdir()
+        git = ["git", "-C", str(checkout)]
+
+        def commit():
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=Sentinel", "-c", "user.email=sentinel@example.invalid",
+                                  "commit", "-qm", "Synthetic source sentinel"], check=True)
+
+        subprocess.run(git + ["init", "-q"], check=True)
+        credential = Path("libraries/twitter/twitter.config.php")
+        (checkout / ".gitignore").write_text(f"/{credential}\n")
+        sentinel = checkout / credential
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_text("synthetic instance credential sentinel\n")
+        (checkout / "index.php").write_text("committed sentinel sibling\n")
+        commit()
+        select = runner["stressfrei_source"]
+        first = select(project, checkout, prepare=True)
+        assert not (first / credential).exists() and (first / "index.php").is_file()
+        subprocess.run(git + ["add", "-f", str(credential)], check=True)
+        commit()
+        mask = os.umask(0o077)
+        try:
+            projected = select(project, checkout, prepare=True)
+        finally:
+            os.umask(mask)
+        assert first != projected and not (projected / credential).exists()
+        assert sentinel.is_file() and (projected / "index.php").is_file()
+        assert projected.stat().st_mode & 0o777 == 0o755
+        assert projected.parent.stat().st_mode & 0o777 == 0o700
+        compose = json.loads((assets / "compose.yaml").read_text().replace(
+            "${DEV_STRESSFREI_SOURCE:?launcher source projection required}", str(projected)
+        ).replace("@PROJECT@", str(project)))
+        verify = runner["validate_stressfrei_source"]
+        verify(compose, checkout, projected)
+        for service in ("tools", "portal-tools", "portal"):
+            drift = deepcopy(compose)
+            mount = next(item for item in drift["services"][service]["volumes"] if item["target"] == "/workspace")
+            for field, value in (("source", str(checkout)), ("read_only", False)):
+                altered = dict(mount)
+                mount[field] = value
+                try:
+                    verify(drift, checkout, projected)
+                except runner["Invalid"]:
+                    mount.update(altered)
+                else:
+                    raise AssertionError(f"{service} accepted changed source {field}")
+        (projected / credential).parent.mkdir(parents=True, exist_ok=True)
+        (projected / credential).touch()
+        try:
+            select(project, checkout)
+        except runner["Invalid"]:
+            pass
+        else:
+            raise AssertionError("an altered projection was accepted")
+    print("PASS: ignored and committed sentinels excluded; all source bind negatives rejected")
+
+
+def denied(error):
+    raise error("inventory denied")
+
+
+def source_lint(assets):
+    with TemporaryDirectory(prefix="stressfrei-lint-recording-") as directory:
+        root = Path(directory)
+        checkout = root / "checkout"
+        sentinel = checkout / "libraries/twitter/twitter.config.php"
+        inherited = checkout / "libraries/icalcreator/iCalcreator.class.php"
+        for path in (sentinel, inherited):
+            path.parent.mkdir(parents=True)
+            path.write_text("disposable lint fixture\n")
+        recorder = root / "php"
+        recorder.write_text('#!/bin/sh\n[ "$1" = -l ] || exit 0\nprintf "%s\\n" "$2" >> "$RECORD"\n'
+                            'case "$2" in */iCalcreator.class.php) exit 1;; esac\n')
+        recorder.chmod(0o700)
+        record = root / "record"
+        result = subprocess.run(["/bin/sh", assets / "helpers/check.sh"], cwd=checkout,
+                                env=os.environ | {"PATH": f'{root}:{os.environ["PATH"]}', "RECORD": str(record)},
+                                capture_output=True)
+        assert result.returncode == 1 and b"./libraries/icalcreator/iCalcreator.class.php" in result.stderr
+        assert record.read_text().splitlines() == ["./libraries/icalcreator/iCalcreator.class.php"], (
+            "the disposable credential sentinel was selected for lint"
+        )
+
+
 if __name__ == "__main__":
     assets = Path(sys.argv[1]).resolve()
     model(assets)
     operator(assets)
+    source_lint(assets)
     if len(sys.argv) > 2:
-        runner_tools(Path(sys.argv[3]), runpy.run_path(sys.argv[2]))
+        runner = runpy.run_path(sys.argv[2])
+        runner_tools(Path(sys.argv[3]), runner)
+        source_projection(assets, runner)
     if len(sys.argv) > 4:
         page_import(assets, Path(sys.argv[4]))
     print("PASS: portless tools and opt-in Portal contract")

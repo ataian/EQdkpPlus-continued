@@ -34,6 +34,8 @@ DATA_FOLDER = "@DATA_FOLDER@"
 READY = PRIVATE / "web/.phase1-ready"
 NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}, "portal-tools": {"db"}}
 INTERNAL = {"default": False, "api": True, "db": True}
+CANARY_LABEL = "org.stressfrei.phase1.canary"
+CANARY_OWNER = "org.stressfrei.phase1.canary-owner=" + MODEL
 
 
 def run(argv, *, data=None, timeout=60, expected=0):
@@ -66,6 +68,8 @@ def write(path, text, mode=0o600):
 def prepare(mode):
     require(mode == "synthetic", "v7 only permits a synthetic fixture")
     require(not PRIVATE.exists() and not CACHE.exists(), "an owned state directory already exists")
+    runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
+    runner["stressfrei_source"](PROJECT, CHECKOUT, revision=CANDIDATE, prepare=True)
     # These directories are private even when individual files need a mapped container reader.
     PRIVATE.mkdir(mode=0o700)
     CACHE.mkdir(mode=0o700)
@@ -83,6 +87,8 @@ def prepare(mode):
         attributes, name = entry.split(b"\t", 1)
         relative = Path(os.fsdecode(name))
         if relative.parts[0] in {"archived", "smf-themes", "install", "tools", "data", "news"}:
+            continue
+        if relative == runner["STRESSFREI_CREDENTIAL"]:
             continue
         require(attributes.split()[0] in {b"100644", b"100755"}, "unsupported checkout entry")
         if relative.name.startswith(".") or relative.name in {"config.php", "cronjob.php"}:
@@ -160,18 +166,27 @@ def verify_live_ports(name, item):
 
 
 def verify_host_listener():
-    rows = run(["ss", "-H", "-ltn", "sport = :18083"], timeout=5).decode().splitlines()
+    rows = listener_rows()
     require(rows and all(row.split()[3:4] == ["127.0.0.1:18083"] for row in rows),
             "expected only a host loopback listener on TCP 18083")
+
+
+def listener_rows():
+    return run(["ss", "-H", "-ltn", "sport = :18083"], timeout=5).decode().splitlines()
 
 
 class Bound:
     def __init__(self):
         runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
         config = json.loads((INSTALL / "dev.json").read_text())
+        require(config.get("checkouts") == {"portal": {"host_path": str(CHECKOUT), "mount": "/workspace"}},
+                "Stressfrei operator checkout binding changed")
         self.engine = runner["Engine"](config["engine"])
         self.compose = runner["compose_command"](self.engine, MODEL, INSTALL / "compose.yaml")
-        self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0"}
+        self.source = runner["stressfrei_source"](PROJECT, CHECKOUT, revision=CANDIDATE)
+        self.validate_source_mounts = runner["validate_stressfrei_source"]
+        self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0",
+                                               "DEV_STRESSFREI_SOURCE": str(self.source)}
         require(self.engine.rootless, "expected the approved rootless binding")
 
     def docker(self, *args, data=None, timeout=30, expected=0):
@@ -209,6 +224,7 @@ class Bound:
     def inspect_model(self):
         model = json.loads(self.dc("config", "--format", "json"))
         verify_resolved_networks(model)
+        self.validate_source_mounts(model, CHECKOUT, self.source)
         portal, db, tools, restore_tools = (model["services"][name] for name in ("portal", "db", "tools", "portal-tools"))
         require(portal["image"] == tools["image"] == restore_tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
@@ -221,7 +237,7 @@ class Bound:
                 source = Path(mount["source"])
                 require(mount["type"] == "bind" and mount.get("bind", {}).get("create_host_path", False) is False
                         and source.resolve(strict=True) == source
-                        and (source == CHECKOUT or source.is_relative_to(INSTALL / "helpers")
+                        and (source == self.source or source.is_relative_to(INSTALL / "helpers")
                              or source.is_relative_to(PRIVATE) or source == CACHE.parent),
                         "unexpected host mount source")
         for tag in {PORTAL_IMAGE, DB_IMAGE}:
@@ -351,18 +367,21 @@ def isolation(bound):
     finally:
         connection.close()
     name = MODEL + "-canary-" + secrets.token_hex(8)
-    label = "org.stressfrei.phase1.canary=" + name
-    network = bound.docker("network", "create", "--internal", "--label", label, name).decode().strip()
+    label = CANARY_LABEL + "=" + name
+    require_no_canary(bound, CANARY_OWNER)
+    network = bound.docker("network", "create", "--internal", "--label", label,
+                           "--label", CANARY_OWNER, name).decode().strip()
     canary = ""
     probe_file = CACHE / "canary-ip"
     helper = ("--mount", f"type=bind,source={INSTALL / 'helpers'},target=/opt/project-dev,readonly")
     flags = ("--network", network, "--pull", "never", "--read-only", "--cap-drop", "ALL",
-             "--security-opt", "no-new-privileges:true", "--log-driver", "none", "--label", label)
+             "--security-opt", "no-new-privileges:true", "--log-driver", "none",
+             "--label", label, "--label", CANARY_OWNER)
     script = "/opt/project-dev/stressfrei/boundary.py"
     try:
         canary = bound.docker("run", "-d", *flags, *helper, PORTAL_IMAGE, "python3", "-B", script, "serve").decode().strip()
         resource, = json.loads(bound.docker("inspect", canary))
-        require(resource["Config"]["Labels"]["org.stressfrei.phase1.canary"] == name, "wrong canary owner")
+        require(resource["Config"]["Labels"][CANARY_LABEL] == name, "wrong canary owner")
         address = resource["NetworkSettings"]["Networks"][name]["IPAddress"]
         require(re.fullmatch(r"[0-9.]+", address), "canary address unavailable")
         canary_client = ("run", "--rm", *flags, *helper, PORTAL_IMAGE, "python3", "-B", script)
@@ -394,13 +413,16 @@ def isolation(bound):
         run([INSTALL / "dev.sh", "isolation-probe"], timeout=45)
         require(json.loads(bound.docker(*canary_client, "counts", address)) == baseline,
                 "synthetic canary observed a connection or DNS probe")
-        write(CACHE / "canary-complete", CANDIDATE)
-        print("Synthetic cross-network TCP and DNS controls verified")
     finally:
         probe_file.unlink(missing_ok=True)
-        if canary:
-            bound.docker("rm", "-f", canary)
-        bound.docker("network", "rm", network)
+        try:
+            if canary:
+                bound.docker("rm", "-f", canary)
+        finally:
+            bound.docker("network", "rm", network)
+        require_no_canary(bound, label)
+    write(CACHE / "canary-complete", CANDIDATE)
+    print("Synthetic cross-network TCP and DNS controls verified; exact canary absent")
 
 
 def fixture(case):
@@ -522,9 +544,7 @@ def observe_failed_import(bound):
 
 
 def require_no_listener():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.settimeout(2)
-        require(listener.connect_ex(("127.0.0.1", 18083)) != 0, "a listener remains")
+    require(not listener_rows(), "a host TCP 18083 listener remains")
 
 
 def verify_private_mounts():
@@ -552,6 +572,13 @@ def clear_mapped_data(bound, path, target, image):
 def require_no_owned_resources(bound):
     require(not bound.resources() and not bound.docker("network", "ls", "-q", "--filter",
             f"label=com.docker.compose.project={MODEL}").strip(), "owned engine resources remain")
+    require_no_canary(bound, CANARY_OWNER)
+
+
+def require_no_canary(bound, label):
+    containers = bound.docker("ps", "-aq", "--filter", f"label={label}")
+    networks = bound.docker("network", "ls", "-q", "--filter", f"label={label}")
+    require(not containers.strip() and not networks.strip(), "owned canary resources remain")
 
 
 def remove_owned_state():
@@ -612,7 +639,9 @@ def main(action, operands):
         require(not operands, "unexpected operator arguments")
         require(not any(path.exists() or path.is_symlink() for path in (PRIVATE, CACHE)),
                 "unexpected Portal state in the portless tools usage")
-        require(not Bound().resources(), "unexpected Portal project containers in the portless tools usage")
+        bound = Bound()
+        require(not bound.resources(), "unexpected Portal project containers in the portless tools usage")
+        require_no_canary(bound, CANARY_OWNER)
         require_no_listener()
         print("Portless tools usage verified: no Portal or DB containers, listener or test state")
         return
@@ -655,9 +684,7 @@ def main(action, operands):
         bound.inspect_model()
         require(not READY.exists() and not any(item["State"]["Running"] for item in bound.resources().values()),
                 "expected closed, stopped state before startup")
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
-            client.settimeout(2)
-            require(client.connect_ex(("127.0.0.1", 18083)) != 0, "a loopback listener already exists")
+        require_no_listener()
         print("Resolved model, owned resources and preloaded images verified")
     elif action == "isolation":
         isolation(bound)

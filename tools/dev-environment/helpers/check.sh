@@ -3,7 +3,8 @@ set -eu
 
 lint() {
     command -v php >/dev/null || return 127
-    find "$1" \( -path "$1/.git" -o -path "$1/archived" -o -path "$1/smf-themes" \) -prune -o \
+    find "$1" \( -path "$1/.git" -o -path "$1/archived" -o -path "$1/smf-themes" -o \
+        -path "$1/libraries/twitter/twitter.config.php" \) -prune -o \
         -type f -name '*.php' -exec /bin/sh -c '
             status=0
             for file do

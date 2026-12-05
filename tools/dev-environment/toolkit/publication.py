@@ -11,11 +11,14 @@ import sys
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {
-    "AGENTS.md", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
+    "AGENTS.md", "compose.yaml", "helpers/check.sh", "helpers/dev-runner.py",
+    "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
 }
+RUNNER = "helpers/dev-runner.py"
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "6e9c36a7d5f26ace81583153d9d8b937d721e162"
-CHECKPOINT_SHA = "4be3fc9efd8373edd9583528e7c5b6703c8872e3e3919c2174d08bc4708784e2"
+CHECKPOINT = "8ad90d4face8f5861ad24c988994add7f1cd2ddd"
+CHECKPOINT_SHA = "ca8364b899b084c543a7e5d58d438f6da27740fb98f8b19e6272f05dfca68f8b"
+CHECKPOINT_TOOLKIT_SHA = "c29460813aa3201f72e934f5ffd1db83337c846d8491b97f294b14fab539b0e9"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -56,7 +59,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, v8=True)
+    verify_toolkit(toolkit, corrected=True, review1=True)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -94,11 +97,16 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
                 "installer replacement scope differs")
         require(scope_hash(current_files, SCOPE) == CHECKPOINT_SHA,
                 "installed checkpoint differs from the approved replacement scope")
+        previous = bundle / "rollback-toolkit"
+        verify_toolkit(previous, corrected=True, v8=True)
+        require(manifest(previous) == CHECKPOINT_TOOLKIT_SHA
+                and read_regular(previous / "scripts/dev-runner.py") == current_files[RUNNER],
+                "rollback toolkit differs from the installed checkpoint")
         record.mkdir(mode=0o700)
         rollback = record / "rollback-render"
         (rollback / "helpers/stressfrei").mkdir(parents=True)
         (rollback / "dev.json").write_bytes(source_config)
-        for name in sorted(SCOPE):
+        for name in sorted(SCOPE - {RUNNER}):
             payload, mode = current_files[name]
             path = rollback / name
             path.write_bytes(payload)

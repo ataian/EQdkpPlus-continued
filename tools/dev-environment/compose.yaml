@@ -30,8 +30,9 @@
       "volumes": [
         {
           "type": "bind",
-          "source": "@CHECKOUT@",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
           "target": "/workspace",
+          "read_only": true,
           "bind": {
             "create_host_path": false
           }
@@ -89,8 +90,9 @@
       "volumes": [
         {
           "type": "bind",
-          "source": "@CHECKOUT@",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
           "target": "/workspace",
+          "read_only": true,
           "bind": {
             "create_host_path": false
           }
@@ -172,7 +174,7 @@
         },
         {
           "type": "bind",
-          "source": "@CHECKOUT@",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
           "target": "/workspace",
           "read_only": true,
           "bind": {
