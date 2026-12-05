@@ -29,7 +29,7 @@ def fixture_row(rows, table):
     prefix = f"INSERT INTO `eqdkp10_{table}` (".encode()
     row, = (statement for statement in rows if statement.startswith(prefix))
     columns, values = row[len(prefix):].decode().removesuffix(");").split(") VALUES (", 1)
-    return dict(zip((column.strip("`") for column in columns.split(",")),
+    return dict(zip((column.strip().strip("`") for column in columns.split(",")),
                     next(csv.reader([values], quotechar="'", strict=True)), strict=True))
 
 
@@ -57,4 +57,8 @@ category = fixture_row(rows, "article_categories")
 subprocess.run(
     ["php", "/workspace/tools/dev-environment/toolkit/article-data-contract.php"],
     input=json.dumps({"article": article, "category": category}), text=True, check=True,
+)
+subprocess.run(
+    ["php", "/workspace/tools/dev-environment/toolkit/layout-contract.php", fixture_row(rows, "styles")["template_path"]],
+    check=True,
 )

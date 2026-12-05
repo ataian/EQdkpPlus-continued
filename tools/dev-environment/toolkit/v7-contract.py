@@ -28,6 +28,12 @@ def page_import(assets, checkout):
     article, = [statement for statement in restore["statements"](verified)
                 if statement.startswith(b"INSERT INTO `eqdkp10_articles` (")]
     assert article.endswith(b",'a:0:{}','a:0:{}','a:0:{}');"), "article lists were not serialized"
+    style, = [statement for statement in restore["statements"](verified)
+              if statement.startswith(b"INSERT INTO `eqdkp10_styles` (") and b" VALUES (1," in statement]
+    assert b"'eqdkp_bfa'" in style and (checkout / "templates/eqdkp_bfa/index.tpl").is_file(), (
+        "default style does not select the shipped layout"
+    )
+    assert counts["eqdkp10_styles"] == 1
     assert fixture["PAGE_MARKER"].encode() in sql.getvalue()
     assert b"UNIQUE (`calendar_events_id`, `member_id`)" in sql.getvalue()
     raid_members, = [statement for statement in restore["statements"](verified)

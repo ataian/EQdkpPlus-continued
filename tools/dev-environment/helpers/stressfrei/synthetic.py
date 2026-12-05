@@ -1,6 +1,7 @@
 """Private synthetic fixture inputs for E3 and E4. Contains no selected data."""
 
 import re
+from xml.etree import ElementTree
 
 PAGE_MARKER = "This is the Phase 1 synthetic article marker."
 # Checked against the product's dummy game and CSS class lookup by the portless test.
@@ -23,10 +24,30 @@ def maintenance_hash(checkout):
     return hashlib.md5(f"a:{len(names)}:{{{serialized}}}".encode(), usedforsecurity=False).hexdigest()
 
 
+def style_seed(checkout, structure):
+    template = checkout / "templates/eqdkp_bfa"
+    package = ElementTree.parse(template / "package.xml").getroot()
+    if package.findtext("folder") != template.name or not (template / "index.tpl").is_file():
+        raise ValueError("the synthetic style requires its shipped layout")
+    definition = structure.partition("CREATE TABLE `__styles` (\n")[2].partition("\n)")[0]
+    columns = set(re.findall(r"(?m)^\s*`([a-z0-9_]+)` ", definition))
+    values = {"style_name": package.findtext("name"), "style_version": package.findtext("version"),
+              "template_path": template.name, "enabled": "1", "additional_fields": "a:0:{}"}
+    for setting in ElementTree.parse(template / "settings.xml").getroot():
+        if setting.tag in columns and setting.tag not in values:
+            values[setting.tag] = (setting.text or "").strip()
+    fields = ", ".join(f"`{name}`" for name in values)
+    literals = []
+    for value in values.values():
+        encoded = value.replace("\\", "\\\\").replace("\n", "\\n").replace("'", "''")
+        literals.append(f"'{encoded}'")
+    return f"INSERT INTO `eqdkp10_styles` (`style_id`, {fields}) VALUES (1,{','.join(literals)});\n"
+
+
 def page(checkout):
     schema = checkout / "install/schemas"
-    fixture = ((schema / "mysql_structure.sql").read_text() + "\n" +
-               (schema / "mysql_data.sql").read_text())
+    structure = (schema / "mysql_structure.sql").read_text()
+    fixture = structure + "\n" + (schema / "mysql_data.sql").read_text()
     # Keep the calendar constraint in the CREATE statement accepted by the restore parser.
     fixture = re.sub(
         r"(?m)^(\tPRIMARY KEY \(`id`\))\n\)([ \t]+DEFAULT CHARSET=[^\n]+)\n"
@@ -41,11 +62,12 @@ def page(checkout):
         "",
         fixture,
     )
-    fixture = re.sub(r"(?m)^INSERT INTO `__(?:articles|article_categories)`.*\n", "", fixture)
+    fixture = re.sub(r"(?m)^INSERT INTO `__(?:articles|article_categories|styles)`.*\n", "", fixture)
     fixture = re.sub(r"(?m)^CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", fixture)
     fixture = re.sub(r"(?m)^(DROP TABLE IF EXISTS |CREATE TABLE |INSERT INTO )`?__(\w+)`?",
                      lambda match: f"{match[1]}`eqdkp10_{match[2]}`", fixture)
     fixture = re.sub(r"(?m)^\)\s+DEFAULT CHARSET=", ") ENGINE=InnoDB DEFAULT CHARSET=", fixture)
+    fixture += "\n" + style_seed(checkout, structure)
     config = {
         "plus_version": "2.3.39.0", "default_style": "1", "default_lang": "english",
         "default_locale": "C", "timezone": "UTC", "default_game": "dummy", "eqdkp_layout": "normal",
