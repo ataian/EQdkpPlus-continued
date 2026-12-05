@@ -15,7 +15,11 @@ from unittest.mock import patch
 def model(assets):
     compose = json.loads((assets / "compose.yaml").read_text())
     services = compose["services"]
-    assert set(services) == {"tools", "db", "portal"}
+    assert not services["tools"].get("secrets"), "ordinary tools require absent Portal credentials"
+    assert set(services) == {"tools", "portal-tools", "db", "portal"}
+    assert services["portal-tools"]["networks"] == ["db"]
+    assert set(services["portal-tools"]["secrets"]) == {"portal_app", "portal_import"}
+    assert not services["portal-tools"].get("ports") and not services["portal-tools"].get("depends_on")
     assert set(compose["networks"]) == {"default", "api", "db"}
     assert compose["networks"]["default"]["driver"] == "bridge"
     assert not compose["networks"]["default"].get("internal")
@@ -49,7 +53,7 @@ def operator(assets):
         network["name"] = f'{ops["MODEL"]}_{key}'
     verify = ops["verify_resolved_networks"]
     verify(compose)
-    for name in ("tools", "db", "portal"):
+    for name in ("tools", "portal-tools", "db", "portal"):
         changed = deepcopy(compose)
         if name == "portal":
             changed["services"][name]["ports"][0]["host_ip"] = "0.0.0.0"
@@ -122,8 +126,46 @@ def operator(assets):
             session.close.assert_called_once()
 
 
+def runner_tools(assets, runner):
+    resolve = runner["validate_compose"]
+    model = json.loads((assets / "compose.yaml").read_text())
+    env = {"DEV_TOOLS_IMAGE": "fixture-tools", "DEV_TOOLS_USER": "0:0"}
+    for name in ("tools", "portal-tools"):
+        service = model["services"][name]
+        service.update(image=env["DEV_TOOLS_IMAGE"], user=env["DEV_TOOLS_USER"])
+    scoped = model["services"]["portal-tools"]
+    scoped["secrets"] = [{"source": secret} for secret in scoped["secrets"]]
+    mounts = {Path(item["target"]): (Path(item["source"]), item.get("read_only", False))
+              for item in model["services"]["tools"]["volumes"]}
+
+    def check(value, diagnostic=None):
+        with patch.dict(resolve.__globals__, output=lambda *args, **kwargs: json.dumps(value)):
+            try:
+                resolve(["fixture"], env, mounts, ["portal"])
+            except runner["Invalid"] as error:
+                assert diagnostic and diagnostic in str(error), str(error)
+            else:
+                assert diagnostic is None, f"guard did not fail: {diagnostic}"
+
+    check(model)
+    drift = deepcopy(model)
+    drift["services"]["tools"]["secrets"] = scoped["secrets"]
+    check(drift, "ordinary tools must be credential-free")
+    drift = deepcopy(model)
+    drift["services"]["portal-tools"]["networks"] = ["default"]
+    check(drift, "owned internal DB bridge")
+    drift = deepcopy(model)
+    drift["secrets"]["portal_app"]["file"] = "/outside/app.cnf"
+    check(drift, "secret path differs")
+    drift = deepcopy(model)
+    drift["services"]["portal"]["depends_on"]["portal-tools"] = {"condition": "service_started"}
+    check(drift, "invalid development service dependency: portal-tools")
+
+
 if __name__ == "__main__":
     assets = Path(sys.argv[1]).resolve()
     model(assets)
     operator(assets)
-    print("PASS: v7 portless tools and opt-in Portal contract")
+    if len(sys.argv) > 2:
+        runner_tools(assets, runpy.run_path(sys.argv[2]))
+    print("PASS: portless tools and opt-in Portal contract")

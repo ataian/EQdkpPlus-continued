@@ -27,6 +27,61 @@
       "environment": {
         "HOME": "/opt/project-cache"
       },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@CHECKOUT@",
+          "target": "/workspace",
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers",
+          "target": "/opt/project-dev",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/dev-cache",
+          "target": "/opt/project-cache",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "portal-tools": {
+      "image": "${DEV_TOOLS_IMAGE:?Run dev.sh}",
+      "user": "${DEV_TOOLS_USER:?Run dev.sh}",
+      "entrypoint": [],
+      "pull_policy": "never",
+      "networks": [
+        "db"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
+      "environment": {
+        "HOME": "/opt/project-cache"
+      },
       "secrets": [
         "portal_app",
         "portal_import"

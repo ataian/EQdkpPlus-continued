@@ -10,7 +10,7 @@ Candidate `@CANDIDATE@` on `dev/portal-environment`. Run the launcher from `@CHE
 @PROJECT@/dev/dev.sh check
 ```
 
-`update` builds and activates the PHP 8.3 tools image through the bound launcher. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the active checkout. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. These commands have no Portal or DB service dependency. The tools container joins only the internal bridge and publishes no port. There is no standalone PHP product build. Use the launcher for all project toolchain commands.
+`update` builds and activates the PHP 8.3 tools image through the bound launcher. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the active checkout. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. These commands have no Portal or DB dependency and require no synthetic credentials or Portal state. The tools container joins only the internal `api` bridge and publishes no port. There is no standalone PHP product build. Use the launcher for all project toolchain commands.
 
 ## Optional synthetic Portal
 
@@ -33,7 +33,7 @@ python3 -B -E "$ops" activate
 python3 -B -E "$ops" smoke
 ```
 
-The operator checks all three live networks, requested and effective port bindings, the host listener, mounts, DB health, denied routes, non-loopback negatives, and bounded cross-network TCP/DNS controls. If the Portal port is absent, record the requested and effective bindings, stop the journey, and clean up the owned fixture. The fixture import and comparison read only the generated synthetic fixture. Activation verifies safe settings before releasing the article route. The smoke requires the fixture article marker in the actual loopback response and confirms cron state stayed unchanged. Record only status and scoped evidence.
+The operator checks all three live networks, requested and effective port bindings, the host listener, mounts, DB health, denied routes, non-loopback negatives, and bounded cross-network TCP/DNS controls. If the Portal port is absent, record the requested and effective bindings, stop the journey, and clean up the owned fixture. The launcher routes fixture import and comparison to an ephemeral `portal-tools` container on the internal `db` bridge. It mounts the scoped synthetic credential files and reads only the generated fixture. Activation verifies safe settings before releasing the article route. The smoke requires the fixture article marker in the actual loopback response and confirms cron state stayed unchanged. Record only status and scoped evidence.
 
 If the existing authorized SSH route is available, run the same synthetic journey with a local forward while the stack is live. Use the verified login target from the existing route. Using 18083 on the client preserves the application's approved Host header.
 

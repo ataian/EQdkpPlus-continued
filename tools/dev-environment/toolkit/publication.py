@@ -11,13 +11,11 @@ import sys
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {
-    "AGENTS.md", "compose.yaml", "helpers/check.sh", "helpers/portal.sh", "helpers/smoke.py",
-    "helpers/stressfrei/portal_ops.py", "helpers/stressfrei/restore.py",
-    "helpers/stressfrei/smoke.py", "helpers/stressfrei/synthetic.py",
+    "AGENTS.md", "compose.yaml", "helpers/dev-runner.py", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
 }
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "942f4ad22addf47db9c8e4653448feddaf7cd46c"
-CHECKPOINT_SHA = "3f72ad7dd72858699c70af4c0473b2b549b81d8837890980be6e70d169ec2f36"
+CHECKPOINT = "8c1603607e1ff2f9f4e3b84b61c95eea5f1fb925"
+CHECKPOINT_SHA = "5daf29356f8e362d6500e3c66a7c9ecd596c145001540e51bbde4478981e2fc3"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -58,7 +56,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, v5_canonical=True)
+    verify_toolkit(toolkit, corrected=True, v8=True)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -102,7 +100,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
         (rollback / "dev.json").write_bytes(source_config)
         for name in sorted(SCOPE):
             payload, mode = current_files[name]
-            path = rollback / name
+            path = record / "previous-dev-runner.py" if name == "helpers/dev-runner.py" else rollback / name
             path.write_bytes(payload)
             path.chmod(mode)
         write_json(record / "approved-before.json", {"files": {name: digest(current_files[name][0]) for name in sorted(SCOPE)}})

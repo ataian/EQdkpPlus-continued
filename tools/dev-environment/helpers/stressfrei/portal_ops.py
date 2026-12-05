@@ -32,7 +32,7 @@ PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
 READY = PRIVATE / "web/.phase1-ready"
-NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}}
+NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}, "portal-tools": {"db"}}
 INTERNAL = {"default": False, "api": True, "db": True}
 
 
@@ -209,11 +209,14 @@ class Bound:
     def inspect_model(self):
         model = json.loads(self.dc("config", "--format", "json"))
         verify_resolved_networks(model)
-        portal, db, tools = (model["services"][name] for name in ("portal", "db", "tools"))
-        require(portal["image"] == tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
+        portal, db, tools, restore_tools = (model["services"][name] for name in ("portal", "db", "tools", "portal-tools"))
+        require(portal["image"] == tools["image"] == restore_tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
-                and not tools.get("ports") and not db.get("ports"), "unexpected service image, dependency or port")
-        for service in (portal, db, tools):
+                and not tools.get("depends_on") and not restore_tools.get("depends_on")
+                and not tools.get("secrets")
+                and {secret["source"] for secret in restore_tools["secrets"]} == {"portal_app", "portal_import"},
+                "unexpected service image, dependency or credential scope")
+        for service in (portal, db, tools, restore_tools):
             for mount in service.get("volumes", []):
                 source = Path(mount["source"])
                 require(mount["type"] == "bind" and mount.get("bind", {}).get("create_host_path", False) is False
