@@ -1,9 +1,11 @@
 import gzip
 import hashlib
 from io import BytesIO
+import subprocess
 
 from restore import Rejected, archive, scan
 from smoke import matches
+from synthetic import DUMMY_CLASSDATA_HASH
 
 schema = b"CREATE TABLE `eqdkp10_example` (`id` INT,`value` TEXT) ENGINE=InnoDB;\n"
 empty = b"CREATE TABLE `eqdkp10_empty` (`id` INT) ENGINE=InnoDB;\n"
@@ -34,3 +36,7 @@ assert not matches(200, None, "text/html", good + b"<script>window.location.href
 assert not matches(200, "/install/", "text/html", good, marker)
 assert not matches(503, None, "text/html", good, marker)
 print("Synthetic parser and HTTP classification controls passed")
+subprocess.run(
+    ["php", "/workspace/tools/dev-environment/toolkit/game-class-contract.php", DUMMY_CLASSDATA_HASH],
+    check=True,
+)

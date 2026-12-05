@@ -1,6 +1,6 @@
 # Stressfrei PHP tools and synthetic Portal
 
-Candidate `@CANDIDATE@` on `dev/portal-environment`. Run the launcher from `@CHECKOUT@` on the existing `devteam-stressfrei` binding. Brann coordinates the local install and runtime. Harrison independently verifies the installed candidate and integrated evidence.
+Candidate `@CANDIDATE@` on `dev/portal-environment`. Run the launcher from `@CHECKOUT@` on the existing `devteam-stressfrei` binding. Shaw operates the staged local install and integrated journey in the native worker shell and hands the exact commit and evidence directly to Harrison for independent review.
 
 ## Portless PHP tools
 
@@ -16,7 +16,7 @@ Candidate `@CANDIDATE@` on `dev/portal-environment`. Run the launcher from `@CHE
 
 Use only the disposable page fixture. The corrected Firefly topology uses a normal `default` ingress bridge and internal `api` and `db` bridges. Tools join `api`, MariaDB joins `db`, and the combined Portal web/API service joins all three. Portal alone publishes TCP `127.0.0.1:18083` in ingress mode to its own port 80. The bridge topology is no proof of outbound isolation. Existing Apache route, host-header, logging, mount and job protections remain in effect. The Portal and database require the candidate's synthetic state bind. Real archives, restored operational records, and real credentials are outside this workflow.
 
-After staged publication and readback, Brann runs the integrated handoff from the installed checkout. These are its Portal steps:
+After staged publication and readback, Shaw runs the integrated journey from the installed checkout. These are its Portal steps:
 
 ```sh
 ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py

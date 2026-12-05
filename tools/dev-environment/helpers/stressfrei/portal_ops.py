@@ -19,7 +19,7 @@ from pathlib import Path
 from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
 from restore import DATABASE, Rejected, require
 from smoke import verify_article
-from synthetic import PAGE_MARKER, make
+from synthetic import DUMMY_CLASSDATA_HASH, PAGE_MARKER, make
 
 INSTALL = Path(__file__).resolve().parents[2]
 PROJECT = INSTALL.parent
@@ -427,16 +427,18 @@ def settings():
 
 
 def safe_state(bound):
-    config = settings()
+    config = settings() | {"default_game": "dummy", "game_classdata_hash": DUMMY_CLASSDATA_HASH}
     clauses = " OR ".join(f"(config_name='{key}' AND BINARY config_value='{value}')" for key, value in config.items())
     valid = bound.sql(
         f"SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND ({clauses}); "
         "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='pdc' AND config_name='mode' AND config_value='none'; "
+        "SELECT COUNT(*) FROM eqdkp10_member_profilefields WHERE name='class' AND type='dropdown' "
+        "AND category='character' AND options_language='classes' AND enabled=1 AND undeletable=1 AND custom=0; "
         "SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE active<>0 OR extern<>0 OR ajax<>0; "
         "SELECT COUNT(*) FROM mysql.user WHERE User='portal_import'; "
         "SELECT @@global.event_scheduler,@@global.general_log,@@global.slow_query_log,@@global.local_infile;"
     )
-    require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    require(valid == [str(len(config)), "1", "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
     installed = INSTALL / "helpers/portal.ini"
     expected = hashlib.sha256(installed.read_bytes()).hexdigest().encode()
     live = bound.dc("exec", "-T", "portal", "sha256sum", "/usr/local/etc/php/conf.d/zz-phase1.ini").split()

@@ -3,6 +3,8 @@
 import re
 
 PAGE_MARKER = "This is the Phase 1 synthetic article marker."
+# Checked against the product's dummy game and CSS class lookup by the portless test.
+DUMMY_CLASSDATA_HASH = "7340c24388ea1793a98e0f95337c4772"
 
 SMALL = (
     "CREATE TABLE `eqdkp10_example` (`id` INT PRIMARY KEY,`value` TEXT) ENGINE=InnoDB;\n"
@@ -47,6 +49,7 @@ def page(checkout):
     config = {
         "plus_version": "2.3.39.0", "default_style": "1", "default_lang": "english",
         "default_locale": "C", "timezone": "UTC", "default_game": "dummy", "eqdkp_layout": "normal",
+        "game_classdata_hash": DUMMY_CLASSDATA_HASH,
         "pk_known_task_hash": maintenance_hash(checkout), "pk_maintenance_mode": "0",
     }
     fixture += "\n" + "\n".join(
@@ -55,6 +58,7 @@ def page(checkout):
     )
     fixture += """
 INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
+INSERT INTO `eqdkp10_member_profilefields` (`name`,`type`,`category`,`lang`,`options_language`,`size`,`data`,`sort`,`enabled`,`undeletable`,`custom`) VALUES ('class','dropdown','character','uc_class','classes',3,'a:4:{s:9:"no_custom";b:1;s:7:"options";a:1:{i:1;s:7:"Default";}s:12:"options_lang";s:7:"classes";s:8:"_parents";a:0:{}}',0,1,1,0);
 """
     fixture += ("INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,`tags`) "
                 f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','');\n")
