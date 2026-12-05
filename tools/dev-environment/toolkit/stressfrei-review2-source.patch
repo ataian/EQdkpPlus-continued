@@ -1,0 +1,137 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -18,7 +18,7 @@
+ import subprocess
+ import sys
+ import tarfile
+-from tempfile import TemporaryDirectory
++from tempfile import TemporaryDirectory, TemporaryFile
+ from uuid import uuid4
+
+
+@@ -647,17 +647,28 @@
+     return path
+
+
+-def materialize(root, git, env, revision, paths=()):
+-    tar_path = root.parent / "candidate.tar"
+-    with tar_path.open("wb") as stream:
++@contextmanager
++def commit_archive(git, env, revision, paths):
++    with TemporaryFile() as stream:
+         subprocess.run(git + ["archive", "--format=tar", revision, *paths], env=env, stdout=stream, check=True)
+-    with tarfile.open(tar_path, "r:") as archive:
+-        seen = set()
+-        for member in archive:
+-            relative = path_parts(member.name)
+-            require(relative not in seen and (member.isdir() or member.isreg()),
+-                    f"archive contains a duplicate or unsupported path: {member.name!r}")
+-            seen.add(relative)
++        stream.seek(0)
++        with tarfile.open(fileobj=stream, mode="r:") as archive:
++            yield archive
++
++
++def archive_members(archive):
++    seen = set()
++    for member in archive:
++        relative = path_parts(member.name)
++        require(relative not in seen and (member.isdir() or member.isreg()),
++                f"archive contains a duplicate or unsupported path: {member.name!r}")
++        seen.add(relative)
++        yield relative, member
++
++
++def materialize(root, git, env, revision, paths=()):
++    with commit_archive(git, env, revision, paths) as archive:
++        for relative, member in archive_members(archive):
+             target = root / relative
+             if member.isdir():
+                 target.mkdir(parents=True, exist_ok=True)
+@@ -671,6 +682,31 @@
+ STRESSFREI_CREDENTIAL = Path("libraries/twitter/twitter.config.php")
+
+
++def stressfrei_source_path(project, revision):
++    require(re.fullmatch(r"[a-f0-9]{40}", revision), "expected a full source commit")
++    return project / ".local/portal-source" / revision
++
++
++def verify_stressfrei_archive(root, git, env, revision, paths):
++    expected = set()
++    with commit_archive(git, env, revision, paths) as archive:
++        for relative, member in archive_members(archive):
++            expected.add(relative)
++            target = root / relative
++            require(target.resolve() == target, "Stressfrei source projection changed")
++            info = target.lstat()
++            mode = (stat.S_IFDIR | 0o755) if member.isdir() else (
++                stat.S_IFREG | (0o755 if member.mode & 0o100 else 0o644))
++            require(info.st_mode == mode and info.st_uid == os.geteuid(), "Stressfrei source projection changed")
++            if member.isreg():
++                require(info.st_size == member.size, "Stressfrei source projection changed")
++                with archive.extractfile(member) as original, target.open("rb") as cached:
++                    require(all(cached.read(len(chunk)) == chunk for chunk in iter(lambda: original.read(65536), b"")),
++                            "Stressfrei source projection changed")
++    require({path.relative_to(root) for path in root.rglob("*")} == expected,
++            "Stressfrei source projection changed")
++
++
+ def stressfrei_source(project, checkout, *, revision=None, prepare=False):
+     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+     git = ["git", "--no-replace-objects", "-C", str(checkout)]
+@@ -678,9 +714,9 @@
+             and checkout.stat().st_uid == os.geteuid(), "expected the registered Stressfrei Git checkout")
+     if revision is None:
+         revision = output(git + ["rev-parse", "--verify", "HEAD^{commit}"], env=env, timeout=30).strip()
+-    require(re.fullmatch(r"[a-f0-9]{40}", revision), "expected a full source commit")
+-    root = project / ".local/portal-source"
+-    source = root / revision
++    source = stressfrei_source_path(project, revision)
++    root = source.parent
++    paths = ("--", ".", f":(exclude,literal){STRESSFREI_CREDENTIAL}")
+     require(source.resolve() == source, "Stressfrei source projection path changed")
+     if prepare:
+         root.mkdir(mode=0o700, exist_ok=True)
+@@ -691,13 +727,14 @@
+         with TemporaryDirectory(prefix="archive-", dir=root) as temporary:
+             tree = Path(temporary) / revision
+             tree.mkdir()
+-            materialize(tree, git, env, revision, ("--", ".", f":(exclude,literal){STRESSFREI_CREDENTIAL}"))
++            materialize(tree, git, env, revision, paths)
+             # The private parent protects the source on the host. Apache must traverse it inside the bind.
+             for directory, _, _ in os.walk(tree):
+                 Path(directory).chmod(0o755)
+             # Both producers use complete private trees, so a concurrent promotion can be reused.
+             try:
+                 tree.rename(source)
++                return source
+             except OSError as error:
+                 if error.errno not in {errno.EEXIST, errno.ENOTEMPTY}:
+                     raise
+@@ -705,6 +742,7 @@
+         require(source.is_dir() and source.stat().st_uid == os.geteuid()
+                 and stat.S_IMODE(source.stat().st_mode) == 0o755
+                 and not os.path.lexists(source / STRESSFREI_CREDENTIAL), "Stressfrei source projection changed")
++        verify_stressfrei_archive(source, git, env, revision, paths)
+     return source
+
+
+@@ -951,7 +989,7 @@
+         require(set(checkouts) == {"portal"} and not test_services, "unexpected Stressfrei checkout or test model")
+         checkout, workspace = checkouts["portal"]
+         require(checkout == target.parent / "src/portal", "Stressfrei launcher checkout binding changed")
+-        source = stressfrei_source(target.parent, checkout)
++        source = stressfrei_source(target.parent, checkout, prepare=verb not in {"preflight", "update"})
+         mounts[workspace] = (source, True)
+         engine.check_owners(mounts)
+         env["DEV_STRESSFREI_SOURCE"] = str(source)
+@@ -966,8 +1004,6 @@
+     if verb == "preflight":
+         print("Preflight passed")
+         return 0
+-    if source is not None and verb != "update":
+-        stressfrei_source(target.parent, checkout, revision=source.name, prepare=True)
+     if verb == "start":
+         engine.verify()
+         return exit_status(subprocess.call(compose + ["up", "-d", "--no-build", "--", *services], env=env))

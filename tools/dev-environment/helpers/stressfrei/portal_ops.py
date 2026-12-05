@@ -183,7 +183,9 @@ class Bound:
                 "Stressfrei operator checkout binding changed")
         self.engine = runner["Engine"](config["engine"])
         self.compose = runner["compose_command"](self.engine, MODEL, INSTALL / "compose.yaml")
-        self.source = runner["stressfrei_source"](PROJECT, CHECKOUT, revision=CANDIDATE)
+        # Scoped shutdown needs Compose interpolation even when the source has drifted.
+        self.source = runner["stressfrei_source_path"](PROJECT, CANDIDATE)
+        self.check_source = runner["stressfrei_source"]
         self.validate_source_mounts = runner["validate_stressfrei_source"]
         self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0",
                                                "DEV_STRESSFREI_SOURCE": str(self.source)}
@@ -222,6 +224,7 @@ class Bound:
         return result
 
     def inspect_model(self):
+        self.check_source(PROJECT, CHECKOUT, revision=CANDIDATE)
         model = json.loads(self.dc("config", "--format", "json"))
         verify_resolved_networks(model)
         self.validate_source_mounts(model, CHECKOUT, self.source)

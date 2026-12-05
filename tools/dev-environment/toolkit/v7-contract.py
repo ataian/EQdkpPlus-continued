@@ -272,6 +272,79 @@ def runner_tools(normalized, runner):
     check(drift, "invalid development service dependency: portal-tools")
 
 
+def guide_journey(assets):
+    guide = (assets / "AGENTS.md").read_text().split("## Optional synthetic Portal", 1)[1]
+    journey = guide.split("```sh\n", 1)[1].split("```", 1)[0].replace(
+        "launcher=@PROJECT@/dev/dev.sh", "launcher=record_start")
+    recorder = """
+python3() {
+    printf '%s\\n' "$4"
+    case "$4" in
+        before-start) return "$BEFORE";;
+        isolation) printf '%s\\n' 'requested and effective bindings'; return "$ISOLATION";;
+        synthetic-start-readback) printf '%s\\n' 'Portal bindings unavailable'; return 6;;
+        stop) return "$STOP";;
+    esac
+}
+record_start() { printf '%s\\n' start; return "$START"; }
+"""
+    setup = ["prepare", "before-start"]
+    isolated = ["start", "isolation", "requested and effective bindings"]
+    for before, start, isolation, stop, status, trace in (
+        (0, 0, 0, 0, 0, isolated + ["arm", "fixture", "restore", "verify-restore", "activate", "smoke"]),
+        (0, 0, 5, 0, 5, isolated + ["stop", "teardown"]),
+        (0, 3, 0, 7, 3, ["start", "synthetic-start-readback", "Portal bindings unavailable", "stop", "teardown"]),
+        (4, 0, 0, 0, 4, ["stop", "teardown"]),
+    ):
+        result = subprocess.run(["/bin/sh"], input=recorder + journey, text=True, capture_output=True,
+                                env=os.environ | {"BEFORE": str(before), "START": str(start), "ISOLATION": str(isolation),
+                                                  "STOP": str(stop)})
+        assert result.returncode == status and result.stdout.splitlines() == setup + trace, (
+            f"guide start {start}, isolation {isolation}: exit {result.returncode}, trace {result.stdout.splitlines()}"
+        )
+    print("PASS: guide gates and same-run failure cleanup")
+
+
+def source_cleanup(assets, runner, project, checkout, revision):
+    helper = assets / "helpers/stressfrei"
+    sys.path.insert(0, str(helper))
+    try:
+        ops = runpy.run_path(str(helper / "portal_ops.py"))
+    finally:
+        sys.path.pop(0)
+    install, private, cache = (project / name for name in ("dev", "synthetic-state", "synthetic-cache"))
+    install.mkdir()
+    (install / "dev.json").write_text(json.dumps({
+        "checkouts": {"portal": {"host_path": str(checkout), "mount": "/workspace"}}, "engine": {},
+    }))
+    private.mkdir(mode=0o700)
+    cache.mkdir(mode=0o700)
+    (private / "owner").write_text(revision + "\n" + ops["MODEL"] + "\n")
+    (private / "synthetic-runtime").write_text(revision + "\n")
+    (cache / "mode").write_text("synthetic\n")
+    boundary = ops["Bound"]
+    stub = runner | {"Engine": lambda config: type("BoundEngine", (), {
+        "rootless": True, "command": ["recording-engine"],
+    })()}
+    with patch.dict(ops["main"].__globals__, PROJECT=project, CHECKOUT=checkout, INSTALL=install,
+                    CANDIDATE=revision, PRIVATE=private, CACHE=cache, READY=private / "ready",
+                    require_no_listener=lambda: None, verify_private_mounts=lambda: None,
+                    clear_mapped_data=lambda *args: None), patch.object(runpy, "run_path", return_value=stub), \
+            patch.object(boundary, "resources", return_value={}), patch.object(boundary, "docker", return_value=b""), \
+            patch.object(boundary, "dc") as compose, redirect_stdout(StringIO()):
+        try:
+            boundary().inspect_model()
+        except runner["Invalid"]:
+            pass
+        else:
+            raise AssertionError("Portal accepted the drifted source")
+        compose.assert_not_called()
+        ops["main"]("stop", [])
+        ops["main"]("teardown", [])
+        assert [call.args[0] for call in compose.call_args_list] == ["stop", "down"]
+    assert not private.exists() and not cache.exists()
+
+
 def source_projection(assets, runner):
     with TemporaryDirectory(prefix="stressfrei-source-recording-") as directory:
         project = Path(directory)
@@ -291,7 +364,8 @@ def source_projection(assets, runner):
         sentinel = checkout / credential
         sentinel.parent.mkdir(parents=True)
         sentinel.write_text("synthetic instance credential sentinel\n")
-        (checkout / "index.php").write_text("committed sentinel sibling\n")
+        committed = "<?php return 1;\n"
+        (checkout / "index.php").write_text(committed)
         commit()
         select = runner["stressfrei_source"]
         first = select(project, checkout, prepare=True)
@@ -307,6 +381,20 @@ def source_projection(assets, runner):
         assert sentinel.is_file() and (projected / "index.php").is_file()
         assert projected.stat().st_mode & 0o777 == 0o755
         assert projected.parent.stat().st_mode & 0o777 == 0o700
+        cached_php = projected / "index.php"
+        original_inode = cached_php.stat().st_ino
+        assert select(project, checkout, prepare=True) == projected
+        assert cached_php.stat().st_ino == original_inode and cached_php.read_text() == committed
+        cached_php.write_text("<?php return 2;\n")
+        try:
+            select(project, checkout, prepare=True)
+        except runner["Invalid"]:
+            pass
+        else:
+            raise AssertionError("same-length drift in cached PHP was accepted")
+        source_cleanup(assets, runner, project, checkout, projected.name)
+        assert cached_php.read_text() == "<?php return 2;\n"
+        cached_php.write_text(committed)
         compose = json.loads((assets / "compose.yaml").read_text().replace(
             "${DEV_STRESSFREI_SOURCE:?launcher source projection required}", str(projected)
         ).replace("@PROJECT@", str(project)))
@@ -332,7 +420,7 @@ def source_projection(assets, runner):
             pass
         else:
             raise AssertionError("an altered projection was accepted")
-    print("PASS: ignored and committed sentinels excluded; all source bind negatives rejected")
+    print("PASS: valid cache reused; PHP drift rejected with cleanup available; credential and bind controls passed")
 
 
 def denied(error):
@@ -364,6 +452,7 @@ def source_lint(assets):
 
 if __name__ == "__main__":
     assets = Path(sys.argv[1]).resolve()
+    guide_journey(assets)
     model(assets)
     operator(assets)
     source_lint(assets)

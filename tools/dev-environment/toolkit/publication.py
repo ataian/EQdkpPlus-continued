@@ -11,14 +11,13 @@ import sys
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {
-    "AGENTS.md", "compose.yaml", "helpers/check.sh", "helpers/dev-runner.py",
-    "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
+    "AGENTS.md", "helpers/dev-runner.py", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
 }
 RUNNER = "helpers/dev-runner.py"
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "8ad90d4face8f5861ad24c988994add7f1cd2ddd"
-CHECKPOINT_SHA = "ca8364b899b084c543a7e5d58d438f6da27740fb98f8b19e6272f05dfca68f8b"
-CHECKPOINT_TOOLKIT_SHA = "c29460813aa3201f72e934f5ffd1db83337c846d8491b97f294b14fab539b0e9"
+CHECKPOINT = "3129910563dac948ebf631aa685f4661f593a410"
+CHECKPOINT_SHA = "a248831de1bebcbc34ccca57de6eaf72fa1c75f52f4c1bccd7a58c8de639b8a3"
+CHECKPOINT_TOOLKIT_SHA = "b17487ae3444cace81897cb7209b60d0678212682284391211eb2285bd45bcf5"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -59,7 +58,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, review1=True)
+    verify_toolkit(toolkit, corrected=True, review2=True)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -98,7 +97,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
         require(scope_hash(current_files, SCOPE) == CHECKPOINT_SHA,
                 "installed checkpoint differs from the approved replacement scope")
         previous = bundle / "rollback-toolkit"
-        verify_toolkit(previous, corrected=True, v8=True)
+        verify_toolkit(previous, corrected=True, review1=True)
         require(manifest(previous) == CHECKPOINT_TOOLKIT_SHA
                 and read_regular(previous / "scripts/dev-runner.py") == current_files[RUNNER],
                 "rollback toolkit differs from the installed checkpoint")
