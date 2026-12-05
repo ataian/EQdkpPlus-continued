@@ -1,10 +1,11 @@
-"""Portless controls for the dump syntax used by the default restore."""
+"""Portless controls for the local Portal clone."""
 
 import gzip
 from io import BytesIO
 import json
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
@@ -73,3 +74,10 @@ with TemporaryDirectory() as directory:
     assert 0 < len(json.loads(browser.read_text())["password"]) <= password_limit, "importer password exceeds login field"
     assert browser.stat().st_mode & 0o777 == 0o600
 print("Local importer credential fits the shipped login form")
+
+assets = Path("/workspace/tools/dev-environment")
+with TemporaryDirectory() as directory:
+    subprocess.run(
+        ["php", "-c", assets / "helpers/portal.ini", assets / "toolkit/logger-contract.php"],
+        cwd=directory, stderr=subprocess.DEVNULL, check=True,
+    )
