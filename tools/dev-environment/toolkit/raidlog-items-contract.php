@@ -78,7 +78,7 @@ function bootstrapItemsFixture() {
         public function get($language, $key, ...$args) { return $key; }
     };
     registry::$services = [
-        'user' => $user, 'acl' => $acl, 'pdh_r_item' => $itemReader, 'pdh' => $pdh,
+        'user' => $user, 'unused' => [], 'acl' => $acl, 'pdh_r_item' => $itemReader, 'pdh' => $pdh,
         'tpl' => $template, 'template' => $template, 'SID' => '', 'root_path' => '/',
         'env' => (object) ['phpself' => '/plugins/raidlogimport/admin/dkp.php'],
         'pdl' => new class { public function log(...$args) {} },
