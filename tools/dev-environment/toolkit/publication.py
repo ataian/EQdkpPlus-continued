@@ -66,7 +66,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
     require(project.resolve() == project and target.resolve() == target and target.is_dir()
             and git("rev-parse", "--show-toplevel") == str(checkout)
             and git("rev-parse", "--verify", "HEAD^{commit}") == commit
-            and git("branch", "--show-current") in {"dev/portal-functional-testing", ""}
+            and git("branch", "--show-current") in {"dev/portal-functional-testing", "dev/portal-clone-testing", ""}
             and not git("status", "--porcelain", "--untracked-files=all"),
             "candidate checkout or install location differs")
     verify_pointer(checkout, target)

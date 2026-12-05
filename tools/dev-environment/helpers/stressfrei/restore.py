@@ -49,7 +49,8 @@ SET_DIRECTIVE = re.compile(
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=@@(?:SESSION\.)?"
     rb"(?:CHARACTER_SET_CLIENT|CHARACTER_SET_RESULTS|COLLATION_CONNECTION|TIME_ZONE|"
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)"
-    rb"(?:,\s*(?:UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=[01])?|"
+    rb"(?:,\s*(?:(?:UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=[01]|"
+    rb"SQL_MODE='NO_AUTO_VALUE_ON_ZERO'))?|"
     rb"@saved_cs_client\s*=\s*@@character_set_client|"
     rb"(?:CHARACTER_SET_CLIENT|CHARACTER_SET_RESULTS|COLLATION_CONNECTION|TIME_ZONE|"
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)"
@@ -89,7 +90,7 @@ def statements(compressed):
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
         while line := stream.readline(MAX_STATEMENT + 1):
             require(len(pending) + len(line) <= MAX_STATEMENT, "statement exceeds the input limit")
-            if not pending and (not line.strip() or line.startswith((b"-- ", b"#"))):
+            if not pending and (not line.strip() or line.rstrip() == b"--" or line.startswith((b"-- ", b"#"))):
                 continue
             if not pending and line.strip() == SANDBOX:
                 continue
@@ -166,11 +167,12 @@ def query(sql, account="import"):
     return result.stdout.decode().splitlines()
 
 
-def tables():
-    rows = query("SELECT DATABASE(), CURRENT_USER(), @@event_scheduler; "
+def tables(hostname):
+    rows = query("SELECT DATABASE(), CURRENT_USER(), @@event_scheduler, @@hostname; "
                  "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
                  "WHERE TABLE_SCHEMA = DATABASE();")
-    require(rows and rows[0] == DATABASE + "\tportal_import@%\tOFF", "wrong database or importer")
+    require(rows and rows[0] == DATABASE + "\tportal_import@%\tOFF\t" + hostname,
+            "wrong database, importer or approved server")
     names = []
     for row in rows[1:]:
         require(re.fullmatch(r"eqdkp10_[a-z][a-z0-9_]{0,53}\tBASE TABLE", row), "unexpected target object")
@@ -192,22 +194,17 @@ def stream_import(compressed):
             raise
 
 
-def compare(compressed, mode):
-    expected = scan(compressed)
-    require(set(expected) == tables(), "restored table set differs")
-    if mode == "real":
-        require(len(expected) == 61 and all(expected.get(name) == count for name, count in EXPECTED.items()),
-                "source differs from the documented table or row totals")
+def compare(expected, hostname):
+    require(set(expected) == tables(hostname), "restored table set differs")
     sql = " ".join(f"SELECT COUNT(*) FROM `{table}`;" for table in sorted(expected))
     require(query(sql) == [str(expected[table]) for table in sorted(expected)], "restored row counts differ")
 
 
 def main(action):
-    mode = (STATE / "mode").read_text().strip()
-    require(mode == "synthetic", "v7 only permits a synthetic fixture")
-    require((STATE / "isolation-approved").is_file(), "isolation checkpoint is required")
-    expected = (STATE / "synthetic-sha256").read_text().strip()
-    require(re.fullmatch(r"[a-f0-9]{64}", expected), "missing archive checksum")
+    checkpoint = STATE / "isolation-approved"
+    require(checkpoint.is_file(), "isolation checkpoint is required")
+    hostname = checkpoint.read_text().strip()
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid approved server identity")
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         attempt = STATE / "restore-attempted"
@@ -215,20 +212,25 @@ def main(action):
         compared = STATE / "comparison-complete"
         if action == "import":
             require(not attempt.exists(), "restore already attempted for this target")
-            compressed = archive(sys.stdin.buffer, expected)
-            require(not tables(), "target is not empty")
+        else:
+            require(action == "compare", "unsupported restore action")
+            require(attempt.is_file() and imported.is_file() and not compared.exists(),
+                    "expected one completed import")
+        compressed = archive(sys.stdin.buffer, ARCHIVE_HASH)
+        expected = scan(compressed)
+        require(len(expected) == 61 and all(expected.get(name) == count for name, count in EXPECTED.items()),
+                "source differs from the documented table or row totals")
+        if action == "import":
+            require(not tables(hostname), "target is not empty")
             # An interrupted or failed write remains quarantined, including DDL.
             attempt.touch(exist_ok=False)
             stream_import(compressed)
             imported.touch(exist_ok=False)
             print("Restore stream completed")
-        elif action == "compare":
-            require(imported.is_file() and not compared.exists(), "expected one completed import")
-            compare(archive(sys.stdin.buffer, expected), mode)
-            compared.touch(exist_ok=False)
-            print("Restore table and exact row counts matched")
         else:
-            raise Rejected("unsupported restore action")
+            compare(expected, hostname)
+            compared.touch(exist_ok=False)
+            print("Restore matched 61 tables and all row totals, including styles 9, portal modules 23 and users 53")
 
 
 if __name__ == "__main__":
