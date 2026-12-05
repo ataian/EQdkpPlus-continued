@@ -12,7 +12,7 @@ from pathlib import Path
 
 DATABASE = "portaldev"
 ARCHIVE_HASH = "5174d1705407bc580066af16c01f0b77dbecce7cecee0c14bd038bfbf03e0b58"
-STATE = Path("/opt/project-cache/stressfrei-phase1")
+STATE = Path("/opt/portal-restore")
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_SQL = 256 * 1024 * 1024
 MAX_STATEMENT = 32 * 1024 * 1024
@@ -153,15 +153,15 @@ def scan(compressed, emit=None):
     return counts
 
 
-def client(account="import"):
-    return ["mariadb", f"--defaults-extra-file=/run/secrets/portal_{account}",
+def client():
+    return ["mariadb", "--defaults-extra-file=/run/secrets/portal_import",
             "--protocol=TCP", "--host=db", "--database=" + DATABASE, "--connect-timeout=3",
             "--default-character-set=utf8mb4", "--batch", "--skip-column-names", "--raw",
             "--binary-mode", "--local-infile=0", "--skip-reconnect"]
 
 
-def query(sql, account="import"):
-    result = subprocess.run(client(account), input=sql.encode(), stdout=subprocess.PIPE,
+def query(sql):
+    result = subprocess.run(client(), input=sql.encode(), stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=35)
     require(result.returncode == 0, "target query failed")
     return result.stdout.decode().splitlines()

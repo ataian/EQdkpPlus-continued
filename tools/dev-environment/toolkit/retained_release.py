@@ -113,6 +113,11 @@ def close_portal(ops, bound):
     print("Portal closed for the retained release")
 
 
+def verify_projection(ops, bound, revision):
+    source = bound.check_source(ops.PROJECT, ops.CHECKOUT, revision=revision, prepare=False)
+    require(source.is_dir(), "exact source projection is absent")
+
+
 def reopen_portal(release, revision, recorded):
     ops, bound = release.operator(revision)
     require(retained_snapshot(ops, bound, release.old) == recorded, "retained state changed while Portal was closed")
@@ -146,6 +151,7 @@ def apply(release):
             "original running Portal revision differs")
     ops.safe_state(bound)
     recorded = retained_snapshot(ops, bound, release.old)
+    verify_projection(ops, bound, release.new)
     publication.write_json(release.journal, {"candidate": release.new, "state": recorded})
     close_portal(ops, bound)
     release.install(release.new)
@@ -167,6 +173,7 @@ def rollback(release):
     portal = bound.resources().get("portal")
     require(portal is None or portal["Config"]["Labels"].get(PORTAL_LABEL) in {release.old, release.new},
             "running Portal revision is outside the rollback scope")
+    verify_projection(ops, bound, release.old)
     close_portal(ops, bound)
     if revision != release.old:
         release.install(release.old)

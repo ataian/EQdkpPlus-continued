@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stage import RUNNER, digest, manifest, read_regular, require, verify_toolkit
+from stage import CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, RUNNER, digest, manifest, read_regular, require, verify_toolkit
 
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
 
@@ -55,9 +55,10 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha
             and manifest(previous) == rollback_sha and manifest(previous_toolkit) == rollback_toolkit_sha,
             "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, functional=True)
+    verify_toolkit(toolkit, corrected=True, clone_review=True)
+    prior_runner = digest(read_regular(previous_toolkit / RUNNER)[0])
     verify_toolkit(previous_toolkit, corrected=True, review2=True,
-                   functional=read_regular(previous_toolkit / RUNNER) == read_regular(toolkit / RUNNER))
+                   functional=prior_runner == FUNCTIONAL_RUNNER, clone_review=prior_runner == CLONE_REVIEW_RUNNER)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):

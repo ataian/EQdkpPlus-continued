@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
 from restore import ARCHIVE_HASH, DATABASE, Rejected, require
@@ -24,13 +25,14 @@ PROJECT = INSTALL.parent
 CHECKOUT = PROJECT / "src/portal"
 PRIVATE = PROJECT / ".local/portal-state"
 CACHE = PROJECT / ".local/dev-cache/stressfrei-phase1"
+RESTORE = PRIVATE / "restore"
 CANDIDATE = "@CANDIDATE@"
 MODEL = "@MODEL_ID@"
 PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
 RAID_HASH = "8c041dc55f3906206a32088529a20e2a9afd93655024d1b049f4a9f87ae92624"
-EXTERNAL_WIDGET = "p.path='wowprogress' AND p.plugin=''"
+EXTERNAL_WIDGETS = "p.path IN ('wowprogress','latestposts') AND p.plugin=''"
 HIDDEN_WIDGET = "a:0:{}"
 READY = PRIVATE / "web/.phase1-ready"
 PROTECTED = f"/data/{DATA_FOLDER}/tmp/phase1-protected.txt"
@@ -92,7 +94,7 @@ def prepare():
     PRIVATE.mkdir(mode=0o700)
     CACHE.mkdir(mode=0o700)
     write(PRIVATE / "owner", CANDIDATE + "\n" + MODEL + "\n")
-    for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("web", 0o755)):
+    for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("restore", 0o700), ("web", 0o755)):
         (PRIVATE / name).mkdir(mode=mode_bits)
     web = PRIVATE / "web"
     target = web / PROTECTED.lstrip("/")
@@ -127,7 +129,7 @@ def prepare():
 
 
 def require_owned():
-    for path in (PRIVATE, CACHE):
+    for path in (PRIVATE, CACHE, RESTORE):
         info = path.stat()
         require(path.resolve() == path and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
                 "private state ownership changed")
@@ -250,15 +252,23 @@ class Bound:
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
                 and not tools.get("depends_on") and not restore_tools.get("depends_on")
                 and not tools.get("secrets")
-                and {secret["source"] for secret in restore_tools["secrets"]} == {"portal_app", "portal_import"},
+                and {secret["source"] for secret in restore_tools["secrets"]} == {"portal_import"},
                 "unexpected service image, dependency or credential scope")
+        for service, extra in ((tools, {}), (restore_tools, {"/opt/portal-restore": (str(RESTORE), False)})):
+            expected = {"/workspace": (str(self.source), True),
+                        "/opt/project-dev": (str(INSTALL / "helpers"), True)} | extra
+            require(len(service["volumes"]) == len(expected)
+                    and {mount["target"]: (mount["source"], mount.get("read_only", False))
+                         for mount in service["volumes"]} == expected
+                    and "/opt/project-cache" in service.get("tmpfs", []),
+                    "tools mounts do not isolate Portal checkpoints")
         for service in (portal, db, tools, restore_tools):
             for mount in service.get("volumes", []):
                 source = Path(mount["source"])
                 require(mount["type"] == "bind" and mount.get("bind", {}).get("create_host_path", False) is False
                         and source.resolve(strict=True) == source
                         and (source == self.source or source.is_relative_to(INSTALL / "helpers")
-                             or source.is_relative_to(PRIVATE) or source == CACHE.parent),
+                             or source.is_relative_to(PRIVATE)),
                         "unexpected host mount source")
         for tag in {PORTAL_IMAGE, DB_IMAGE}:
             image, = json.loads(self.docker("image", "inspect", tag))
@@ -402,7 +412,6 @@ def isolation(bound):
     network = bound.docker("network", "create", "--internal", "--label", label,
                            "--label", CANARY_OWNER, name).decode().strip()
     canary = ""
-    probe_file = CACHE / "canary-ip"
     helper = ("--mount", f"type=bind,source={INSTALL / 'helpers'},target=/opt/project-dev,readonly")
     flags = ("--network", network, "--pull", "never", "--read-only", "--cap-drop", "ALL",
              "--security-opt", "no-new-privileges:true", "--log-driver", "none",
@@ -439,12 +448,10 @@ def isolation(bound):
         for probe, port in ((tcp, TCP_PORT), (dns, DNS_PORT)):
             bound.dc("exec", "-T", "db", "/bin/bash", "-c", "! ( " + probe + " )", "phase1",
                      address, str(port), dns_query)
-        write(probe_file, address)
-        run([INSTALL / "dev.sh", "isolation-probe"], timeout=45)
+        run([INSTALL / "dev.sh", "isolation-probe"], data=(address + "\n").encode(), timeout=45)
         require(json.loads(bound.docker(*canary_client, "counts", address)) == baseline,
                 "synthetic canary observed a connection or DNS probe")
     finally:
-        probe_file.unlink(missing_ok=True)
         try:
             if canary:
                 bound.docker("rm", "-f", canary)
@@ -474,23 +481,36 @@ def safe_state(bound):
         "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='pdc' AND config_name='mode' AND config_value='none'; "
         "SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE active<>0 OR extern<>0 OR ajax<>0; "
         "SELECT COUNT(*) FROM mysql.user WHERE User='portal_import'; "
-        "SELECT COUNT(*) FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGET +
-        " AND NOT EXISTS (SELECT 1 FROM eqdkp10_config c WHERE c.config_name='visibility' "
-        f"AND c.config_plugin=CONCAT('pmod_',p.id) AND BINARY c.config_value='{HIDDEN_WIDGET}'); "
         "SELECT @@global.event_scheduler,@@global.general_log,@@global.slow_query_log,@@global.local_infile;"
     )
-    require(valid == [str(len(config)), "1", "0", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    verify_hidden_widgets(bound)
     verify_mounted_file(bound, "portal.ini", "/usr/local/etc/php/conf.d/zz-phase1.ini")
     bound.dc("exec", "-T", "portal", "/bin/sh", "-ec",
              "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
 
 
+def hide_external_widgets(bound):
+    bound.sql(
+        "REPLACE INTO eqdkp10_config (config_name,config_plugin,config_value) "
+        f"SELECT 'visibility',CONCAT('pmod_',p.id),'{HIDDEN_WIDGET}' FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGETS + ";"
+    )
+
+
+def verify_hidden_widgets(bound):
+    require(bound.sql(
+        "SELECT COUNT(*) FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGETS +
+        " AND NOT EXISTS (SELECT 1 FROM eqdkp10_config c WHERE c.config_name='visibility' "
+        f"AND c.config_plugin=CONCAT('pmod_',p.id) AND HEX(c.config_value)=HEX('{HIDDEN_WIDGET}'));"
+    ) == ["0"], "an externally backed widget is visible")
+
+
 def activate(bound):
-    require((CACHE / "comparison-complete").is_file()
+    require((RESTORE / "comparison-complete").is_file()
             and (CACHE / "archive-counts-complete").read_text() == CANDIDATE
             and not READY.exists(), "restore comparison is required")
     bound.readback()
-    require(bound.sql("SELECT @@hostname;") == [(CACHE / "isolation-approved").read_text()],
+    require(bound.sql("SELECT @@hostname;") == [(RESTORE / "isolation-approved").read_text()],
             "approved restore server changed")
     require(bound.sql("SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
                       "config_name='plus_version' AND config_value='2.3.39.0'; "
@@ -504,12 +524,10 @@ def activate(bound):
     require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE id IN ({selected});") == [str(len(cron))],
             "a system task could register itself during the first request")
     values = ", ".join(f"('{key}','core','{value}')" for key, value in settings().items()) + ",('mode','pdc','none')"
+    hide_external_widgets(bound)
     bound.sql(
         "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
-        " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
-        "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) "
-        f"SELECT 'visibility',CONCAT('pmod_',p.id),'{HIDDEN_WIDGET}' FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGET +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
         "DROP USER 'portal_import'@'%'; "
         "GRANT DROP ON portaldev.eqdkp10_logs TO 'portal_app'@'%'; "
@@ -531,6 +549,28 @@ def launch_restore(verb):
     require(result.returncode == 0, "launcher restore gate failed")
     if verb == "verify-restore":
         verify_archived_counts(Bound())
+
+
+def verified_raid_export():
+    require(READY.is_file() and READY.read_text() == CANDIDATE, "Portal must be released before staging the raid export")
+    source = resolve_input(PROJECT / "docs", RAID_HASH)
+    target = PRIVATE / "approved-raid.xml"
+    if not os.path.lexists(target):
+        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream, \
+                NamedTemporaryFile(dir=PRIVATE) as staged:
+            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "raid export type changed")
+            shutil.copyfileobj(stream, staged)
+            staged.flush()
+            staged.seek(0)
+            require(hashlib.file_digest(staged, "sha256").hexdigest() == RAID_HASH, "raid export checksum changed")
+            os.fchmod(staged.fileno(), 0o400)
+            os.link(staged.name, target)
+    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o400, "private raid export copy changed")
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == RAID_HASH, "private raid export checksum mismatch")
+    print("Unique approved raid export and exact private input bytes verified")
 
 
 def verify_archived_counts(bound):
@@ -756,6 +796,9 @@ def main(action, operands):
     if action in {"restore", "verify-restore"}:
         launch_restore(action)
         return
+    if action == "raid-export":
+        verified_raid_export()
+        return
     bound = Bound()
     if action == "readback":
         bound.readback()
@@ -787,7 +830,7 @@ def main(action, operands):
         require((CACHE / "canary-complete").read_text() == CANDIDATE, "canary evidence is required")
         hostname, = bound.sql("SELECT @@hostname;")
         require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid DB identity")
-        write(CACHE / "isolation-approved", hostname)
+        write(RESTORE / "isolation-approved", hostname)
         print("Operator isolation checkpoint recorded")
     elif action == "activate":
         activate(bound)

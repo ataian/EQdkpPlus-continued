@@ -25,8 +25,14 @@ INODE = "123:456"
 class Fixture:
     old, new = "a" * 40, "b" * 40
 
-    def __init__(self, project):
+    def __init__(self, project, *, candidate_projection=True):
         self.project = project
+        self.checkout = project / "src/portal"
+        self.checkout.mkdir(parents=True)
+        self.candidate_projection = candidate_projection
+        if candidate_projection:
+            for revision in (self.old, self.new):
+                (project / revision).mkdir()
         self.private = project / ".local/portal-state"
         self.cache = project / ".local/dev-cache/stressfrei-phase1"
         self.journal = project / "synthetic-release.json"
@@ -81,6 +87,7 @@ class Fixture:
 
         return SimpleNamespace(
             PRIVATE=self.private, CACHE=self.cache, READY=self.ready, MODEL=MODEL, PROJECT=self.project,
+            CHECKOUT=self.checkout,
             DATABASE="portaldev", RAID_ROWS="raid probe", ATTENDEE_ROWS="attendance probe",
             require_owned=require_owned, safe_state=safe_state, verify_closed=verify_closed,
             require_no_listener=no_listener, start_guard=runner["verify_stressfrei_start"],
@@ -92,6 +99,15 @@ class Fixture:
 
     def inspect_model(self):
         return {"services": {"portal": {"labels": {PORTAL_LABEL: self.revision}}}}
+
+    def check_source(self, project, checkout, *, revision, prepare):
+        assert project == self.project and checkout == self.checkout and not prepare
+        if not self.candidate_projection:
+            verify = runner["stressfrei_source"]
+            # Only record Git's checkout identity. The real guard sees the missing projection.
+            with patch.dict(verify.__globals__, output=lambda *args, **kwargs: str(checkout)):
+                return verify(project, checkout, revision=revision, prepare=False)
+        return project / revision
 
     def resources(self):
         return {
@@ -132,6 +148,14 @@ def rejected(action, fixture, reason):
         assert str(error) == reason
     else:
         raise AssertionError(reason)
+
+
+with TemporaryDirectory() as directory:
+    fixture = Fixture(Path(directory), candidate_projection=False)
+    rejected(apply, fixture, "exact source projection is absent")
+    assert not fixture.journal.exists() and fixture.calls == []
+    fixture.assert_released(fixture.old)
+    print("Absent candidate projection rejected before journaling, publication or Portal interruption")
 
 
 with TemporaryDirectory() as directory:

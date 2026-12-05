@@ -138,4 +138,7 @@ def rehearse(recording, previous_toolkit, toolkit, previous_render, render, proj
 
 
 if __name__ == "__main__":
+    render = Path(sys.argv[5])
+    if "v7 only permits a synthetic fixture" not in (render / "helpers/stressfrei/portal_ops.py").read_text():
+        sys.exit("Historical helper contract requires the original synthetic-only upgrade render")
     rehearse(*(Path(value) for value in sys.argv[1:]))

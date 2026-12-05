@@ -83,3 +83,4 @@ with TemporaryDirectory() as directory:
         cwd=directory, stderr=subprocess.DEVNULL, check=True,
     )
 runpy.run_path(str(assets / "toolkit/retained-release-contract.py"))
+runpy.run_path(str(assets / "toolkit/clone-lifecycle-contract.py"))
