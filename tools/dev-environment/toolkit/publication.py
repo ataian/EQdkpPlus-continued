@@ -1,4 +1,4 @@
-"""Capture scoped rollback inputs and verify installation without reading the Maker binding file."""
+"""Verify the scoped local install and its rollback inputs."""
 
 import json
 import os
@@ -7,17 +7,11 @@ import runpy
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
-SCOPE = {
-    "AGENTS.md", "helpers/dev-runner.py", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
-}
-RUNNER = "helpers/dev-runner.py"
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "3129910563dac948ebf631aa685f4661f593a410"
-CHECKPOINT_SHA = "a248831de1bebcbc34ccca57de6eaf72fa1c75f52f4c1bccd7a58c8de639b8a3"
-CHECKPOINT_TOOLKIT_SHA = "b17487ae3444cace81897cb7209b60d0678212682284391211eb2285bd45bcf5"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -53,11 +47,12 @@ def scope_hash(files, scope):
     return digest("".join(f"{digest(files[name][0])}  {name}\n" for name in sorted(scope)).encode())
 
 
-def main(verb, project, commit, bundle, render_sha, toolkit_sha):
+def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
-    render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
-    require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
+    render, toolkit, previous, record = (bundle / name for name in ("render", "toolkit", "rollback-render", "before"))
+    require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha
+            and manifest(previous) == rollback_sha, "verified artifact digest differs")
     verify_toolkit(toolkit, corrected=True, review2=True)
     checkout, target = project / "src/portal", project / "dev"
 
@@ -66,11 +61,16 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
 
     require(project.resolve() == project and target.resolve() == target and target.is_dir()
             and git("rev-parse", "--show-toplevel") == str(checkout)
-            and git("rev-parse", "HEAD") == commit and git("rev-parse", "HEAD^") == CHECKPOINT
-            and git("branch", "--show-current") == "dev/portal-environment"
+            and git("rev-parse", "--verify", "HEAD^{commit}") == commit
+            and git("branch", "--show-current") in {"dev/portal-functional-testing", ""}
             and not git("status", "--porcelain", "--untracked-files=all"),
             "candidate checkout or install location differs")
     verify_pointer(checkout, target)
+    with TemporaryDirectory(prefix="verify-render-", dir=bundle) as tmp:
+        canonical = Path(tmp) / "render"
+        renderer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "render.py"))
+        renderer["render"](project, checkout, commit, canonical)
+        require(manifest(canonical) == render_sha, "render differs from committed candidate")
     source_config, _ = read_regular(render / "dev.json")
     settings = json.loads(source_config)
     require("engine" not in settings, "render contains an engine binding")
@@ -79,55 +79,41 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
     require("engine" in current, "installed configuration has no engine binding")
     del current["engine"]
     require(current == settings, "installed project configuration differs from the render")
+    require(json.loads(read_regular(previous / "dev.json")[0]) == settings, "rollback project configuration differs")
     identity = {
-        "commit": commit, "render_sha256": render_sha, "toolkit_sha256": toolkit_sha,
+        "commit": commit, "render_sha256": render_sha, "toolkit_sha256": toolkit_sha, "rollback_sha256": rollback_sha,
         "installed_config_sha256": digest(installed_config), "installed_config_mode": installed_mode,
         "retained": {name: scope_hash({name: read_regular(target / name)}, {name}) for name in sorted(RETAINED)},
     }
     expected = expected_files(toolkit, render, target, settings)
-    current_files = {name: read_regular(target / name) for name in expected
-                     if (target / name).exists() or (target / name).is_symlink()}
-    changed = {name for name in current_files if current_files[name] != expected[name]}
-    missing = expected.keys() - current_files.keys()
+    rollback = expected_files(toolkit, previous, target, settings)
+    require(expected.keys() == rollback.keys(), "installer replacement scope differs")
+    current_files = {name: read_regular(target / name) for name in expected}
+    scope = {name for name in expected if expected[name] != rollback[name]}
+    require(all(expected[name][1] == rollback[name][1] for name in scope), "replacement file mode differs")
 
     if verb == "capture":
-        require(changed == SCOPE and not missing
-                and all(current_files[name][1] == expected[name][1] for name in SCOPE),
-                "installer replacement scope differs")
-        require(scope_hash(current_files, SCOPE) == CHECKPOINT_SHA,
-                "installed checkpoint differs from the approved replacement scope")
-        previous = bundle / "rollback-toolkit"
-        verify_toolkit(previous, corrected=True, review1=True)
-        require(manifest(previous) == CHECKPOINT_TOOLKIT_SHA
-                and read_regular(previous / "scripts/dev-runner.py") == current_files[RUNNER],
-                "rollback toolkit differs from the installed checkpoint")
+        require(current_files == rollback, "installed bytes or modes differ from the approved before-state")
         record.mkdir(mode=0o700)
-        rollback = record / "rollback-render"
-        (rollback / "helpers/stressfrei").mkdir(parents=True)
-        (rollback / "dev.json").write_bytes(source_config)
-        for name in sorted(SCOPE - {RUNNER}):
-            payload, mode = current_files[name]
-            path = rollback / name
-            path.write_bytes(payload)
-            path.chmod(mode)
-        write_json(record / "approved-before.json", {"files": {name: digest(current_files[name][0]) for name in sorted(SCOPE)}})
-        write_json(record / "rollback-before.json", {"files": {name: digest(expected[name][0]) for name in sorted(SCOPE)}})
+        write_json(record / "approved-before.json", {"files": {name: digest(rollback[name][0]) for name in sorted(scope)}})
+        write_json(record / "rollback-before.json", {"files": {name: digest(expected[name][0]) for name in sorted(scope)}})
         write_json(record / "identity.json", identity)
-        print(f"Scoped before-state SHA-256 {scope_hash(current_files, SCOPE)}")
-    elif verb == "readback":
-        require(not changed and not missing, "installed bytes or modes differ from the approved render and corrected toolkit")
+        print(f"Scoped before-state SHA-256 {scope_hash(current_files, scope)}")
+    elif verb in {"readback", "rollback-readback"}:
+        require(current_files == (expected if verb == "readback" else rollback),
+                "installed bytes or modes differ from the approved render and corrected toolkit")
         require(json.loads(read_regular(record / "identity.json")[0]) == identity,
-                "candidate or opaque installed configuration changed across publication")
-        print(f"Installed replacement scope SHA-256 {scope_hash(current_files, SCOPE)}")
+                "candidate or opaque installed configuration changed across installation")
+        print(f"Installed replacement scope SHA-256 {scope_hash(current_files, scope)}")
         print("Installed launcher, unchanged configuration and resolving guide pointer verified")
     else:
-        raise ValueError("expected capture or readback")
+        raise ValueError("expected capture, readback or rollback-readback")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        verb, project, commit, bundle, render_sha, toolkit_sha = sys.argv[1:]
-        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        sys.exit(f"Publication readback failed: {error}")
+        verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha = sys.argv[1:]
+        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha, rollback_sha)
+    except (AssertionError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"Local install readback failed: {error}")

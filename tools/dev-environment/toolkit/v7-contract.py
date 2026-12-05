@@ -13,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 
 def page_import(assets, checkout):
@@ -40,9 +41,24 @@ def page_import(assets, checkout):
     raid_members, = [statement for statement in restore["statements"](verified)
                      if statement.startswith(b"CREATE TABLE `eqdkp10_groups_raid_members`")]
     assert b"`member_id`" in raid_members and b"`user_id`" not in raid_members
+    compressed = gzip.compress(fixture["make"]("raid", checkout, ("test-one", "test-two")).encode(), mtime=0)
+    sql = BytesIO()
+    counts = restore["scan"](compressed, sql.write)
+    assert counts["eqdkp10_users"] == 2, "synthetic login accounts are missing"
+    assert counts["eqdkp10_members"] == 3 and counts["eqdkp10_raidlogimport_zone"] == 1
+    assert counts["eqdkp10_raids"] == counts["eqdkp10_raid_attendees"] == counts["eqdkp10_raidlogimport_cache"] == 0
+    assert b'class=&quot;system-article&quot; title=&quot;calendar&quot;' in sql.getvalue()
+    assert hashlib.md5(b"category6", usedforsecurity=False).hexdigest().encode() in sql.getvalue()
+    log = ElementTree.fromstring(fixture["raid_log"](1700000000))
+    assert tuple(p.text for p in log.findall("raiddata/members/member/name")) == fixture["MEMBERS"][:2]
 
 
 def model(assets):
+    apache = (assets / "helpers/apache.conf").read_text()
+    assert all(value not in apache for value in (
+        "REQUEST_METHOD", "QUERY_STRING", "unset Cookie", "form-action", "default-src", "DirectoryIndex disabled",
+    )), "Apache still overrides ordinary browser behavior"
+    assert ".phase1-ready !-f" in apache and "Require all denied" in apache
     compose = json.loads((assets / "compose.yaml").read_text())
     services = compose["services"]
     assert not services["tools"].get("secrets"), "ordinary tools require absent Portal credentials"
@@ -83,6 +99,7 @@ def operator(assets):
     sys.path.insert(0, str(helper))
     ops = runpy.run_path(str(helper / "portal_ops.py"))
     settings = ops["settings"]()
+    assert settings.get("cookie_path") == "/", "Portal only issues session cookies when cookie_path is populated"
     assert settings.get("notifications_last_cleanup") == settings["session_last_cleanup"] == "2147483647", (
         "synthetic article rendering would run notification cleanup"
     )

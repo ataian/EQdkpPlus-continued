@@ -1,9 +1,13 @@
-"""Private synthetic fixture inputs for E3 and E4. Contains no selected data."""
+"""Synthetic Portal and restore fixtures sourced from the committed checkout."""
 
+import hashlib
 import re
 from xml.etree import ElementTree
 
 PAGE_MARKER = "This is the Phase 1 synthetic article marker."
+MEMBERS = ("Phase1Aster", "Phase1Birch", "Phase1Cedar")
+ACCOUNTS = ("Phase1Importer", "Phase1Reader")
+RAID = "Phase 1 synthetic raid"
 # Checked against the product's dummy game and CSS class lookup by the portless test.
 DUMMY_CLASSDATA_HASH = "7340c24388ea1793a98e0f95337c4772"
 
@@ -15,9 +19,7 @@ SMALL = (
 
 
 def maintenance_hash(checkout):
-    # The synthetic fixture has neither an installed game nor active plugins.
-    import hashlib
-
+    # Raid-Log-Import adds no maintenance task.
     names = sorted(path.parent.name for path in (checkout / "maintenance/includes/tasks").glob("*/*.class.php")
                    if path.stem == path.parent.name + ".class")
     serialized = "".join(f'i:{index};s:{len(name)}:"{name}";' for index, name in enumerate(names))
@@ -71,7 +73,7 @@ def page(checkout):
     config = {
         "plus_version": "2.3.39.0", "default_style": "1", "default_lang": "english",
         "default_locale": "C", "timezone": "UTC", "default_game": "dummy", "eqdkp_layout": "normal",
-        "game_classdata_hash": DUMMY_CLASSDATA_HASH,
+        "game_classdata_hash": DUMMY_CLASSDATA_HASH, "start_page": "phase1",
         "pk_known_task_hash": maintenance_hash(checkout), "pk_maintenance_mode": "0",
     }
     fixture += "\n" + "\n".join(
@@ -79,12 +81,12 @@ def page(checkout):
         for key, value in config.items()
     )
     fixture += """
-INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'a:0:{}');
+INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:2:{i:1;i:1;i:3;i:1;}}',1,'a:0:{}');
 INSERT INTO `eqdkp10_member_profilefields` (`name`,`type`,`category`,`lang`,`options_language`,`size`,`data`,`sort`,`enabled`,`undeletable`,`custom`) VALUES ('class','dropdown','character','uc_class','classes',3,'a:4:{s:9:"no_custom";b:1;s:7:"options";a:1:{i:1;s:7:"Default";}s:12:"options_lang";s:7:"classes";s:8:"_parents";a:0:{}}',0,1,1,0);
 """
     fixture += ("INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,"
-                "`tags`,`votes_users`,`page_objects`) "
-                f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','a:0:{{}}','a:0:{{}}','a:0:{{}}');\n")
+                "`alias`,`tags`,`votes_users`,`page_objects`) "
+                f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','phase1','a:0:{{}}','a:0:{{}}','a:0:{{}}');\n")
     fixture += "\n".join(
         "INSERT INTO `eqdkp10_cronjobs` (`id`,`repeat_interval`,`active`,`extern`,`ajax`,`next_run`,`path`) "
         f"VALUES ('{name}',1,1,1,1,1,'core/cronjobs/');"
@@ -94,9 +96,68 @@ INSERT INTO `eqdkp10_member_profilefields` (`name`,`type`,`category`,`lang`,`opt
     return fixture + "\n"
 
 
-def make(case, checkout):
+def raid(checkout, passwords):
+    plugin = (checkout / "plugins/raidlogimport/raidlogimport_plugin_class.php").read_text()
+    tables = re.findall(r'"CREATE TABLE IF NOT EXISTS __((?:raidlogimport_)\w+) (\([^;]+;)"', plugin)
+    if {name for name, _ in tables} != {"raidlogimport_boss", "raidlogimport_zone", "raidlogimport_cache",
+                                       "raidlogimport_item2itempool"}:
+        raise ValueError("unexpected Raid-Log-Import fixture schema")
+    version, = re.findall(r"public \$version = '([0-9.]+)'", plugin)
+    options = (checkout / "install/schemas/mysql_data.sql").read_text()
+    auth = re.findall(r"INSERT INTO __auth_options .+ VALUES \('([a-z0-9_]+)',", options)
+    raid_edit = auth.index("a_raid_upd") + 1
+    calendar_menu = hashlib.md5(b"category6", usedforsecurity=False).hexdigest()
+    fixture = page(checkout)
+    fixture += "".join(f"CREATE TABLE `eqdkp10_{name}` "
+                       + definition.replace("DEFAULT CHARSET", "ENGINE=InnoDB DEFAULT CHARSET") + "\n"
+                       for name, definition in tables)
+    fixture += f"""
+INSERT INTO `eqdkp10_plugins` VALUES ('raidlogimport',1,'{version}');
+INSERT INTO `eqdkp10_auth_options` VALUES (900,'a_raidlogimport_dkp','N');
+INSERT INTO `eqdkp10_auth_users` VALUES (10,900,'Y'),(10,{raid_edit},'Y');
+INSERT INTO `eqdkp10_groups_user` (`groups_user_id`,`groups_user_name`,`groups_user_desc`) VALUES (3,'Synthetic members','Local fixture');
+INSERT INTO `eqdkp10_groups_users` (`group_id`,`user_id`) VALUES (3,10),(3,11);
+INSERT INTO `eqdkp10_events` (`event_id`,`event_name`,`event_value`,`event_added_by`,`default_itempool`) VALUES (1,'{RAID}',1,'Synthetic',1);
+INSERT INTO `eqdkp10_multidkp2event` VALUES (1,1,0);
+INSERT INTO `eqdkp10_raidlogimport_zone` (`zone_string`,`zone_event`) VALUES ('{RAID}',1);
+INSERT INTO `eqdkp10_config` (`config_name`,`config_value`) VALUES ('mainmenu','a:1:{{i:0;a:1:{{s:4:"item";a:2:{{s:4:"hash";s:32:"{calendar_menu}";s:6:"hidden";s:1:"0";}}}}}}');
+INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`alias`,`description`,`permissions`,`published`,`aggregation`) VALUES (6,'Calendar','calendar','','a:1:{{s:3:"rea";a:1:{{i:3;i:1;}}}}',1,'a:0:{{}}');
+INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,`alias`,`tags`,`votes_users`,`page_objects`,`hide_header`,`index`) VALUES (13,'Calendar','&lt;p class=&quot;system-article&quot; title=&quot;calendar&quot;&gt;calendar&lt;/p&gt;',6,1,'','index_calendar','a:0:{{}}','a:0:{{}}','a:1:{{i:0;s:8:"calendar";}}',1,1);
+"""
+    for user_id, (name, password) in enumerate(zip(ACCOUNTS, passwords, strict=True), 10):
+        # The application's login upgrades the supported salted SHA-512 format.
+        password_hash = hashlib.sha512((name + password).encode()).hexdigest() + ":" + name
+        fixture += ("INSERT INTO `eqdkp10_users` (`user_id`,`username`,`user_password`,`user_email`,"
+                    "`auth_account`,`user_style`,`rules`) "
+                    f"VALUES ({user_id},'{name}','{password_hash}','','',1,1);\n")
+    for member_id, name in enumerate(MEMBERS, 1):
+        fixture += ("INSERT INTO `eqdkp10_members` (`member_id`,`member_name`,`member_rank_id`,`profiledata`) "
+                    f"VALUES ({member_id},'{name}',1,'{{\"class\":1}}');\n")
+    for key, value in {"parser": "plus_format", "member_raid": 50, "member_display": 2, "raidcount": 0,
+                       "new_member_rank": 1, "deactivate_adj": 1, "loottime": 600, "member_miss_time": 300,
+                       "use_dkp": 4, "bz_parse": ","}.items():
+        fixture += ("INSERT INTO `eqdkp10_config` (`config_name`,`config_plugin`,`config_value`) "
+                    f"VALUES ('{key}','raidlogimport','{value}');\n")
+    return fixture
+
+
+def raid_log(start):
+    end = start + 3600
+    players = "".join(
+        f'<member><name>{name}</name><class>Default</class><race>Default</race><level>1</level><times>'
+        f'<time type="join">{start}</time><time type="leave">{end}</time></times></member>'
+        for name in MEMBERS[:2]
+    )
+    return (f'<raidlog><head><gameinfo><language>english</language></gameinfo></head><raiddata><zones>'
+            f'<zone><name>{RAID}</name><enter>{start}</enter><leave>{end}</leave><difficulty>0</difficulty></zone>'
+            f'</zones><bosskills/><members>{players}</members><items/></raiddata></raidlog>\n')
+
+
+def make(case, checkout, passwords=()):
     if case == "page":
         return page(checkout)
+    if case == "raid":
+        return raid(checkout, passwords)
     if case == "partial":
         return SMALL + "INSERT INTO `eqdkp10_example` VALUES (1,'duplicate primary key');\n"
     if case == "wrong-target":

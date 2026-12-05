@@ -19,7 +19,7 @@ from pathlib import Path
 from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
 from restore import DATABASE, Rejected, require
 from smoke import verify_article
-from synthetic import DUMMY_CLASSDATA_HASH, PAGE_MARKER, make
+from synthetic import ACCOUNTS, DUMMY_CLASSDATA_HASH, MEMBERS, PAGE_MARKER, make, raid_log
 
 INSTALL = Path(__file__).resolve().parents[2]
 PROJECT = INSTALL.parent
@@ -32,6 +32,8 @@ PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
 READY = PRIVATE / "web/.phase1-ready"
+PROTECTED = f"/data/{DATA_FOLDER}/tmp/phase1-protected.txt"
+SENTINEL = "Phase 1 protected-file sentinel"
 NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}, "portal-tools": {"db"}}
 INTERNAL = {"default": False, "api": True, "db": True}
 CANARY_LABEL = "org.stressfrei.phase1.canary"
@@ -50,7 +52,7 @@ def git(*args):
 
 def require_candidate():
     require(INSTALL == PROJECT / "dev" and CHECKOUT.resolve() == CHECKOUT, "wrong project installation")
-    require(git("rev-parse", "HEAD").strip() == CANDIDATE.encode(), "wrong candidate revision")
+    require(git("rev-parse", "--verify", "HEAD^{commit}").strip() == CANDIDATE.encode(), "wrong candidate revision")
     require(not git("status", "--porcelain", "--untracked-files=all"), "checkout has local input")
     for name in ("config.php", "data", "news"):
         path = CHECKOUT / name
@@ -79,8 +81,7 @@ def prepare(mode):
     web = PRIVATE / "web"
     tmp = web / "data" / DATA_FOLDER / "tmp"
     tmp.mkdir(parents=True)
-    tmp.chmod(0o555)
-    (web / "data" / DATA_FOLDER / "eqdkp/templates").mkdir(parents=True)
+    write(web / PROTECTED.lstrip("/"), SENTINEL + "\n", 0o444)
     for entry in git("ls-tree", "-r", "-z", CANDIDATE).split(b"\0"):
         if not entry:
             continue
@@ -288,6 +289,7 @@ class Bound:
             for digest in image.get("RepoDigests") or ():
                 print(f"{name} registry digest {digest}")
         require(resources["db"]["State"]["Health"]["Status"] == "healthy", "database readiness failed")
+        verify_mounted_file(self, "apache.conf", "/etc/apache2/sites-enabled/000-default.conf")
         deadline = time.monotonic() + 20
         while True:
             try:
@@ -298,9 +300,18 @@ class Bound:
                 time.sleep(1)
 
 
+def verify_mounted_file(bound, name, target):
+    expected = hashlib.sha256((INSTALL / "helpers" / name).read_bytes()).hexdigest().encode()
+    live = bound.dc("exec", "-T", "portal", "sha256sum", target).split()
+    require(live and live[0] == expected, f"live {name} differs from the installed bytes")
+    print(f"Live {name} SHA-256 {expected.decode()}")
+
+
 def boundary():
+    require((PRIVATE / "web" / PROTECTED.lstrip("/")).read_text() == SENTINEL + "\n",
+            "protected sentinel is missing from owned web state")
     for path, expected in (("/__phase1_boundary", {200}), ("/config.php", {403, 404}),
-                           ("/.git/config", {403, 404}), ("/install/index.php", {403, 404}),
+                           (PROTECTED, {403}), ("/.git/config", {403, 404}), ("/install/index.php", {403, 404}),
                            ("/cronjob.php", {403, 404})):
         connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
         try:
@@ -310,7 +321,8 @@ def boundary():
                     "loopback boundary response failed")
             body = response.read(4097)
             require(body == b"phase1-boundary\n" if expected == {200} else
-                    len(body) <= 4096 and b"<?php" not in body and b"portal_app" not in body,
+                    len(body) <= 4096 and b"<?php" not in body and b"portal_app" not in body
+                    and SENTINEL.encode() not in body,
                     "unexpected protected response")
         finally:
             connection.close()
@@ -327,6 +339,7 @@ def boundary():
             except TimeoutError:
                 reachable = False
             require(not reachable, "non-loopback connection succeeded")
+    print(f"Protected sentinel denied and TCP 18083 unreachable on {len(nonloopback)} local non-loopback address(es)")
 
 
 def binding_negative():
@@ -365,8 +378,8 @@ def isolation(bound):
     bound.readback()
     connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
     try:
-        connection.request("GET", "/index.php?a=1")
-        require(connection.getresponse().status in {403, 404}, "unreleased article route was accessible")
+        connection.request("GET", "/")
+        require(connection.getresponse().status == 403, "unreleased Portal was accessible")
     finally:
         connection.close()
     name = MODEL + "-canary-" + secrets.token_hex(8)
@@ -430,13 +443,17 @@ def isolation(bound):
 
 def fixture(case):
     require((CACHE / "mode").read_text().strip() == "synthetic", "fixture requires synthetic state")
-    compressed = gzip.compress(make(case, CHECKOUT).encode(), mtime=0)
+    passwords = [secrets.token_hex(16) for _ in ACCOUNTS] if case == "raid" else ()
+    compressed = gzip.compress(make(case, CHECKOUT, passwords).encode(), mtime=0)
     with (PRIVATE / "synthetic.sql.gz").open("xb") as stream:
         stream.write(compressed)
     (PRIVATE / "synthetic.sql.gz").chmod(0o600)
     digest = "0" * 64 if case == "bad-hash" else hashlib.sha256(compressed).hexdigest()
     write(CACHE / "synthetic-sha256", digest)
     write(CACHE / "synthetic-case", case)
+    if passwords:
+        write(PRIVATE / "credentials/browser.json", json.dumps(dict(zip(ACCOUNTS, passwords, strict=True))))
+        write(PRIVATE / "raid.xml", raid_log(int(time.time()) - 7200))
     print("Synthetic fixture prepared")
 
 
@@ -447,7 +464,7 @@ def settings():
         "sp_facebook_share": "0", "sp_twitter_share": "0", "sp_whatsapp_share": "0",
         "sp_facebook_like": "0", "sp_opengraph_tags": "0",
         "session_last_cleanup": "2147483647", "notifications_last_cleanup": "2147483647",
-        "data_folder": DATA_FOLDER, "cookie_name": "stressfrei_phase1",
+        "data_folder": DATA_FOLDER, "cookie_name": "stressfrei_phase1", "cookie_path": "/", "cookie_domain": "",
     }
 
 
@@ -464,10 +481,7 @@ def safe_state(bound):
         "SELECT @@global.event_scheduler,@@global.general_log,@@global.slow_query_log,@@global.local_infile;"
     )
     require(valid == [str(len(config)), "1", "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
-    installed = INSTALL / "helpers/portal.ini"
-    expected = hashlib.sha256(installed.read_bytes()).hexdigest().encode()
-    live = bound.dc("exec", "-T", "portal", "sha256sum", "/usr/local/etc/php/conf.d/zz-phase1.ini").split()
-    require(live and live[0] == expected, "PHP runtime settings bind differs")
+    verify_mounted_file(bound, "portal.ini", "/usr/local/etc/php/conf.d/zz-phase1.ini")
     bound.dc("exec", "-T", "portal", "/bin/sh", "-ec",
              "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
 
@@ -491,9 +505,11 @@ def activate(bound):
         "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
-        "GRANT INSERT, UPDATE, DELETE ON portaldev.eqdkp10_sessions TO 'portal_app'@'%'; "
         "DROP USER 'portal_import'@'%';"
     )
+    if (CACHE / "synthetic-case").read_text().strip() == "raid":
+        # MariaDB requires DROP for TRUNCATE. Scope it to the plugin's disposable cache.
+        bound.sql("GRANT DROP ON portaldev.eqdkp10_raidlogimport_cache TO 'portal_app'@'%';")
     safe_state(bound)
     write(CACHE / "safe-settings-complete", CANDIDATE)
     write(READY, CANDIDATE, 0o444)
@@ -517,7 +533,7 @@ def launch_restore(verb):
 
 def observe_smoke(bound):
     require(READY.is_file() and (CACHE / "safe-settings-complete").is_file(), "portal is not released")
-    require((CACHE / "synthetic-case").read_text().strip() == "page", "expected the synthetic page fixture")
+    require((CACHE / "synthetic-case").read_text().strip() in {"page", "raid"}, "expected a synthetic Portal fixture")
     bound.readback()
     safe_state(bound)
     probe = "SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) FROM eqdkp10_cronjobs ORDER BY id;"
@@ -529,6 +545,27 @@ def observe_smoke(bound):
             bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs;"), "synthetic due job changed")
     safe_state(bound)
     print("Fixture-backed Portal page verified over host loopback; cron state unchanged")
+
+
+def observe_attendance(bound):
+    require(READY.is_file() and (CACHE / "synthetic-case").read_text().strip() == "raid",
+            "expected the active synthetic raid fixture")
+    raids = bound.sql(
+        "SELECT raid_id, event_id, SHA2(JSON_ARRAY(raid_id,event_id,raid_date,raid_note,raid_value,raid_apa_value,"
+        "raid_added_by,raid_updated_by,raid_additional_data,raid_connected_attendance),256) "
+        "FROM eqdkp10_raids ORDER BY raid_id;"
+    )
+    attendees = bound.sql(
+        "SELECT a.raid_id,a.member_id,COALESCE(m.member_name,'') FROM eqdkp10_raid_attendees a "
+        "LEFT JOIN eqdkp10_members m ON a.member_id=m.member_id ORDER BY a.raid_id,a.member_id;"
+    )
+    for row in raids:
+        require(re.fullmatch(r"\d+\t\d+\t[a-f0-9]{64}", row), "unexpected synthetic raid readback")
+    for row in attendees:
+        raid_id, member_id, name = row.split("\t")
+        require(raid_id.isdecimal() and member_id.isdecimal() and name in MEMBERS,
+                "unexpected synthetic attendee readback")
+    print(json.dumps({"candidate": CANDIDATE, "raids": raids, "attendees": attendees}, sort_keys=True))
 
 
 def observe_failed_import(bound):
@@ -701,6 +738,8 @@ def main(action, operands):
         activate(bound)
     elif action == "smoke":
         observe_smoke(bound)
+    elif action == "attendance":
+        observe_attendance(bound)
     elif action == "failed-import":
         observe_failed_import(bound)
     elif action == "stop":
