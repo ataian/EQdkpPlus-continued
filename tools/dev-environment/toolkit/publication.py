@@ -14,7 +14,7 @@ SCOPE = {
     "AGENTS.md", "compose.yaml", "helpers/dev-runner.py", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
 }
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "8c1603607e1ff2f9f4e3b84b61c95eea5f1fb925"
+CHECKPOINT = "81cbf200d127b063b5b111400032d2b55e21184a"
 CHECKPOINT_SHA = "5daf29356f8e362d6500e3c66a7c9ecd596c145001540e51bbde4478981e2fc3"
 
 

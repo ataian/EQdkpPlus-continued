@@ -126,17 +126,14 @@ def operator(assets):
             session.close.assert_called_once()
 
 
-def runner_tools(assets, runner):
+def runner_tools(normalized, runner):
     resolve = runner["validate_compose"]
-    model = json.loads((assets / "compose.yaml").read_text())
-    env = {"DEV_TOOLS_IMAGE": "fixture-tools", "DEV_TOOLS_USER": "0:0"}
-    for name in ("tools", "portal-tools"):
-        service = model["services"][name]
-        service.update(image=env["DEV_TOOLS_IMAGE"], user=env["DEV_TOOLS_USER"])
+    model = json.loads(normalized.read_text())
+    tools = model["services"]["tools"]
+    env = {"DEV_TOOLS_IMAGE": tools["image"], "DEV_TOOLS_USER": tools["user"]}
     scoped = model["services"]["portal-tools"]
-    scoped["secrets"] = [{"source": secret} for secret in scoped["secrets"]]
     mounts = {Path(item["target"]): (Path(item["source"]), item.get("read_only", False))
-              for item in model["services"]["tools"]["volumes"]}
+              for item in tools["volumes"]}
 
     def check(value, diagnostic=None):
         with patch.dict(resolve.__globals__, output=lambda *args, **kwargs: json.dumps(value)):
@@ -157,6 +154,21 @@ def runner_tools(assets, runner):
     drift = deepcopy(model)
     drift["secrets"]["portal_app"]["file"] = "/outside/app.cnf"
     check(drift, "secret path differs")
+    for override in ({"environment": "WRONG_CREDENTIAL"}, {"external": True}):
+        drift = deepcopy(model)
+        drift["secrets"]["portal_app"].update(override)
+        check(drift, "secret path differs")
+    for override in (
+        {"source": "portal_root"},
+        {"target": "/run/secrets/portal_root"},
+        {"target": "portal_app"},
+        {"uid": "1"},
+        {"gid": "1"},
+        {"mode": 0o400},
+    ):
+        drift = deepcopy(model)
+        drift["services"]["portal-tools"]["secrets"][0].update(override)
+        check(drift, "exact synthetic secret mounts")
     drift = deepcopy(model)
     drift["services"]["portal"]["depends_on"]["portal-tools"] = {"condition": "service_started"}
     check(drift, "invalid development service dependency: portal-tools")
@@ -167,5 +179,5 @@ if __name__ == "__main__":
     model(assets)
     operator(assets)
     if len(sys.argv) > 2:
-        runner_tools(assets, runpy.run_path(sys.argv[2]))
+        runner_tools(Path(sys.argv[3]), runpy.run_path(sys.argv[2]))
     print("PASS: portless tools and opt-in Portal contract")

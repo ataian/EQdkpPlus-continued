@@ -30,12 +30,12 @@
 +        grants = restore_tools.get("secrets", [])
 +        credentials = mounts[HELPERS][0].parent.parent / ".local/portal-state/credentials"
 +        expected = {"portal_app": credentials / "app.cnf", "portal_import": credentials / "import.cnf"}
-+        require(len(grants) == len(expected) and {grant["source"] for grant in grants} == set(expected)
-+                and all(set(grant) <= {"source", "target"} and grant.get("target") in (None, "", grant["source"])
-+                        for grant in grants), "Portal tools require the exact synthetic secret mounts")
++        require(len(grants) == len(expected)
++                and all({"source": key, "target": f"/run/secrets/{key}"} in grants for key in expected),
++                "Portal tools require the exact synthetic secret mounts")
 +        for key, path in expected.items():
 +            secret = config["secrets"][key]
-+            require(not secret.get("external") and secret.get("file") == str(path),
++            require(set(secret) <= {"name", "file"} and secret.get("file") == str(path),
 +                    "Portal tools secret path differs from the synthetic target")
 @@ -331 +353 @@
 -            require(name != "tools" and name in services, f"invalid development service dependency: {name}")
