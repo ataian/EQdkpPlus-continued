@@ -64,22 +64,37 @@ Shaw schedules the window and coordinates exclusive use of the clone. Budget fiv
 set -e
 checkout=@CHECKOUT@
 ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
-test "$(git -C "$checkout" branch --show-current)" = dev/portal-clone-testing
-procedure_commit=$(git -C "$checkout" rev-parse --verify HEAD)
-python3 -B -E "$transition" apply "$bundle" "$binding"
+test "$(git -C "$checkout" branch --show-current)" = dev/portal-clone-testing || exit 1
+procedure_commit=$(git -C "$checkout" rev-parse --verify HEAD) || exit 1
+python3 -B -E "$transition" apply "$bundle" "$binding" || exit 1
 postcheck_status=0
-git -C "$checkout" switch --detach 76f5ded1858c1a999e785b058eaa0c1919e4267b &&
+if git -C "$checkout" switch --detach 76f5ded1858c1a999e785b058eaa0c1919e4267b &&
     python3 -B -E "$ops" smoke &&
-    python3 -B -E "$ops" attendance-delta || postcheck_status=$?
-git -C "$checkout" switch dev/portal-clone-testing
-test "$(git -C "$checkout" rev-parse --verify HEAD)" = "$procedure_commit"
+    attendance=$(python3 -B -E "$ops" attendance-delta); then
+    case "$attendance" in
+        'Raid and attendance baseline unchanged') ;;
+        'Raid or attendance state differs from baseline') postcheck_status=3 ;;
+        *) postcheck_status=1 ;;
+    esac
+else
+    postcheck_status=1
+fi
+git -C "$checkout" switch dev/portal-clone-testing || exit 1
+test "$(git -C "$checkout" rev-parse --verify HEAD)" = "$procedure_commit" || exit 1
+case "$postcheck_status" in
+    0) printf '%s\n' 'Raid and attendance baseline unchanged' ;;
+    3) printf '%s\n' 'Raid or attendance state differs from baseline' >&2 ;;
+    *) printf '%s\n' 'Retained release postchecks could not confirm an unchanged baseline' >&2 ;;
+esac
 exit "$postcheck_status"
 )
 ```
 
 `bundle` and `binding` are the canonical absolute paths of the captured bundle and the private mode-0600 binding file. The installed historical operator requires the exact target checkout for its postchecks. The running Portal uses its verified projection during the temporary detached checkout. Keep exclusive use of the checkout until it returns to the procedure commit. The transition checks the DB against the existing retained identity from the prior restart. It records that identity, original restore checkpoints, private account-file metadata and pre-import attendance before closing Portal. It uses the staged installer, recreates Portal alone, checks mounted PHP config bytes and the closed and protected HTTP responses, and compares the recorded state before reopening. The original restore checkpoints stay in place.
 
-If publication or release fails after the recovery record is created, or if the post-release checks fail, keep the same bundle. Confirm that `dev/portal-clone-testing` is back at the original clean procedure commit, including after any interruption during the detached postchecks, then run:
+A successful postcheck requires the explicit unchanged-baseline result. Exit 3 means the attendance check observed drift. Preserve the observed state and the bundle for scoped recovery. The documented rollback requires the recorded pre-import state, so stop the transition on confirmed drift.
+
+If publication or release fails after the recovery record is created, or if a postcheck errors or yields no verified result, keep the same bundle. Confirm that `dev/portal-clone-testing` is back at the original clean procedure commit, including after any interruption during the detached postchecks, then run the guarded rollback:
 
 ```sh
 python3 -B -E "$transition" rollback "$bundle" "$binding"

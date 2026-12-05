@@ -253,10 +253,17 @@ print("Launcher admitted dedicated restore checkpoints and rejected shared cache
 
 guide = (ASSETS / "AGENTS.md").read_text().split("## Default local Portal setup", 1)[1]
 journey = guide.split("```sh\n", 1)[1].split("```", 1)[0].replace(
-    "launcher=@PROJECT@/dev/dev.sh", "launcher=record_start")
+    "launcher=@PROJECT@/dev/dev.sh", "launcher=record_launcher")
 recorder = """
 python3() { printf '%s\\n' "$4"; }
-record_start() { printf '%s\\n' start; return "$START_STATUS"; }
+record_launcher() {
+    printf '%s\\n' "$1"
+    case "$1" in
+        start) return "$START_STATUS" ;;
+        restore|verify-restore) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 """
 for start_status, expected in (
     (0, ["prepare", "before-start", "start", "isolation", "arm", "restore", "verify-restore", "activate", "smoke"]),
@@ -266,3 +273,45 @@ for start_status, expected in (
                          env={"START_STATUS": str(start_status)}, timeout=5)
     assert run.returncode == start_status and run.stdout.splitlines() == expected
 print("Default guide drives the exact clone lifecycle and preserves the start-failure gate")
+
+release_guide = guide.split("## Retained release for the logging correction", 1)[1]
+postcheck = release_guide.split("```sh\n(\n", 1)[1].split("```", 1)[0]
+recorder = """
+git() {
+    case "$3" in
+        branch) printf '%s\\n' dev/portal-clone-testing ;;
+        rev-parse) printf '%s\\n' procedure-revision ;;
+        switch) printf 'switch %s\\n' "${5:-$4}" >&2 ;;
+        *) return 1 ;;
+    esac
+}
+python3() {
+    printf '%s\\n' "$4" >&2
+    case "$4" in
+        apply|smoke) return 0 ;;
+        attendance-delta) printf '%s\\n' "$ATTENDANCE_RESULT"; return "$ATTENDANCE_STATUS" ;;
+        *) return 1 ;;
+    esac
+}
+"""
+unchanged = "Raid and attendance baseline unchanged"
+drift = "Raid or attendance state differs from baseline"
+error = "Retained release postchecks could not confirm an unchanged baseline"
+trace = [
+    "apply", "switch 76f5ded1858c1a999e785b058eaa0c1919e4267b", "smoke", "attendance-delta",
+    "switch dev/portal-clone-testing",
+]
+for result, status, expected_status, expected_message in (
+    (unchanged, 0, 0, unchanged),
+    (drift, 0, 3, drift),
+    (unchanged, 1, 1, error),
+    ("Unexpected attendance output", 0, 1, error),
+):
+    run = subprocess.run(
+        ["/bin/sh"], input=recorder + "(\n" + postcheck, text=True, capture_output=True, timeout=5,
+        env={"ATTENDANCE_RESULT": result, "ATTENDANCE_STATUS": str(status)},
+    )
+    assert run.returncode == expected_status
+    assert run.stdout.splitlines() == ([] if expected_status else [expected_message])
+    assert run.stderr.splitlines() == (trace + [expected_message] if expected_status else trace)
+print("Historical postchecks require positive attendance evidence and distinguish drift from check errors")
