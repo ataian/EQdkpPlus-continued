@@ -25,6 +25,9 @@ def page_import(assets, checkout):
     assert counts["eqdkp10_articles"] == counts["eqdkp10_article_categories"] == 1
     assert counts["eqdkp10_cronjobs"] > 0
     assert counts["eqdkp10_member_profilefields"] == 1, "dummy class profile field was not materialized"
+    article, = [statement for statement in restore["statements"](verified)
+                if statement.startswith(b"INSERT INTO `eqdkp10_articles` (")]
+    assert article.endswith(b",'a:0:{}','a:0:{}','a:0:{}');"), "article lists were not serialized"
     assert fixture["PAGE_MARKER"].encode() in sql.getvalue()
     assert b"UNIQUE (`calendar_events_id`, `member_id`)" in sql.getvalue()
     raid_members, = [statement for statement in restore["statements"](verified)

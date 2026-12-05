@@ -1,11 +1,14 @@
+import csv
 import gzip
 import hashlib
 from io import BytesIO
+import json
+from pathlib import Path
 import subprocess
 
-from restore import Rejected, archive, scan
+from restore import Rejected, archive, scan, statements
 from smoke import matches
-from synthetic import DUMMY_CLASSDATA_HASH
+from synthetic import DUMMY_CLASSDATA_HASH, make
 
 schema = b"CREATE TABLE `eqdkp10_example` (`id` INT,`value` TEXT) ENGINE=InnoDB;\n"
 empty = b"CREATE TABLE `eqdkp10_empty` (`id` INT) ENGINE=InnoDB;\n"
@@ -20,6 +23,14 @@ def rejects(call, *args):
     except (Rejected, EOFError):
         return
     raise AssertionError("invalid input was accepted")
+
+
+def fixture_row(rows, table):
+    prefix = f"INSERT INTO `eqdkp10_{table}` (".encode()
+    row, = (statement for statement in rows if statement.startswith(prefix))
+    columns, values = row[len(prefix):].decode().removesuffix(");").split(") VALUES (", 1)
+    return dict(zip((column.strip("`") for column in columns.split(",")),
+                    next(csv.reader([values], quotechar="'", strict=True)), strict=True))
 
 
 assert scan(archive(BytesIO(compressed), digest)) == {"eqdkp10_example": 2, "eqdkp10_empty": 0}
@@ -39,4 +50,11 @@ print("Synthetic parser and HTTP classification controls passed")
 subprocess.run(
     ["php", "/workspace/tools/dev-environment/toolkit/game-class-contract.php", DUMMY_CLASSDATA_HASH],
     check=True,
+)
+rows = list(statements(gzip.compress(make("page", Path("/workspace")).encode())))
+article = fixture_row(rows, "articles")
+category = fixture_row(rows, "article_categories")
+subprocess.run(
+    ["php", "/workspace/tools/dev-environment/toolkit/article-data-contract.php"],
+    input=json.dumps({"article": article, "category": category}), text=True, check=True,
 )

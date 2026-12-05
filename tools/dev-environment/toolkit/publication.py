@@ -15,8 +15,8 @@ SCOPE = {
     "helpers/stressfrei/portal_ops.py", "helpers/stressfrei/synthetic.py",
 }
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "20dc76c3e6f41b052da60fbc2774d9b420127d6a"
-CHECKPOINT_SHA = "3c61e59d2e961aca81dc94873d8d759bcc8ed5479d2cb3823699792a80d8572a"
+CHECKPOINT = "37f17585809291105a7398df3b7e38cd468fefd2"
+CHECKPOINT_SHA = "f7972edada68282b5eca559484520e7682719cc1118f9cfb274d9c93c84f6bad"
 
 
 def expected_files(toolkit, render, target, settings):

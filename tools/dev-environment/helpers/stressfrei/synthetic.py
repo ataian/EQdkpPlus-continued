@@ -57,11 +57,12 @@ def page(checkout):
         for key, value in config.items()
     )
     fixture += """
-INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
+INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'a:0:{}');
 INSERT INTO `eqdkp10_member_profilefields` (`name`,`type`,`category`,`lang`,`options_language`,`size`,`data`,`sort`,`enabled`,`undeletable`,`custom`) VALUES ('class','dropdown','character','uc_class','classes',3,'a:4:{s:9:"no_custom";b:1;s:7:"options";a:1:{i:1;s:7:"Default";}s:12:"options_lang";s:7:"classes";s:8:"_parents";a:0:{}}',0,1,1,0);
 """
-    fixture += ("INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,`tags`) "
-                f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','');\n")
+    fixture += ("INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,"
+                "`tags`,`votes_users`,`page_objects`) "
+                f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','a:0:{{}}','a:0:{{}}','a:0:{{}}');\n")
     fixture += "\n".join(
         "INSERT INTO `eqdkp10_cronjobs` (`id`,`repeat_interval`,`active`,`extern`,`ajax`,`next_run`,`path`) "
         f"VALUES ('{name}',1,1,1,1,1,'core/cronjobs/');"
