@@ -12,7 +12,44 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+
+def image_lookup(runner):
+    inspect = runner["inspect_image"]
+    scope = inspect.__globals__
+    endpoint = ["docker", "--host", "unix:///fixture.sock"]
+    engine = SimpleNamespace(command=endpoint)
+    tag = "dev-package-d330408ecf894a5cb3486243a8aadc1e-app"
+    missing = f"No such image: {tag}:latest"
+
+    for ref, status, stderr, inventory, accept, missing_ok in (
+        (tag, 1, missing, "", True, True),
+        (tag, 1, f"No such image: {tag}", "", True, True),
+        (tag, 1, missing, f"{tag}:latest", False, True),
+        (tag, 1, "Error response from daemon: authorization denied", None, False, True),
+        (tag, 2, missing, None, False, True),
+        (tag, 1, missing + "\nError: connection closed", None, False, True),
+        (tag, 1, f"No such image: {tag}-other:latest", None, False, True),
+        (tag, 1, missing, None, False, False),
+        (f"{tag}:cold", 1, missing, None, False, True),
+    ):
+        argv = endpoint + ["image", "inspect", "--format", "{{.Id}}", ref]
+        result = subprocess.CompletedProcess(argv, status, "", stderr)
+        read_inventory = Mock(return_value=inventory)
+        with patch.object(subprocess, "run", return_value=result) as read, patch.dict(scope, output=read_inventory):
+            try:
+                outcome = inspect(engine, ref, missing_ok=missing_ok)
+            except runner["Invalid"]:
+                assert not accept, f"exact missing reference rejected: {ref}"
+            else:
+                assert accept and outcome is None, "unsafe image absence accepted"
+            read.assert_called_once_with(argv, text=True, capture_output=True)
+        if inventory is None:
+            read_inventory.assert_not_called()
+        else:
+            read_inventory.assert_called_once_with(
+                endpoint + ["image", "ls", "--filter", f"reference={ref}", "--format", "{{.Repository}}:{{.Tag}}"])
 
 
 def b1(runner, parser=None):
@@ -359,6 +396,8 @@ if __name__ == "__main__":
     mode, operand, *options = sys.argv[1:]
     if mode == "b1":
         b1(runpy.run_path(operand), *options)
+    elif mode == "image-lookup":
+        image_lookup(runpy.run_path(operand))
     elif mode == "operator":
         helper = runpy.run_path(operand)
         operator(helper)

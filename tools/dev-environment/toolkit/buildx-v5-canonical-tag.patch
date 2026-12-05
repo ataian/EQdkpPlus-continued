@@ -1,0 +1,10 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -442,2 +442,5 @@
+-    missing = {f"No such image: {ref}", f"Error response from daemon: No such image: {ref}",
+-               f"Error: No such image: {ref}"}
++    refs = {ref}
++    if "@" not in ref and ":" not in ref.rsplit("/", 1)[-1]:
++        refs.add(f"{ref}:latest")
++    missing = {f"{prefix}No such image: {name}" for name in refs
++               for prefix in ("", "Error response from daemon: ", "Error: ")}

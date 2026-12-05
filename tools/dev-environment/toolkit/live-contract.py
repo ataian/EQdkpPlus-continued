@@ -301,7 +301,7 @@ def main(action, project, bundle, binding_file):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected private handoff directory")
     toolkit, install = bundle / "toolkit", project / "dev"
-    verify_toolkit(toolkit, corrected=True, v5_workload=True)
+    verify_toolkit(toolkit, corrected=True, v5_canonical=True)
     require(read_regular(install / "helpers/dev-runner.py") == read_regular(toolkit / "scripts/dev-runner.py"),
             "installed runner differs from the verified candidate")
     config = json.loads(read_regular(install / "dev.json")[0])
