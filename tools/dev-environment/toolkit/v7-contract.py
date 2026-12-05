@@ -2,7 +2,9 @@
 
 from contextlib import redirect_stdout
 from copy import deepcopy
-from io import StringIO
+import gzip
+import hashlib
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,23 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+
+def page_import(assets, checkout):
+    helper = assets / "helpers/stressfrei"
+    restore = runpy.run_path(str(helper / "restore.py"))
+    fixture = runpy.run_path(str(helper / "synthetic.py"))
+    compressed = gzip.compress(fixture["make"]("page", checkout).encode(), mtime=0)
+    verified = restore["archive"](BytesIO(compressed), hashlib.sha256(compressed).hexdigest())
+    sql = BytesIO()
+    counts = restore["scan"](verified, sql.write)
+    assert counts["eqdkp10_articles"] == counts["eqdkp10_article_categories"] == 1
+    assert counts["eqdkp10_cronjobs"] > 0
+    assert fixture["PAGE_MARKER"].encode() in sql.getvalue()
+    assert b"UNIQUE (`calendar_events_id`, `member_id`)" in sql.getvalue()
+    raid_members, = [statement for statement in restore["statements"](verified)
+                     if statement.startswith(b"CREATE TABLE `eqdkp10_groups_raid_members`")]
+    assert b"`member_id`" in raid_members and b"`user_id`" not in raid_members
 
 
 def model(assets):
@@ -180,4 +199,6 @@ if __name__ == "__main__":
     operator(assets)
     if len(sys.argv) > 2:
         runner_tools(Path(sys.argv[3]), runpy.run_path(sys.argv[2]))
+    if len(sys.argv) > 4:
+        page_import(assets, Path(sys.argv[4]))
     print("PASS: portless tools and opt-in Portal contract")

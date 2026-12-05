@@ -11,11 +11,11 @@ import sys
 from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {
-    "AGENTS.md", "compose.yaml", "helpers/dev-runner.py", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py",
+    "AGENTS.md", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py", "helpers/stressfrei/synthetic.py",
 }
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "81cbf200d127b063b5b111400032d2b55e21184a"
-CHECKPOINT_SHA = "5daf29356f8e362d6500e3c66a7c9ecd596c145001540e51bbde4478981e2fc3"
+CHECKPOINT = "ca17247f47b2e81b63d83548e50955f8a6d6dd28"
+CHECKPOINT_SHA = "a35fa91f3fe7beface0a5344bfb8ca0cace57b273bbfdb0782e0c675bbbda3c8"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -100,7 +100,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
         (rollback / "dev.json").write_bytes(source_config)
         for name in sorted(SCOPE):
             payload, mode = current_files[name]
-            path = record / "previous-dev-runner.py" if name == "helpers/dev-runner.py" else rollback / name
+            path = rollback / name
             path.write_bytes(payload)
             path.chmod(mode)
         write_json(record / "approved-before.json", {"files": {name: digest(current_files[name][0]) for name in sorted(SCOPE)}})

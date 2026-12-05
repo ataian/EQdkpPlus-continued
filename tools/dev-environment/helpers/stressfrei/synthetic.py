@@ -25,6 +25,20 @@ def page(checkout):
     schema = checkout / "install/schemas"
     fixture = ((schema / "mysql_structure.sql").read_text() + "\n" +
                (schema / "mysql_data.sql").read_text())
+    # Keep the calendar constraint in the CREATE statement accepted by the restore parser.
+    fixture = re.sub(
+        r"(?m)^(\tPRIMARY KEY \(`id`\))\n\)([ \t]+DEFAULT CHARSET=[^\n]+)\n"
+        r"ALTER TABLE __calendar_raid_attendees ADD UNIQUE\(calendar_events_id, member_id\);$",
+        r"\1,\n\tUNIQUE (`calendar_events_id`, `member_id`)\n)\2",
+        fixture,
+    )
+    # The installer drops the obsolete user_id version and creates the member_id version later.
+    fixture = re.sub(
+        r"(?m)^DROP TABLE IF EXISTS __groups_raid_members;\n"
+        r"CREATE TABLE `__groups_raid_members` \(\n[^;]*?^\t`user_id` [^;]*;\n",
+        "",
+        fixture,
+    )
     fixture = re.sub(r"(?m)^INSERT INTO `__(?:articles|article_categories)`.*\n", "", fixture)
     fixture = re.sub(r"(?m)^CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", fixture)
     fixture = re.sub(r"(?m)^(DROP TABLE IF EXISTS |CREATE TABLE |INSERT INTO )`?__(\w+)`?",
@@ -36,16 +50,16 @@ def page(checkout):
         "pk_known_task_hash": maintenance_hash(checkout), "pk_maintenance_mode": "0",
     }
     fixture += "\n" + "\n".join(
-        f"INSERT INTO `eqdkp10_config` (config_name,config_value) VALUES ('{key}','{value}');"
+        f"INSERT INTO `eqdkp10_config` (`config_name`,`config_value`) VALUES ('{key}','{value}');"
         for key, value in config.items()
     )
     fixture += """
-INSERT INTO `eqdkp10_article_categories` (id,name,description,permissions,published,aggregation) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
+INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`description`,`permissions`,`published`,`aggregation`) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
 """
-    fixture += ("INSERT INTO `eqdkp10_articles` (id,title,text,category,published,previewimage,tags) "
+    fixture += ("INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,`tags`) "
                 f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','');\n")
     fixture += "\n".join(
-        "INSERT INTO `eqdkp10_cronjobs` (id,repeat_interval,active,extern,ajax,next_run,path) "
+        "INSERT INTO `eqdkp10_cronjobs` (`id`,`repeat_interval`,`active`,`extern`,`ajax`,`next_run`,`path`) "
         f"VALUES ('{name}',1,1,1,1,1,'core/cronjobs/');"
         for name in sorted(p.name.removesuffix("_crontask.class.php")
                            for p in (checkout / "core/cronjobs").glob("*_crontask.class.php"))
