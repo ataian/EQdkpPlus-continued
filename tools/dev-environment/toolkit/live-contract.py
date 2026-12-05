@@ -86,6 +86,17 @@ def verify_clean(engine, run_id):
                     "B1 image-tag cleanup readback").strip(), "B1 run image tag survives")
 
 
+def package_preflight(command):
+    print(shlex.join(command), flush=True)
+    result = subprocess.run(command, capture_output=True, timeout=90)
+    stages = re.findall(rb"^dev.sh: package preflight stage: (fixture|archive|binding|compose-config|builder|base-image)$",
+                        result.stderr, re.M)
+    stage = stages[0].decode() if len(stages) == 1 else "unclassified stage"
+    require(result.returncode == 0, f"B1 fixed package preflight exited {result.returncode} at {stage}")
+    require(b"Package test preflight passed" in result.stdout.splitlines(), "B1 preflight success marker absent")
+    print("B1 fixed package preflight exit 0")
+
+
 def b1(engine, binding, toolkit, fixture, binding_file, php):
     supplied, mode = read_regular(binding_file)
     require(mode == 0o600 and json.loads(supplied) == binding, "B1 Maker input differs from verified binding")
@@ -124,23 +135,23 @@ def b1(engine, binding, toolkit, fixture, binding_file, php):
     run([sys.executable, "-B", str(installer), "--project", str(fixture), "--engine", str(binding_file),
          "--rendered", str(render)], "B1 synthetic staged installer", timeout=60)
     launcher = install / "dev.sh"
-    preflight = [str(launcher), "test-package-preflight"]
-    print(shlex.join(preflight), flush=True)
-    run(preflight, "B1 fixed package preflight", timeout=90)
-    print("B1 fixed package preflight exit 0")
+    package_preflight([str(launcher), "test-package-preflight"])
     command = [str(launcher), "test-package"]
+    print(shlex.join(command), flush=True)
     result = subprocess.run(command, capture_output=True, timeout=720)
     text = (result.stdout + result.stderr).decode(errors="replace")
     names = set(re.findall(r"^dev.sh: run (dev-package-[a-f0-9]{32})(?: |$)", text, re.M))
-    print(shlex.join(command))
     print(f"B1 exact synthetic revision {revision}; exit {result.returncode}")
+    images = []
     if len(names) == 1:
         name, = names
         print(f"B1 run {name}")
+        images = re.findall(rf"^dev.sh: package image {name}-app (sha256:[a-f0-9]{{64}})$", text, re.M)
+        if len(images) == 1:
+            print(f"B1 image recorded before teardown: {images[0]}", flush=True)
         verify_clean(engine, name)
     require(instance_state(binding) == before, "B1 changed the relevant original Buildx instance")
     require(result.returncode == 0 and len(names) == 1, "B1 launcher did not complete successfully")
-    images = re.findall(rf"^dev.sh: package image {name}-app (sha256:[a-f0-9]{{64}})$", text, re.M)
     require(len(images) == 1 and "B1 synthetic package smoke passed" in text
             and "anonymous registry config verified" in text
             and "package app running with no published listener or mounts" in text,
@@ -162,19 +173,25 @@ def listener(engine, runner):
     require(parent.name in runner["process_ancestors"](daemon),
             "RootlessKit API peer is not in the bound daemon's process tree")
     argv = (parent / "cmdline").read_bytes().decode().rstrip("\0").split("\0")[1:]
+    if "--" in argv:
+        argv = argv[:argv.index("--")]
+    flags = {arg.partition("=")[0] for arg in argv}
+    for label, spellings in (("-p", {"-p", "--p"}), ("--publish", {"-publish", "--publish"}),
+                             ("--detach-netns", {"-detach-netns", "--detach-netns"})):
+        require(flags.isdisjoint(spellings), f"unexpected RootlessKit option: {label}")
 
     def option(key, default):
-        values = [arg.split("=", 1)[1] if arg.startswith(key + "=") else argv[i + 1]
-                  for i, arg in enumerate(argv) if arg == key or arg.startswith(key + "=")]
+        spellings = {key, key[1:]}
+        values = [arg.partition("=")[2] if "=" in arg else argv[i + 1]
+                  for i, arg in enumerate(argv) if arg.partition("=")[0] in spellings]
         require(len(values) <= 1, "ambiguous RootlessKit startup flags")
         return values[0] if values else default
 
     driver = option("--port-driver", "none")
     network = option("--net", "host")
-    require(re.fullmatch(r"[a-z0-9-]+", driver) and re.fullmatch(r"[a-z0-9-]+", network),
-            "invalid RootlessKit driver readback")
-    require(not any(arg.startswith(("-p", "--publish", "--detach-netns")) for arg in argv),
-            "unexpected RootlessKit publish or detach flag")
+    require(driver in {"none", "builtin", "slirp4netns", "implicit", "pesto", "gvisor-tap-vsock"}
+            and network in {"host", "none", "slirp4netns", "pasta", "vpnkit", "lxc-user-nic", "gvisor-tap-vsock"},
+            "unrecognized RootlessKit driver classification")
     private = (daemon / "ns/net").stat()
     physical = Path("/proc/self/ns/net").stat()
     parent_net = (parent / "ns/net").stat()
@@ -189,6 +206,7 @@ def listener(engine, runner):
     print(f"E4 bound Docker server version/revision {version}")
     print(f"E4 verified RootlessKit network driver {network}; port driver {driver}; "
           f"separate daemon network namespace {split}; host TCP 18083 listening {listening}")
+    print("E4 RootlessKit explicit publish and detach options absent")
 
 
 def db_socket(engine):
@@ -207,7 +225,7 @@ def main(action, project, bundle, binding_file):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected private handoff directory")
     toolkit, install = bundle / "toolkit", project / "dev"
-    verify_toolkit(toolkit, corrected=True, v5=True)
+    verify_toolkit(toolkit, corrected=True, v5_followup=True)
     require(read_regular(install / "helpers/dev-runner.py") == read_regular(toolkit / "scripts/dev-runner.py"),
             "installed runner differs from the verified candidate")
     config = json.loads(read_regular(install / "dev.json")[0])
