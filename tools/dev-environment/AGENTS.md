@@ -104,13 +104,9 @@ Rollback requires a complete verified old or new installation and the recorded c
 
 ## Browser import and handover
 
-Use a fresh private browser, an authorized local account and one importer at a time. Keep credentials, cookies, session URLs, data values and response bodies out of evidence. Use the existing authorized SSH route to reach `http://127.0.0.1:18083/`. For a client without an existing local forward, use the authorized SSH target with the existing access permissions.
+Use a fresh private browser, an authorized local account and one importer at a time. Keep credentials, cookies, session URLs, data values and response bodies out of evidence. The team and the Portal run on the same host: open `http://127.0.0.1:18083/` directly in the local browser.
 
-```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18083:127.0.0.1:18083 <existing-ssh-target>
-```
-
-Verify a Portal response through the actual forward. Record the verified leg and any unverified Max client leg.
+Verify a Portal response at that loopback endpoint.
 
 1. If setup needs a local test importer, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py provision-importer`. Read the private sign-in file in the owner session and enter the values directly in the approved browser. Confirm sign-in and open Raid-Log-Import from the administration menu. Open the source form and select `EQdkpPlus XML Format`.
 2. Before the authorized submission, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance-before` if no baseline exists. If it was already recorded, require `attendance-delta` to report an unchanged baseline and keep the original file. Immediately before loading the XML, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py raid-export`. It resolves a unique pinned export and verifies the exact bytes of the read-only private input copy. Paste only the checked contents of `@PROJECT@/.local/portal-state/approved-raid.xml` without editing them, then submit once. Stop if verification fails. Confirm the intended event and time and every character match in the preview. Stop before saving if any match is ambiguous. If Items returns HTTP 500 or save is ambiguous, use `attendance-delta` to check persisted state. Preserve the instance, report the failure and stop before any retry.
