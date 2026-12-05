@@ -33,14 +33,14 @@ else
     exit "$start_status"
 fi
 python3 -B -E "$ops" arm
-python3 -B -E "$ops" restore
-python3 -B -E "$ops" verify-restore
+"$launcher" restore
+"$launcher" verify-restore
 python3 -B -E "$ops" activate
 python3 -B -E "$ops" smoke
 )
 ```
 
-The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. The restore verbs stream only the verified snapshot to the approved empty database. Restore tools mount the importer credential and writable restore checkpoints, including their server approval stamp, alongside read-only code and helpers. The owner-side DB identity record is outside those mounts. The operator records the DB container ID and schema directory identity during `arm` and checks them across restore and before activation. Comparison checks the table set and exact counts before activation. The archive cleanup predicates are checked with SELECT counts. Activation disables cron and removes all visibility groups from the built-in WoW Progress and Latest Forum Posts widgets. It verifies those settings before opening Portal. The forum dependency stays excluded.
+The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. Both launcher restore verbs resolve and stream the pinned snapshot through the same owner gate. The matching operator commands delegate to those verbs. The launcher holds the lifecycle lock across worker execution and owner readback. It requires closed readiness and the DB container and schema directory identity recorded during `arm`. The worker connects to that container's internal DB address and checks server identity and emptiness in the write session. A failed write attempt leaves setup closed. The comparison worker checks the target, table set and exact counts in one session. Full verification requires the owner's read-only archive predicate counts and final DB identity check before it records completion. Restore tools mount the importer credential and writable worker checkpoints alongside read-only code and helpers. The owner-side identity and archive readback records stay outside those mounts. Activation disables cron and removes visibility from the built-in WoW Progress and Latest Forum Posts widgets before opening Portal. The forum dependency stays excluded.
 
 An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Direct `dev.sh start` also closes application readiness before Compose can change services. `reopen` checks the DB against the original owner-side identity record and verifies safe configuration before serving traffic. Restart does not run restore or replace the identity record. Leave readiness closed and inspect the owned state after a missing or changed identity, or a failed or interrupted restore.
 
@@ -60,15 +60,26 @@ Reuse a verified capture for this pair if the bundle already has one. Before the
 Shaw schedules the window and coordinates exclusive use of the clone. Budget five minutes for Portal and readiness interruption and five additional minutes for rollback. These are estimates. MariaDB stays running. Wait for authorization to use the live clone before running the transition.
 
 ```sh
+(
+set -e
+checkout=@CHECKOUT@
 ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
+test "$(git -C "$checkout" branch --show-current)" = dev/portal-clone-testing
+procedure_commit=$(git -C "$checkout" rev-parse --verify HEAD)
 python3 -B -E "$transition" apply "$bundle" "$binding"
-python3 -B -E "$ops" smoke
-python3 -B -E "$ops" attendance-delta
+postcheck_status=0
+git -C "$checkout" switch --detach 76f5ded1858c1a999e785b058eaa0c1919e4267b &&
+    python3 -B -E "$ops" smoke &&
+    python3 -B -E "$ops" attendance-delta || postcheck_status=$?
+git -C "$checkout" switch dev/portal-clone-testing
+test "$(git -C "$checkout" rev-parse --verify HEAD)" = "$procedure_commit"
+exit "$postcheck_status"
+)
 ```
 
-`bundle` and `binding` are the canonical absolute paths of the captured bundle and the private mode-0600 binding file. Run the checks only after `apply` succeeds. The transition checks the DB against the existing retained identity from the prior restart. It records that identity, original restore checkpoints, private account-file metadata and pre-import attendance before closing Portal. It uses the staged installer, recreates Portal alone, checks mounted PHP config bytes and the closed and protected HTTP responses, and compares the recorded state before reopening. The original restore checkpoints stay in place.
+`bundle` and `binding` are the canonical absolute paths of the captured bundle and the private mode-0600 binding file. The installed historical operator requires the exact target checkout for its postchecks. The running Portal uses its verified projection during the temporary detached checkout. Keep exclusive use of the checkout until it returns to the procedure commit. The transition checks the DB against the existing retained identity from the prior restart. It records that identity, original restore checkpoints, private account-file metadata and pre-import attendance before closing Portal. It uses the staged installer, recreates Portal alone, checks mounted PHP config bytes and the closed and protected HTTP responses, and compares the recorded state before reopening. The original restore checkpoints stay in place.
 
-If publication or release fails after the recovery record is created, or if the post-release checks fail, keep the same bundle and run:
+If publication or release fails after the recovery record is created, or if the post-release checks fail, keep the same bundle. Confirm that `dev/portal-clone-testing` is back at the original clean procedure commit, including after any interruption during the detached postchecks, then run:
 
 ```sh
 python3 -B -E "$transition" rollback "$bundle" "$binding"

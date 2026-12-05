@@ -2,6 +2,7 @@
 
 import hashlib
 import http.client
+from ipaddress import IPv4Address
 import json
 import os
 import re
@@ -221,10 +222,15 @@ class Bound:
         require(result.returncode == expected, "bound Compose command failed")
         return result.stdout
 
-    def sql(self, sql):
-        return self.dc("exec", "-T", "db", "mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
-                       "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
-                       "--raw", "--skip-reconnect", data=sql.encode(), timeout=40).decode().splitlines()
+    def sql(self, sql, *, container=None):
+        client = ("mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
+                  "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
+                  "--raw", "--skip-reconnect")
+        if container is None:
+            result = self.dc("exec", "-T", "db", *client, data=sql.encode(), timeout=40)
+        else:
+            result = self.docker("exec", "-i", container, *client, data=sql.encode(), timeout=40)
+        return result.decode().splitlines()
 
     def resources(self):
         names = self.docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={MODEL}").splitlines()
@@ -519,10 +525,13 @@ def database_identity(bound):
 
 def verify_database(bound):
     checkpoint = CACHE / "retained-db"
+    require(os.path.lexists(checkpoint), "verified database identity is missing")
     info = checkpoint.lstat()
     require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
-            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600
-            and checkpoint.read_text() == database_identity(bound), "verified database identity differs")
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "invalid database identity record")
+    identity = checkpoint.read_text()
+    require(identity == database_identity(bound), "verified database identity differs")
+    return identity
 
 
 def arm(bound):
@@ -530,7 +539,7 @@ def arm(bound):
     require((CACHE / "canary-complete").read_text() == CANDIDATE and not os.path.lexists(READY)
             and not os.path.lexists(RESTORE / "isolation-approved"), "closed unarmed state with canary evidence is required")
     identity = database_identity(bound)
-    hostname, = bound.sql("SELECT @@hostname;")
+    hostname, = bound.sql("SELECT @@hostname;", container=identity.splitlines()[0])
     require(re.fullmatch(r"[a-f0-9]{12}", hostname) and database_identity(bound) == identity, "invalid DB identity")
     write(CACHE / "retained-db", identity)
     write(RESTORE / "isolation-approved", hostname)
@@ -583,16 +592,52 @@ def reopen(bound):
     write(READY, CANDIDATE, 0o444)
 
 
-def launch_restore(verb):
+def run_restore(bound, verb, worker, lock):
+    require(not os.path.lexists(READY), "restore requires closed Portal readiness")
+    identity = verify_database(bound)
+    container = identity.splitlines()[0]
+    bound.readback()
+    db = bound.resources().get("db", {})
+    require(db.get("Id") == container, "verified database identity differs")
+    address = str(IPv4Address(db["NetworkSettings"]["Networks"][MODEL + "_db"]["IPAddress"]))
+    hostname, = bound.sql("SELECT @@hostname;", container=container)
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and (RESTORE / "isolation-approved").read_text() == hostname,
+            "approved restore server changed")
+    if verb == "verify-restore":
+        require(not os.path.lexists(CACHE / "archive-counts-complete"), "archive readback already recorded")
     source = resolve_input(PROJECT / "database", ARCHIVE_HASH)
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         observed = os.fstat(stream.fileno())
         require(stat.S_ISREG(observed.st_mode) and observed.st_uid == os.geteuid()
                 and stat.S_IMODE(observed.st_mode) == 0o600, "archive file owner, type or mode changed")
-        result = subprocess.run([INSTALL / "dev.sh", verb], cwd=CHECKOUT, stdin=stream, timeout=260)
-    require(result.returncode == 0, "launcher restore gate failed")
-    if verb == "verify-restore":
-        verify_archived_counts(Bound())
+        require(verify_database(bound) == identity, "verified database identity differs before worker")
+        require(worker(stream, address, hostname, lock) == 0, "restore worker failed")
+    require(verify_database(bound) == identity, "verified database identity differs after worker")
+    require((RESTORE / "restore-attempted").is_file(), "restore attempt checkpoint is missing")
+    if verb == "restore":
+        write(RESTORE / "import-complete", "")
+        print("Restore stream completed on the verified database")
+    else:
+        verify_archived_counts(bound, container, hostname)
+        require(verify_database(bound) == identity, "verified database identity differs after archive readback")
+        write(CACHE / "archive-counts-complete", CANDIDATE)
+        write(RESTORE / "comparison-complete", "")
+        print("Restore verified: exact table set, row counts and read-only archive predicates matched")
+
+
+def restore_snapshot(verb, worker):
+    require(verb in {"restore", "verify-restore"}, "unsupported restore action")
+    require_candidate()
+    require_owned()
+    bound = Bound()
+    with bound.lifecycle(PROJECT) as lock:
+        try:
+            require_owned()
+            run_restore(bound, verb, worker, lock)
+        except Rejected:
+            raise
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError, http.client.HTTPException) as error:
+            raise Rejected("restore owner gate failed: state, bound command or readback error") from error
 
 
 def verified_raid_export():
@@ -617,7 +662,7 @@ def verified_raid_export():
     print("Unique approved raid export and exact private input bytes verified")
 
 
-def verify_archived_counts(bound):
+def verify_archived_counts(bound, container, hostname):
     cleanup = (PROJECT / "database/delete-archivierte.sql").read_text()
     predicates = re.findall(r"^DELETE FROM (eqdkp10_\w+) WHERE (\w+) IN \(([0-9, ]+)\);$", cleanup, re.M)
     require([(table, column) for table, column, _ in predicates]
@@ -625,9 +670,10 @@ def verify_archived_counts(bound):
             "unexpected archive cleanup predicates")
     sql = " ".join(f"SELECT COUNT(*) FROM {table} WHERE {column} IN ({ids});"
                    for table, column, ids in predicates)
-    require(bound.sql(sql) == ["8", "4"], "archived row counts differ")
-    write(CACHE / "archive-counts-complete", CANDIDATE)
-    print("Archive cleanup predicates matched 8 styles and 4 modules in read-only counts")
+    target = "SELECT CONCAT(DATABASE(),':',@@hostname); "
+    require(bound.sql(target + sql + target, container=container) == [f"{DATABASE}:{hostname}", "8", "4",
+                                                                     f"{DATABASE}:{hostname}"],
+            "verified archive database or row counts differ")
 
 
 def provision_importer(bound):
@@ -840,8 +886,12 @@ def main(action, operands):
     if action == "raid-export":
         verified_raid_export()
         return
+    if action in {"restore", "verify-restore"}:
+        result = subprocess.run([INSTALL / "dev.sh", action], cwd=CHECKOUT, timeout=300)
+        require(result.returncode == 0, "launcher restore gate failed")
+        return
     bound = Bound()
-    if action in {"arm", "restore", "verify-restore", "activate", "stop", "reopen", "teardown"}:
+    if action in {"arm", "activate", "stop", "reopen", "teardown"}:
         with bound.lifecycle(PROJECT):
             require_owned()
             operate(action, bound)
@@ -877,10 +927,6 @@ def operate(action, bound):
         isolation(bound)
     elif action == "arm":
         arm(bound)
-    elif action in {"restore", "verify-restore"}:
-        verify_database(bound)
-        launch_restore(action)
-        verify_database(bound)
     elif action == "activate":
         activate(bound)
     elif action == "smoke":

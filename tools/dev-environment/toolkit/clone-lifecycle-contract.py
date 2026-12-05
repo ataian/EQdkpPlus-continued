@@ -54,7 +54,7 @@ with TemporaryDirectory() as directory:
                  sql=Mock(return_value=[old_id[:12]]))
     safe = Mock()
     with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore_state, READY=ready, safe_state=safe,
-                        launch_restore=Mock(side_effect=AssertionError("restart invoked restore"))):
+                        restore_snapshot=Mock(side_effect=AssertionError("restart invoked restore"))):
         portal_ops.arm(bound)
         checkpoint = (cache / "retained-db").read_bytes()
 
@@ -63,8 +63,8 @@ with TemporaryDirectory() as directory:
             try:
                 with runner["stressfrei_lifecycle"](project):
                     raise AssertionError("parallel readiness operation acquired the startup lock")
-            except BlockingIOError:
-                pass
+            except runner["Invalid"] as error:
+                assert str(error) == "Portal lifecycle operation is already running"
             return 0
 
         def start_portal():
@@ -94,6 +94,61 @@ with TemporaryDirectory() as directory:
         assert (restore_state / "isolation-approved").read_text() == old_id[:12]
         assert not (restore_state / "restore-attempted").exists()
 print("Recorded startup closed stale readiness. Healthy replacement and schema drift stayed closed. Same DB reopened without restore.")
+
+with TemporaryDirectory() as directory:
+    project = Path(directory)
+    state = project / ".local/portal-state"
+    state.mkdir(mode=0o700, parents=True)
+    restore_state = state / "restore"
+    restore_state.mkdir()
+    cache = project / "cache"
+    cache.mkdir()
+    db_id = "a" * 64
+    hostname = db_id[:12]
+    archive = project / "fixture"
+    archive.write_bytes(b"synthetic")
+    archive.chmod(0o600)
+    portal_ops.write(cache / "retained-db", f"{db_id}\n20:30")
+    portal_ops.write(restore_state / "isolation-approved", hostname)
+    db = {"Id": db_id, "State": {"Running": True, "Health": {"Status": "healthy"}},
+          "NetworkSettings": {"Networks": {"recorded_db": {"IPAddress": "192.0.2.10"}}}}
+    bound = Mock(resources=Mock(return_value={"db": db}), docker=Mock(return_value=b"20:30"),
+                 sql=Mock(return_value=[hostname]), lifecycle=runner["stressfrei_lifecycle"])
+    archive_counts = Mock(side_effect=Rejected("archive readback failed"))
+
+    def worker(stream, address, server, lock):
+        assert stream.read() == b"synthetic" and (address, server) == ("192.0.2.10", hostname)
+        assert lock >= 0
+        try:
+            with bound.lifecycle(project):
+                raise AssertionError("restore released the lifecycle lock during work")
+        except runner["Invalid"] as error:
+            assert str(error) == "Portal lifecycle operation is already running"
+        return 0
+
+    with patch.multiple(portal_ops, PROJECT=project, CACHE=cache, RESTORE=restore_state,
+                        READY=state / "ready", MODEL="recorded", Bound=Mock(return_value=bound),
+                        require_candidate=Mock(), require_owned=Mock(), resolve_input=Mock(return_value=archive),
+                        verify_archived_counts=archive_counts):
+        (restore_state / "restore-attempted").touch()
+        (restore_state / "import-complete").touch()
+
+        def replaced(stream, address, server, lock):
+            worker(stream, address, server, lock)
+            bound.docker.return_value = b"20:31"
+            return 0
+
+        rejects(lambda: portal_ops.restore_snapshot("verify-restore", replaced), "verified database identity differs")
+        archive_counts.assert_not_called()
+        bound.docker.return_value = b"20:30"
+        rejects(lambda: portal_ops.restore_snapshot("verify-restore", worker), "archive readback failed")
+        assert not (restore_state / "comparison-complete").exists() and not (cache / "archive-counts-complete").exists()
+        archive_counts.side_effect = None
+        portal_ops.restore_snapshot("verify-restore", worker)
+        archive_counts.assert_called_with(bound, db_id, hostname)
+        assert (restore_state / "comparison-complete").is_file()
+        assert (cache / "archive-counts-complete").read_text() == portal_ops.CANDIDATE
+print("Recorded owner dispatch held the lifecycle lock. DB drift and failed archive counts blocked full comparison.")
 
 
 with sqlite3.connect(":memory:") as db:

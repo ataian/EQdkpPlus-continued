@@ -38,28 +38,45 @@ def rejected(call, reason, *args):
 
 
 server = "0123456789ab"
-with patch.object(restore, "query", return_value=["portaldev\tportal_import@%\tOFF\tffffffffffff"]):
-    rejected(restore.tables, "wrong database, importer or approved server", server)
+address = "192.0.2.10"
+with patch.object(restore.subprocess, "Popen") as process:
+    mysql = process.return_value.__enter__.return_value
+    mysql.wait.return_value = 0
+    restore.stream_import(gzip.compress(schema), address, server)
+    process.assert_called_once()
+    assert {"--host=" + address, "--skip-reconnect", "--skip-force"} <= set(process.call_args.args[0])
+    written = [call.args[0] for call in mysql.stdin.write.call_args_list]
+    assert b"NOT EXISTS (SELECT 1 FROM information_schema.TABLES" in written[0]
+    assert b"invalid restore target" in written[0] and server.encode() in written[0]
+    assert schema.strip() in b"".join(written[1:-1])
+    assert server.encode() in written[-1]
+with patch.object(restore.subprocess, "run") as process:
+    process.return_value = subprocess.CompletedProcess([], 0, b"eqdkp10_example\tBASE TABLE\nphase1-counts\n0\n")
+    restore.compare({"eqdkp10_example": 0}, address, server)
+    process.assert_called_once()
+    sql = process.call_args.kwargs["input"]
+    assert sql.count(server.encode()) == 2 and b"FROM information_schema.TABLES" in sql
+    assert b"SELECT COUNT(*) FROM `eqdkp10_example`;" in sql
+    process.return_value = subprocess.CompletedProcess([], 1)
+    rejected(restore.compare, "target comparison query failed", {"eqdkp10_example": 0}, address, server)
 with TemporaryDirectory() as directory:
     state = Path(directory)
     (state / "isolation-approved").write_text(server)
     expected = restore.EXPECTED | {f"eqdkp10_example{i}": 0 for i in range(58)}
     with patch.object(restore, "STATE", state), patch.object(restore, "archive"), \
-            patch.object(restore, "scan", return_value=expected), patch.object(restore, "tables") as tables, \
+            patch.object(restore, "scan", return_value=expected), \
             patch.object(restore, "stream_import", side_effect=Rejected("SQL client failed")) as stream:
-        rejected(restore.main, "expected one completed import", "compare")
-        tables.return_value = {"eqdkp10_example"}
-        rejected(restore.main, "target is not empty", "import")
+        rejected(restore.main, "wrong approved server identity", "import", address, "ffffffffffff")
+        rejected(restore.main, "expected one completed import", "compare", address, server)
         stream.assert_not_called()
         assert not (state / "restore-attempted").exists()
-        tables.return_value = set()
-        rejected(restore.main, "SQL client failed", "import")
+        rejected(restore.main, "SQL client failed", "import", address, server)
         assert (state / "restore-attempted").is_file()
         assert not (state / "import-complete").exists()
-        rejected(restore.main, "restore already attempted for this target", "import")
-        rejected(restore.main, "expected one completed import", "compare")
+        rejected(restore.main, "restore already attempted for this target", "import", address, server)
+        rejected(restore.main, "expected one completed import", "compare", address, server)
         assert not (state / "comparison-complete").exists()
-print("Wrong-server, nonempty-target and incomplete-import controls passed")
+print("Recorded MariaDB command order binds write admission and counts to their own sessions. Failed writes stay single-use.")
 
 login = Path("/workspace/templates/base_template/login.html").read_text()
 password_limit = int(re.search(r'name="password"[^>]+maxlength="([0-9]+)"', login)[1])

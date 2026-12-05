@@ -4,6 +4,7 @@ import fcntl
 import gzip
 import hashlib
 import io
+from ipaddress import IPv4Address
 import re
 import subprocess
 import sys
@@ -153,39 +154,35 @@ def scan(compressed, emit=None):
     return counts
 
 
-def client():
+def client(address):
     return ["mariadb", "--defaults-extra-file=/run/secrets/portal_import",
-            "--protocol=TCP", "--host=db", "--database=" + DATABASE, "--connect-timeout=3",
+            "--protocol=TCP", "--host=" + str(IPv4Address(address)), "--database=" + DATABASE, "--connect-timeout=3",
             "--default-character-set=utf8mb4", "--batch", "--skip-column-names", "--raw",
-            "--binary-mode", "--local-infile=0", "--skip-reconnect"]
+            "--binary-mode", "--local-infile=0", "--skip-reconnect", "--skip-force"]
 
 
-def query(sql):
-    result = subprocess.run(client(), input=sql.encode(), stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=35)
-    require(result.returncode == 0, "target query failed")
-    return result.stdout.decode().splitlines()
+TARGET_TABLES = "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
 
 
-def tables(hostname):
-    rows = query("SELECT DATABASE(), CURRENT_USER(), @@event_scheduler, @@hostname; "
-                 "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
-                 "WHERE TABLE_SCHEMA = DATABASE();")
-    require(rows and rows[0] == DATABASE + "\tportal_import@%\tOFF\t" + hostname,
-            "wrong database, importer or approved server")
-    names = []
-    for row in rows[1:]:
-        require(re.fullmatch(r"eqdkp10_[a-z][a-z0-9_]{0,53}\tBASE TABLE", row), "unexpected target object")
-        names.append(row.split("\t")[0])
-    return set(names)
+def session_gate(hostname, *, empty=False):
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid approved server identity")
+    target = (f"BINARY DATABASE()='{DATABASE}' AND BINARY CURRENT_USER()='portal_import@%' "
+              f"AND @@global.event_scheduler='OFF' AND BINARY @@hostname='{hostname}'")
+    if empty:
+        target += f" AND NOT EXISTS (SELECT 1 {TARGET_TABLES})"
+    # A failed PREPARE aborts this batch before it can execute any subsequent statement.
+    return (f"SET @phase1_gate=IF({target},'DO 0','invalid restore target'); "
+            "PREPARE phase1_gate FROM @phase1_gate; EXECUTE phase1_gate; DEALLOCATE PREPARE phase1_gate;\n")
 
 
-def stream_import(compressed):
-    with subprocess.Popen(client(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+def stream_import(compressed, address, hostname):
+    with subprocess.Popen(client(address), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL) as process:
         try:
+            process.stdin.write(session_gate(hostname, empty=True).encode())
             process.stdin.write(b"SET SESSION sql_mode='NO_AUTO_VALUE_ON_ZERO'; SET time_zone='+00:00';\n")
             scan(compressed, process.stdin.write)
+            process.stdin.write(session_gate(hostname).encode())
             process.stdin.close()
             require(process.wait(timeout=45) == 0, "SQL client failed")
         except BaseException:
@@ -194,17 +191,27 @@ def stream_import(compressed):
             raise
 
 
-def compare(expected, hostname):
-    require(set(expected) == tables(hostname), "restored table set differs")
-    sql = " ".join(f"SELECT COUNT(*) FROM `{table}`;" for table in sorted(expected))
-    require(query(sql) == [str(expected[table]) for table in sorted(expected)], "restored row counts differ")
+def compare(expected, address, hostname):
+    names = sorted(expected)
+    sql = (session_gate(hostname)
+           + f"SELECT TABLE_NAME,TABLE_TYPE {TARGET_TABLES} ORDER BY BINARY TABLE_NAME; "
+           + "SELECT 'phase1-counts'; "
+           + " ".join(f"SELECT COUNT(*) FROM `{table}`;" for table in names)
+           + session_gate(hostname))
+    result = subprocess.run(client(address), input=sql.encode(), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=35)
+    require(result.returncode == 0, "target comparison query failed")
+    rows = result.stdout.decode().splitlines()
+    require(rows[:len(names) + 1] == [f"{name}\tBASE TABLE" for name in names] + ["phase1-counts"],
+            "restored table set differs")
+    require(rows[len(names) + 1:] == [str(expected[name]) for name in names], "restored row counts differ")
 
 
-def main(action):
+def main(action, address, hostname):
     checkpoint = STATE / "isolation-approved"
     require(checkpoint.is_file(), "isolation checkpoint is required")
-    hostname = checkpoint.read_text().strip()
-    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid approved server identity")
+    require(checkpoint.read_text() == hostname and re.fullmatch(r"[a-f0-9]{12}", hostname),
+            "wrong approved server identity")
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         attempt = STATE / "restore-attempted"
@@ -221,24 +228,19 @@ def main(action):
         require(len(expected) == 61 and all(expected.get(name) == count for name, count in EXPECTED.items()),
                 "source differs from the documented table or row totals")
         if action == "import":
-            require(not tables(hostname), "target is not empty")
-            # An interrupted or failed write remains quarantined, including DDL.
+            # The write session checks the target before DDL. Keep failed attempts quarantined.
             attempt.touch(exist_ok=False)
-            stream_import(compressed)
-            imported.touch(exist_ok=False)
-            print("Restore stream completed")
+            stream_import(compressed, address, hostname)
         else:
-            compare(expected, hostname)
-            compared.touch(exist_ok=False)
-            print("Restore matched 61 tables and all row totals, including styles 9, portal modules 23 and users 53")
+            compare(expected, address, hostname)
 
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        main(*sys.argv[1:])
     except Rejected as error:
         print(f"Restore gate failed: {error}", file=sys.stderr)
         sys.exit(1)
-    except (OSError, EOFError, zlib.error, UnicodeError, subprocess.SubprocessError):
+    except (OSError, EOFError, ValueError, TypeError, zlib.error, UnicodeError, subprocess.SubprocessError):
         print("Restore gate failed: archive, target or tool error", file=sys.stderr)
         sys.exit(1)
