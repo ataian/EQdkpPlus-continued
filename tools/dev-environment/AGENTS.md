@@ -42,6 +42,30 @@ python3 -B -E "$ops" smoke
 
 The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. The restore verbs stream only the verified snapshot to the approved empty database. Comparison checks the table set and exact counts before activation. The archive cleanup predicates are checked with SELECT counts. Activation disables cron and hides the external WoW Progress widget through its local visibility setting. Leave failed or interrupted restores closed and inspect the owned state before any recovery. An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Reopen verifies the same DB identity and safe configuration before making Portal available.
 
+## Retained release for the logging correction
+
+This procedure applies to the pre-import clone installed at `f85beacecbbd1cddf30cc926c7321069dc053f64`. Keep the clean candidate checkout at `@CANDIDATE@` and use the owner session on the existing binding. Stage the candidate and original renders and toolkits under an owner-only bundle directly in `@PROJECT@/.local`. Follow [Installation](#installation) through `publication.py capture`, then retain the bundle and the approved engine binding file for both directions. The operation validates the pair and admits the logging permission change with the corresponding revision stamps.
+
+Shaw schedules the window and coordinates exclusive use of the clone. Budget five minutes for Portal and readiness interruption and five additional minutes for rollback. These are estimates. MariaDB stays running. Wait for authorization to use the live clone before running the transition.
+
+```sh
+transition=@CHECKOUT@/tools/dev-environment/toolkit/retained_release.py
+ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
+python3 -B -E "$transition" apply "$bundle" "$binding"
+python3 -B -E "$ops" smoke
+python3 -B -E "$ops" attendance-delta
+```
+
+`bundle` and `binding` are the canonical absolute paths of the captured bundle and the private mode-0600 binding file. Run the checks only after `apply` succeeds. The transition checks the DB against the existing retained identity from the prior restart. It records that identity, original restore checkpoints, private account-file metadata and pre-import attendance before closing Portal. It uses the staged installer, recreates Portal alone, checks mounted PHP config bytes and the closed and protected HTTP responses, and compares the recorded state before reopening. The original restore checkpoints stay in place.
+
+If publication or release fails after the recovery record is created, or if the post-release checks fail, keep the same bundle and run:
+
+```sh
+python3 -B -E "$transition" rollback "$bundle" "$binding"
+```
+
+Rollback requires a complete verified old or new installation and the recorded clone identity and pre-import state. It restores the prior installed assets when needed and verifies the prior Portal and its protections before reopening. If either install readback fails to establish a complete known revision, or if retained identity has drifted, leave the state available for scoped recovery and report the failure. The old installation's ordinary launcher restart still requires its matching checkout revision. The procedure never calls prepare, restore, activate, provision or teardown.
+
 ## Browser import and handover
 
 Use a fresh private browser, an authorized local account and one importer at a time. Keep credentials, cookies, session URLs, data values and response bodies out of evidence. Use the existing authorized SSH route to reach `http://127.0.0.1:18083/`. For a client without an existing local forward, use the authorized SSH target with the existing access permissions.

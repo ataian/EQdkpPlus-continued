@@ -1,0 +1,280 @@
+"""Install or roll back the logging correction on the retained pre-import clone."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import publication
+from stage import digest, manifest, read_regular
+
+PRIOR = "f85beacecbbd1cddf30cc926c7321069dc053f64"
+CHECKPOINTS = ("isolation-approved", "canary-complete", "restore-attempted", "import-complete",
+               "comparison-complete", "archive-counts-complete", "retained-db", "attendance-before.json")
+RENDER_STAMPS = {"compose.yaml", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py"}
+PORTAL_LABEL = "org.stressfrei.candidate"
+
+
+class GateError(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise GateError(reason)
+
+
+def private_directory(path):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and path.resolve() == path and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o700, "private directory ownership or mode changed")
+
+
+def owned_file(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and path.resolve() == path and info.st_uid == os.geteuid(),
+            "private file ownership or type changed")
+    return info
+
+
+def markers(ops, revision):
+    return {
+        ops.PRIVATE / "owner": (f"{revision}\n{ops.MODEL}\n", 0o600),
+        ops.PRIVATE / "synthetic-runtime": (revision + "\n", 0o444),
+        ops.CACHE / "safe-settings-complete": (revision, 0o600),
+        ops.READY: (revision, 0o444),
+    }
+
+
+def check_markers(ops, current, other=None):
+    alternatives = markers(ops, other) if other else {}
+    released = os.path.lexists(ops.READY)
+    for path, expected in markers(ops, current).items():
+        if path == ops.READY and other and not released:
+            continue
+        info = owned_file(path)
+        matches = path.read_text(), stat.S_IMODE(info.st_mode)
+        require(matches == expected or (not released and matches == alternatives.get(path)),
+                "unexpected retained release marker")
+
+
+def replace_marker(path, text, mode):
+    with TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / "marker"
+        staged.write_text(text)
+        staged.chmod(mode)
+        staged.replace(path)
+
+
+def retained_snapshot(ops, bound, origin):
+    private_directory(ops.PRIVATE)
+    private_directory(ops.CACHE)
+    credentials = ops.PRIVATE / "credentials"
+    private_directory(credentials)
+    db = bound.resources().get("db", {})
+    require(db.get("State", {}).get("Running") and db["State"].get("Health", {}).get("Status") == "healthy",
+            "retained database is unavailable")
+    inode = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + ops.DATABASE).decode().strip()
+    require(re.fullmatch(r"[a-f0-9]{64}", db["Id"]) and re.fullmatch(r"[0-9]+:[0-9]+", inode),
+            "invalid retained database identity")
+    for checkpoint in CHECKPOINTS:
+        owned_file(ops.CACHE / checkpoint)
+    entries = {name: (ops.CACHE / name).read_bytes() for name in CHECKPOINTS}
+    require(entries["retained-db"] == f"{db['Id']}\n{inode}".encode()
+            and entries["archive-counts-complete"] == origin.encode()
+            and entries["canary-complete"] == origin.encode()
+            and bound.sql("SELECT @@hostname;") == [entries["isolation-approved"].decode()],
+            "database or original restore evidence differs")
+    require([bound.sql(ops.RAID_ROWS), bound.sql(ops.ATTENDEE_ROWS)]
+            == json.loads(entries["attendance-before.json"]), "raid or attendance differs from the pre-import baseline")
+    private_files = {}
+    for path in sorted([*(credentials.iterdir()), ops.PRIVATE / "web/config.php"]):
+        info = owned_file(path)
+        private_files[str(path.relative_to(ops.PRIVATE))] = [
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode,
+        ]
+    return {"checkpoints": {name: digest(value) for name, value in entries.items()},
+            "files": digest(json.dumps(private_files, sort_keys=True).encode())}
+
+
+def close_portal(ops, bound):
+    ops.READY.unlink(missing_ok=True)
+    if bound.resources().get("portal", {}).get("State", {}).get("Running"):
+        bound.dc("stop", "--timeout", "10", "portal")
+    require(not bound.resources().get("portal", {}).get("State", {}).get("Running"), "Portal is still running")
+    ops.require_no_listener()
+    print("Portal closed for the retained release")
+
+
+def reopen_portal(release, revision, recorded):
+    ops, bound = release.operator(revision)
+    require(retained_snapshot(ops, bound, release.old) == recorded, "retained state changed while Portal was closed")
+    require(not os.path.lexists(ops.READY), "Portal readiness must be closed")
+    current = markers(ops, revision)
+    for path in (ops.PRIVATE / "owner", ops.PRIVATE / "synthetic-runtime"):
+        replace_marker(path, *current[path])
+    ops.require_owned()
+    resolved = bound.inspect_model()
+    ops.start_guard(ops.PROJECT, ops.MODEL, bound.source, resolved)
+    bound.dc("up", "-d", "--no-deps", "--no-build", "--force-recreate", "--", "portal")
+    bound.readback()
+    require(bound.resources()["portal"]["Config"]["Labels"].get(PORTAL_LABEL) == revision,
+            "running Portal revision differs")
+    ops.safe_state(bound)
+    ops.verify_closed()
+    require(retained_snapshot(ops, bound, release.old) == recorded, "database or checkpoints changed before release")
+    for path in (ops.CACHE / "safe-settings-complete", ops.READY):
+        replace_marker(path, *current[path])
+    print("Portal released with unchanged database and pre-import evidence")
+
+
+def apply(release):
+    require(not os.path.lexists(release.journal), "this bundle already recorded a transition")
+    require(release.installed() == release.old, "application requires the original installation")
+    ops, bound = release.operator(release.old)
+    ops.require_owned()
+    check_markers(ops, release.old)
+    bound.readback()
+    require(bound.resources()["portal"]["Config"]["Labels"].get(PORTAL_LABEL) == release.old,
+            "original running Portal revision differs")
+    ops.safe_state(bound)
+    recorded = retained_snapshot(ops, bound, release.old)
+    publication.write_json(release.journal, {"candidate": release.new, "state": recorded})
+    close_portal(ops, bound)
+    release.install(release.new)
+    reopen_portal(release, release.new, recorded)
+
+
+def rollback(release):
+    owned_file(release.journal)
+    journal = json.loads(release.journal.read_text())
+    require(journal["candidate"] == release.new, "recovery record is for a different candidate")
+    revision = release.installed()
+    ops, bound = release.operator(revision)
+    recorded = journal["state"]
+    require(retained_snapshot(ops, bound, release.old) == recorded, "retained state changed before rollback")
+    # A failed publication can leave the other revision in the closed markers.
+    owner = (ops.PRIVATE / "owner").read_text().splitlines()[0]
+    require(owner in {release.old, release.new}, "unknown retained owner")
+    check_markers(ops, owner, release.old if owner == release.new else release.new)
+    portal = bound.resources().get("portal")
+    require(portal is None or portal["Config"]["Labels"].get(PORTAL_LABEL) in {release.old, release.new},
+            "running Portal revision is outside the rollback scope")
+    close_portal(ops, bound)
+    if revision != release.old:
+        release.install(release.old)
+    reopen_portal(release, release.old, recorded)
+
+
+def verify_release_scope(bundle, old, new):
+    def files(root):
+        return {str(path.relative_to(root)): read_regular(path) for path in root.rglob("*") if path.is_file()}
+
+    prior = files(bundle / "rollback-render")
+    candidate = files(bundle / "render")
+    require(prior.keys() == candidate.keys(), "retained release changes the installed file set")
+    for name, (payload, mode) in prior.items():
+        if name == "AGENTS.md":
+            continue
+        if name in RENDER_STAMPS:
+            payload = payload.replace(old.encode(), new.encode())
+        if name == "helpers/portal.ini":
+            require(b",error_log," in payload, "expected the original logging restriction")
+            payload = payload.replace(b",error_log,", b",")
+        require(candidate[name] == (payload, mode), "retained release contains an unrelated runtime change")
+    require(manifest(bundle / "toolkit") == manifest(bundle / "rollback-toolkit"),
+            "retained release changes the launcher toolkit")
+
+
+class Release:
+    def __init__(self, project, bundle, binding):
+        self.project = project
+        self.bundle = bundle
+        self.binding = binding
+        self.old = PRIOR
+        self.journal = bundle / "retained-release.json"
+        self.new = subprocess.check_output(
+            ["git", "-C", project / "src/portal", "rev-parse", "--verify", "HEAD^{commit}"], text=True
+        ).strip()
+        private_directory(bundle)
+        require(bundle.parent == project / ".local", "use a private bundle directly under the project local directory")
+        require(stat.S_IMODE(owned_file(binding).st_mode) == 0o600, "use the private approved engine binding")
+        record = bundle / "before"
+        private_directory(record)
+        self.digests = [manifest(bundle / name) for name in ("render", "toolkit", "rollback-render", "rollback-toolkit")]
+        verify_release_scope(bundle, self.old, self.new)
+        for name in ("approved-before.json", "rollback-before.json"):
+            require(set(json.loads((record / name).read_text())) == {"files"}, "expected file-only publication approval")
+
+    def verify_install(self, revision):
+        verb = "readback" if revision == self.new else "rollback-readback"
+        publication.main(verb, self.project, self.new, self.bundle, *self.digests)
+
+    def installed(self):
+        guide = self.project / "dev/AGENTS.md"
+        match = re.search(r"^Installed candidate `([a-f0-9]{40})`\.", guide.read_text(), re.M)
+        require(match and match[1] in {self.old, self.new}, "installed guide has an unexpected revision")
+        self.verify_install(match[1])
+        return match[1]
+
+    def operator(self, revision):
+        root = self.project / "dev/helpers"
+        sys.path.insert(0, str(root / "stressfrei"))
+        try:
+            ops = SimpleNamespace(**runpy.run_path(str(root / "stressfrei/portal_ops.py")))
+        finally:
+            sys.path.pop(0)
+        require(ops.CANDIDATE == revision, "installed operator revision differs")
+        ops.start_guard = runpy.run_path(str(root / "dev-runner.py"))["verify_stressfrei_start"]
+
+        def verify_closed():
+            connection = ops.http.client.HTTPConnection("127.0.0.1", 18083, timeout=5)
+            try:
+                connection.request("GET", "/")
+                require(connection.getresponse().status == 403, "unverified Portal served application traffic")
+            finally:
+                connection.close()
+
+        ops.verify_closed = verify_closed
+        return ops, ops.Bound()
+
+    def install(self, revision):
+        rolling_back = revision == self.old
+        toolkit, render, approval = (("rollback-toolkit", "rollback-render", "rollback-before.json") if rolling_back
+                                     else ("toolkit", "render", "approved-before.json"))
+        self.verify_install(self.new if rolling_back else self.old)
+        print("Publishing the verified prior assets" if rolling_back else "Publishing the verified candidate assets", flush=True)
+        result = subprocess.run(
+            [sys.executable, "-B", self.bundle / toolkit / "scripts/install.py", "--project", self.project,
+             "--engine", self.binding, "--rendered", self.bundle / render, "--before", self.bundle / "before" / approval],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        )
+        require(result.returncode == 0, f"staged installer exited {result.returncode} during retained release")
+        self.verify_install(revision)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        verb, bundle, binding = sys.argv[1:]
+        require(verb in {"apply", "rollback"}, "expected apply or rollback")
+        project = Path(__file__).resolve().parents[5]
+        release = Release(project, Path(bundle), Path(binding))
+        cache = project / ".local/dev-cache/stressfrei-phase1"
+        private_directory(cache)
+        lock = cache / "lock"
+        owned_file(lock)
+        with lock.open("r") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            (apply if verb == "apply" else rollback)(release)
+    except GateError as error:
+        sys.exit(f"Retained release stopped: {error}")
+    except (OSError, ValueError, AssertionError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"Retained release stopped during verification or execution ({type(error).__name__})")

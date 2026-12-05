@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -81,3 +82,4 @@ with TemporaryDirectory() as directory:
         ["php", "-c", assets / "helpers/portal.ini", assets / "toolkit/logger-contract.php"],
         cwd=directory, stderr=subprocess.DEVNULL, check=True,
     )
+runpy.run_path(str(assets / "toolkit/retained-release-contract.py"))
