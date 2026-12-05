@@ -105,7 +105,8 @@ def raid(checkout, passwords):
     version, = re.findall(r"public \$version = '([0-9.]+)'", plugin)
     options = (checkout / "install/schemas/mysql_data.sql").read_text()
     auth = re.findall(r"INSERT INTO __auth_options .+ VALUES \('([a-z0-9_]+)',", options)
-    raid_edit = auth.index("a_raid_upd") + 1
+    grants = ", ".join(f"(10,{auth.index(permission) + 1},'Y')"
+                       for permission in ("a_raid_upd", "a_logs_view", "a_logs_del"))
     calendar_menu = hashlib.md5(b"category6", usedforsecurity=False).hexdigest()
     fixture = page(checkout)
     fixture += "".join(f"CREATE TABLE `eqdkp10_{name}` "
@@ -114,13 +115,15 @@ def raid(checkout, passwords):
     fixture += f"""
 INSERT INTO `eqdkp10_plugins` VALUES ('raidlogimport',1,'{version}');
 INSERT INTO `eqdkp10_auth_options` VALUES (900,'a_raidlogimport_dkp','N');
-INSERT INTO `eqdkp10_auth_users` VALUES (10,900,'Y'),(10,{raid_edit},'Y');
+INSERT INTO `eqdkp10_auth_users` VALUES (10,900,'Y'),{grants};
 INSERT INTO `eqdkp10_groups_user` (`groups_user_id`,`groups_user_name`,`groups_user_desc`) VALUES (3,'Synthetic members','Local fixture');
 INSERT INTO `eqdkp10_groups_users` (`group_id`,`user_id`) VALUES (3,10),(3,11);
 INSERT INTO `eqdkp10_events` (`event_id`,`event_name`,`event_value`,`event_added_by`,`default_itempool`) VALUES (1,'{RAID}',1,'Synthetic',1);
 INSERT INTO `eqdkp10_multidkp2event` VALUES (1,1,0);
 INSERT INTO `eqdkp10_raidlogimport_zone` (`zone_string`,`zone_event`) VALUES ('{RAID}',1);
 INSERT INTO `eqdkp10_config` (`config_name`,`config_value`) VALUES ('mainmenu','a:1:{{i:0;a:1:{{s:4:"item";a:2:{{s:4:"hash";s:32:"{calendar_menu}";s:6:"hidden";s:1:"0";}}}}}}');
+INSERT INTO `eqdkp10_config` (`config_name`,`config_value`) VALUES ('special_members','a:0:{{}}');
+INSERT INTO `eqdkp10_logs` (`log_id`,`log_value`,`log_tag`,`username`) VALUES (900,'a:1:{{s:18:"{{L_NUMBER_OF_LOGS}}";i:0;}}','action_logs_deleted','Synthetic');
 INSERT INTO `eqdkp10_article_categories` (`id`,`name`,`alias`,`description`,`permissions`,`published`,`aggregation`) VALUES (6,'Calendar','calendar','','a:1:{{s:3:"rea";a:1:{{i:3;i:1;}}}}',1,'a:0:{{}}');
 INSERT INTO `eqdkp10_articles` (`id`,`title`,`text`,`category`,`published`,`previewimage`,`alias`,`tags`,`votes_users`,`page_objects`,`hide_header`,`index`) VALUES (13,'Calendar','&lt;p class=&quot;system-article&quot; title=&quot;calendar&quot;&gt;calendar&lt;/p&gt;',6,1,'','index_calendar','a:0:{{}}','a:0:{{}}','a:1:{{i:0;s:8:"calendar";}}',1,1);
 """

@@ -32,7 +32,9 @@ PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
 READY = PRIVATE / "web/.phase1-ready"
-PROTECTED = f"/data/{DATA_FOLDER}/tmp/phase1-protected.txt"
+PROTECTED = (f"/data/{DATA_FOLDER}/tmp/phase1-protected.txt",
+             f"/data/{DATA_FOLDER}/repository/tmp/phase1/phase1-protected.txt")
+PUBLIC = f"/data/{DATA_FOLDER}/phase1-public.txt"
 SENTINEL = "Phase 1 protected-file sentinel"
 NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}, "portal-tools": {"db"}}
 INTERNAL = {"default": False, "api": True, "db": True}
@@ -69,7 +71,7 @@ def write(path, text, mode=0o600):
 
 def prepare(mode):
     require(mode == "synthetic", "v7 only permits a synthetic fixture")
-    require(not PRIVATE.exists() and not CACHE.exists(), "an owned state directory already exists")
+    require(not any(os.path.lexists(path) for path in (PRIVATE, CACHE)), "an owned state directory already exists")
     runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
     runner["stressfrei_source"](PROJECT, CHECKOUT, revision=CANDIDATE, prepare=True)
     # These directories are private even when individual files need a mapped container reader.
@@ -79,9 +81,10 @@ def prepare(mode):
     for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("web", 0o755)):
         (PRIVATE / name).mkdir(mode=mode_bits)
     web = PRIVATE / "web"
-    tmp = web / "data" / DATA_FOLDER / "tmp"
-    tmp.mkdir(parents=True)
-    write(web / PROTECTED.lstrip("/"), SENTINEL + "\n", 0o444)
+    for path in (*PROTECTED, PUBLIC):
+        target = web / path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write(target, SENTINEL + "\n", 0o444)
     for entry in git("ls-tree", "-r", "-z", CANDIDATE).split(b"\0"):
         if not entry:
             continue
@@ -231,6 +234,7 @@ class Bound:
         self.validate_source_mounts(model, CHECKOUT, self.source)
         portal, db, tools, restore_tools = (model["services"][name] for name in ("portal", "db", "tools", "portal-tools"))
         require(portal["image"] == tools["image"] == restore_tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
+                and portal.get("labels", {}).get("org.stressfrei.candidate") == CANDIDATE
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
                 and not tools.get("depends_on") and not restore_tools.get("depends_on")
                 and not tools.get("secrets")
@@ -308,11 +312,13 @@ def verify_mounted_file(bound, name, target):
 
 
 def boundary():
-    require((PRIVATE / "web" / PROTECTED.lstrip("/")).read_text() == SENTINEL + "\n",
-            "protected sentinel is missing from owned web state")
-    for path, expected in (("/__phase1_boundary", {200}), ("/config.php", {403, 404}),
-                           (PROTECTED, {403}), ("/.git/config", {403, 404}), ("/install/index.php", {403, 404}),
-                           ("/cronjob.php", {403, 404})):
+    require(all((PRIVATE / "web" / path.lstrip("/")).read_text() == SENTINEL + "\n" for path in PROTECTED),
+            "a protected sentinel is missing from owned web state")
+    probes = {"/__phase1_boundary": {200}, **dict.fromkeys(PROTECTED, {403}),
+              **dict.fromkeys(("/config.php", "/.git/config", "/install/index.php", "/cronjob.php"), {403, 404})}
+    if READY.is_file():
+        probes[PUBLIC] = {200}
+    for path, expected in probes.items():
         connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
         try:
             connection.request("GET", path)
@@ -320,10 +326,12 @@ def boundary():
             require(response.status in expected and response.getheader("Location") is None,
                     "loopback boundary response failed")
             body = response.read(4097)
-            require(body == b"phase1-boundary\n" if expected == {200} else
-                    len(body) <= 4096 and b"<?php" not in body and b"portal_app" not in body
-                    and SENTINEL.encode() not in body,
-                    "unexpected protected response")
+            if expected == {200}:
+                marker = SENTINEL + "\n" if path == PUBLIC else "phase1-boundary\n"
+                require(body == marker.encode(), "unexpected public sentinel response")
+            else:
+                require(len(body) <= 4096 and b"<?php" not in body and b"portal_app" not in body
+                        and SENTINEL.encode() not in body, "unexpected protected response")
         finally:
             connection.close()
     verify_host_listener()
@@ -339,7 +347,10 @@ def boundary():
             except TimeoutError:
                 reachable = False
             require(not reachable, "non-loopback connection succeeded")
-    print(f"Protected sentinel denied and TCP 18083 unreachable on {len(nonloopback)} local non-loopback address(es)")
+    print(f"Private tmp and extension staging sentinels denied; TCP 18083 unreachable on {len(nonloopback)} "
+          "local non-loopback address(es)")
+    if PUBLIC in probes:
+        print("Public data sentinel served")
 
 
 def binding_negative():
@@ -505,7 +516,8 @@ def activate(bound):
         "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
-        "DROP USER 'portal_import'@'%';"
+        "DROP USER 'portal_import'@'%'; "
+        "GRANT DROP ON portaldev.eqdkp10_logs TO 'portal_app'@'%';"
     )
     if (CACHE / "synthetic-case").read_text().strip() == "raid":
         # MariaDB requires DROP for TRUNCATE. Scope it to the plugin's disposable cache.
@@ -597,6 +609,10 @@ def verify_private_mounts():
 
 def clear_mapped_data(bound, path, target, image):
     require(path.is_dir() and path.resolve() == path, "owned data bind changed")
+    observed = path.stat()
+    if observed.st_uid == os.geteuid() and stat.S_IMODE(observed.st_mode) == 0o700 and not any(path.iterdir()):
+        print(f"Empty owned bind {target} needs no cleanup image")
+        return
     # Container root maps to the launcher. Return the empty bind root to that owner.
     program = 'find "$1" -xdev -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; chown 0:0 "$1"; chmod 0700 "$1"'
     bound.docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",

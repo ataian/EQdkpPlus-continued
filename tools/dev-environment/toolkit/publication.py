@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stage import digest, manifest, read_regular, require, verify_toolkit
+from stage import RUNNER, digest, manifest, read_regular, require, verify_toolkit
 
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
 
@@ -47,13 +47,17 @@ def scope_hash(files, scope):
     return digest("".join(f"{digest(files[name][0])}  {name}\n" for name in sorted(scope)).encode())
 
 
-def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha):
+def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, previous, record = (bundle / name for name in ("render", "toolkit", "rollback-render", "before"))
+    previous_toolkit = bundle / "rollback-toolkit"
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha
-            and manifest(previous) == rollback_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, review2=True)
+            and manifest(previous) == rollback_sha and manifest(previous_toolkit) == rollback_toolkit_sha,
+            "verified artifact digest differs")
+    verify_toolkit(toolkit, corrected=True, functional=True)
+    verify_toolkit(previous_toolkit, corrected=True, review2=True,
+                   functional=read_regular(previous_toolkit / RUNNER) == read_regular(toolkit / RUNNER))
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -82,11 +86,12 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha):
     require(json.loads(read_regular(previous / "dev.json")[0]) == settings, "rollback project configuration differs")
     identity = {
         "commit": commit, "render_sha256": render_sha, "toolkit_sha256": toolkit_sha, "rollback_sha256": rollback_sha,
+        "rollback_toolkit_sha256": rollback_toolkit_sha,
         "installed_config_sha256": digest(installed_config), "installed_config_mode": installed_mode,
         "retained": {name: scope_hash({name: read_regular(target / name)}, {name}) for name in sorted(RETAINED)},
     }
     expected = expected_files(toolkit, render, target, settings)
-    rollback = expected_files(toolkit, previous, target, settings)
+    rollback = expected_files(previous_toolkit, previous, target, settings)
     require(expected.keys() == rollback.keys(), "installer replacement scope differs")
     current_files = {name: read_regular(target / name) for name in expected}
     scope = {name for name in expected if expected[name] != rollback[name]}
@@ -113,7 +118,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha = sys.argv[1:]
-        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha, rollback_sha)
+        verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha = sys.argv[1:]
+        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha)
     except (AssertionError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(f"Local install readback failed: {error}")

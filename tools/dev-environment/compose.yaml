@@ -118,6 +118,9 @@
     },
     "portal": {
       "image": "@PORTAL_IMAGE@",
+      "labels": {
+        "org.stressfrei.candidate": "@CANDIDATE@"
+      },
       "command": [
         "/bin/sh",
         "/opt/project-dev/portal.sh"

@@ -1,0 +1,21 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -766,0 +767,15 @@
++def verify_stressfrei_start(project_root, model_name, source, model):
++    candidate = model["services"]["portal"].get("labels", {}).get("org.stressfrei.candidate")
++    require(candidate == source.name, "Stressfrei source commit differs from the installed Portal candidate")
++    state = project_root / ".local/portal-state"
++    require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
++            and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private Stressfrei Portal state")
++    for relative, expected in (("owner", f"{candidate}\n{model_name}\n"),
++                               ("synthetic-runtime", f"{candidate}\n"), ("web/.phase1-ready", candidate)):
++        marker = state / relative
++        if relative == "web/.phase1-ready" and not os.path.lexists(marker):
++            continue
++        require(marker.is_file() and marker.resolve() == marker and marker.stat().st_uid == os.geteuid()
++                and marker.read_text() == expected, f"Stressfrei Portal state differs at {relative}")
++
++
+@@ -1007,0 +1023,2 @@
++        if source is not None:
++            verify_stressfrei_start(target.parent, project, source, model)
