@@ -1,0 +1,120 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -37,0 +38,8 @@
++# An empty auth entry for a reserved name suppresses Docker's host credential-store discovery.
++ANONYMOUS_CLIENT = b'{"auths":{"stressfrei.invalid":{}}}\n'
++
++
++def anonymous_client(path):
++    config = path / "config.json"
++    config.write_bytes(ANONYMOUS_CLIENT)
++    config.chmod(0o600)
+@@ -196,0 +205,8 @@
++def admit_engine(value):
++    require(isinstance(value, dict) and set(value) == ENGINE_FIELDS,
++            "engine must specify context, endpoint, daemon_id, rootless and builder")
++    require(valid_name(value["context"]) and value["context"] != "default",
++            "Stressfrei requires a non-default named Context")
++    require(value["builder"] == value["context"], "Stressfrei builder must match the bound Context")
++
++
+@@ -200,2 +216 @@
+-        require(isinstance(value, dict) and set(value) == ENGINE_FIELDS,
+-                "engine must specify context, endpoint, daemon_id, rootless and builder")
++        admit_engine(value)
+@@ -212,0 +228 @@
++        self.build_command = ["docker", "--context", self.context]
+@@ -238,2 +254 @@
+-    def builder_env(self, path, env, *, credentials=True, context_command=None):
+-        # Buildx can resolve a node through the Context store even with --host.
++    def builder_env(self, path, env, *, credentials=True):
+@@ -247,0 +263,2 @@
++        if not credentials:
++            anonymous_client(path)
+@@ -250,6 +267,5 @@
+-        if self.context != "default":
+-            metadata = path / "contexts" / "meta" / hashlib.sha256(self.context.encode()).hexdigest()
+-            metadata.mkdir(parents=True)
+-            (metadata / "meta.json").write_text(json.dumps({
+-                "Name": self.context, "Endpoints": {"docker": {"Host": self.endpoint}},
+-            }))
++        metadata = path / "contexts" / "meta" / hashlib.sha256(self.context.encode()).hexdigest()
++        metadata.mkdir(parents=True)
++        (metadata / "meta.json").write_text(json.dumps({
++            "Name": self.context, "Endpoints": {"docker": {"Host": self.endpoint}},
++        }))
+@@ -257 +272,0 @@
+-        destination = path / "buildx" / "instances" / self.builder
+@@ -266,6 +280,0 @@
+-            if context_command is None:
+-                nodes[0]["Endpoint"] = self.endpoint
+-                destination.parent.mkdir(parents=True)
+-                destination.write_text(json.dumps(groups))
+-        else:
+-            require(self.builder == self.context, "engine.builder is not the selected context's builder")
+@@ -273,9 +282,9 @@
+-        self.check_builder(env, command=context_command)
+-        if context_command is None and not destination.exists():
+-            # Buildx build requires its active Context to match for virtual builders.
+-            # Use the verified node as an explicit private instance with a literal socket.
+-            destination.parent.mkdir(parents=True, exist_ok=True)
+-            destination.write_text(json.dumps({
+-                "Name": self.builder, "Driver": "docker",
+-                "Nodes": [{"Name": self.builder, "Endpoint": self.endpoint}],
+-            }))
++        self.check_builder(env)
++        require(not any((path / "buildx" / "instances").glob("*")), "private client gained a Buildx instance")
++        if not credentials:
++            require((path / "config.json").read_bytes() == ANONYMOUS_CLIENT,
++                    "package client anonymous registry configuration changed")
++            print("dev.sh: package builder verified; original named instance "
++                  f"{'present' if instance.is_file() else 'absent'}; private instance absent; "
++                  "anonymous registry config verified",
++                  file=sys.stderr)
+@@ -284,2 +293,2 @@
+-    def check_builder(self, env, *, command=None):
+-        result = output((command or self.command) + ["buildx", "inspect", self.builder], env=env, timeout=30)
++    def check_builder(self, env):
++        result = output(self.build_command + ["buildx", "inspect", self.builder], env=env, timeout=30)
+@@ -292 +301 @@
+-                and (command is None or re.findall(r"^Status:[ \t]*(.*?)[ \t]*$", sections[1], re.M) == ["running"]),
++                and re.findall(r"^Status:[ \t]*(.*?)[ \t]*$", sections[1], re.M) == ["running"],
+@@ -446,4 +455 @@
+-        # Buildx's docker driver uses its Context-backed builder without an instance record.
+-        use_context = engine.context != "default" and engine.builder == engine.context
+-        command = ["docker", "--context", engine.context] if use_context else None
+-        env = engine.builder_env(Path(builder), os.environ, context_command=command)
++        env = engine.builder_env(Path(builder), os.environ)
+@@ -452,2 +458 @@
+-        build = command + ["buildx", "build"] if command else engine.command + ["build"]
+-        args = build + ["--builder", engine.builder, "--tag", tag]
++        args = engine.build_command + ["buildx", "build", "--builder", engine.builder, "--tag", tag]
+@@ -456,4 +461 @@
+-        if command:
+-            engine.verify(command=command, env=env)
+-        else:
+-            engine.verify()
++        engine.verify(command=engine.build_command, env=env)
+@@ -790,0 +793 @@
++        anonymous_client(client)
+@@ -799,0 +803 @@
++        built = [name for name, service in model["services"].items() if service.get("build")]
+@@ -801 +805 @@
+-        if any(service.get("build") for service in model["services"].values()):
++        if built:
+@@ -829 +833,7 @@
+-                status = run_process(compose + ["build", "--builder", engine.builder], env=build_env)
++                verify()
++                for name in built:
++                    require(inspect_image(engine, f"{run_id}-{name}", missing_ok=True) is None,
++                            "package build expected a fresh run image tag")
++                builder_compose = engine.build_command + compose[len(engine.command):]
++                status = run_process(builder_compose + ["build", "--builder", engine.builder, "--no-cache"],
++                                     env=build_env)
+@@ -831,0 +842,4 @@
++                verify()
++                for name in built:
++                    tag = f"{run_id}-{name}"
++                    print(f"dev.sh: package image {tag} {inspect_image(engine, tag)}", flush=True)
+@@ -870,0 +885 @@
++    admit_engine(config.get("engine"))

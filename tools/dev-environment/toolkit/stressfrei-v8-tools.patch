@@ -1,0 +1,53 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -305,5 +305 @@
+-def validate_compose(compose, env, mounts, start, *, resolve_env=True):
+-    flags = [] if resolve_env else ["--no-env-resolution"]
+-    config = json.loads(output(compose + ["config", "--format", "json", *flags], env=env, timeout=30))
+-    services = config["services"]
+-    tools = services.get("tools", {})
++def validate_tools(tools, env, mounts):
+@@ -314 +310,2 @@
+-              "devices", "device_cgroup_rules", "cap_add", "network_mode", "ipc", "pid", "links")
++              "devices", "device_cgroup_rules", "cap_add", "network_mode", "ipc", "pid", "links",
++              "configs", "depends_on")
+@@ -323,0 +321,25 @@
++
++
++def validate_compose(compose, env, mounts, start, *, resolve_env=True):
++    flags = [] if resolve_env else ["--no-env-resolution"]
++    config = json.loads(output(compose + ["config", "--format", "json", *flags], env=env, timeout=30))
++    services = config["services"]
++    tools = services.get("tools", {})
++    validate_tools(tools, env, mounts)
++    require(not tools.get("secrets"), "ordinary tools must be credential-free")
++    if "portal-tools" in services:
++        restore_tools = services["portal-tools"]
++        validate_tools(restore_tools, env, mounts)
++        database = config["networks"]["db"]
++        require(set(restore_tools["networks"]) == {"db"} and database.get("internal") is True
++                and not database.get("external"), "Portal tools require only the owned internal DB bridge")
++        grants = restore_tools.get("secrets", [])
++        credentials = mounts[HELPERS][0].parent.parent / ".local/portal-state/credentials"
++        expected = {"portal_app": credentials / "app.cnf", "portal_import": credentials / "import.cnf"}
++        require(len(grants) == len(expected)
++                and all({"source": key, "target": f"/run/secrets/{key}"} in grants for key in expected),
++                "Portal tools require the exact synthetic secret mounts")
++        for key, path in expected.items():
++            secret = config["secrets"][key]
++            require(set(secret) <= {"name", "file"} and secret.get("file") == str(path),
++                    "Portal tools secret path differs from the synthetic target")
+@@ -331 +353 @@
+-            require(name != "tools" and name in services, f"invalid development service dependency: {name}")
++            require(name not in {"tools", "portal-tools"} and name in services, f"invalid development service dependency: {name}")
+@@ -814 +836 @@
+-def native_steps(compose, env, steps, operands, call):
++def native_steps(compose, env, steps, operands, call, *, service="tools"):
+@@ -820 +842 @@
+-                                 "-w", workdir, "tools", "/bin/sh",
++                                 "-w", workdir, service, "/bin/sh",
+@@ -894 +916,3 @@
+-        return native_steps(compose, env, dispatch[verb], operands, subprocess.call)
++        service = "portal-tools" if verb in {"restore", "verify-restore"} else "tools"
++        require(service in model["services"], f"{verb}: configured tools service is absent")
++        return native_steps(compose, env, dispatch[verb], operands, subprocess.call, service=service)

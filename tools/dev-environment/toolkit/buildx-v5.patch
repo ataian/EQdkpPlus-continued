@@ -1,0 +1,307 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -5 +4,0 @@
+-from contextlib import ExitStack
+@@ -585,48 +583,0 @@
+-def private_namespace(engine, stack):
+-    require(engine.rootless, "package test requires the bound private rootless engine")
+-    state = engine.socket.parent / "rootlesskit"
+-    api = state / "api.sock"
+-    require(api.resolve() == api and state.stat().st_uid == os.geteuid()
+-            and state.stat().st_mode & 0o077 == 0,
+-            f"package test requires private RootlessKit state at {state}")
+-    parent = socket_peer(api, "rootlesskit")
+-    flags = (parent / "cmdline").read_bytes().decode().split("\0")[1:]
+-    expected = {"--state-dir": str(state), "--net": "slirp4netns",
+-                "--port-driver": "none", "--disable-host-loopback": None}
+-    for key, value in expected.items():
+-        matches = [(index, arg) for index, arg in enumerate(flags) if arg == key or arg.startswith(key + "=")]
+-        require(len(matches) == 1, f"package test requires one RootlessKit {key} flag")
+-        index, arg = matches[0]
+-        effective = arg.partition("=")[2] if "=" in arg else next(iter(flags[index + 1:]), None)
+-        require(arg == key if value is None else value == effective, f"package test requires RootlessKit {key} readback")
+-    require(not any(arg.startswith(("-p", "--publish", "--detach-netns")) for arg in flags),
+-            "package test requires RootlessKit without parent port publishing or detached network")
+-    info = json.loads(output(["rootlessctl", "--socket", str(api), "info", "--json"], timeout=10))
+-    require(info.get("stateDir") == str(state) and info.get("networkDriver", {}).get("driver") == "slirp4netns"
+-            and (info.get("portDriver") or {}).get("driver") in {None, "none"},
+-            "package test could not verify the private RootlessKit API capability")
+-    pid = info["childPID"]
+-    require(type(pid) is int and pid > 0 and (state / "child_pid").read_text().strip() == str(pid),
+-            "RootlessKit child PID readback disagrees")
+-    child = Path(f"/proc/{pid}")
+-    daemon = socket_peer(engine.socket, "dockerd")
+-    require(daemon == child or child.name in process_ancestors(daemon),
+-            "bound dockerd is outside the verified RootlessKit process tree")
+-    require(parent.name in process_ancestors(child), "RootlessKit API PID is outside its parent process tree")
+-    fds = []
+-    prefix = ["nsenter", "--no-fork"]
+-    for name in ("user", "net"):
+-        fd = os.open(child / "ns" / name, os.O_RDONLY)
+-        stack.callback(os.close, fd)
+-        fds.append(fd)
+-        ns = os.fstat(fd)
+-        identity = ns.st_dev, ns.st_ino
+-        physical = (Path("/proc/self/ns") / name).stat()
+-        bound = (daemon / "ns" / name).stat()
+-        require(identity != (physical.st_dev, physical.st_ino) and identity == (bound.st_dev, bound.st_ino),
+-                f"bound dockerd is outside the verified private {name} namespace")
+-        prefix.append(f"--{name}=/proc/self/fd/{fd}")
+-    engine.verify(prefix, pass_fds=fds)
+-    return prefix, fds
+-
+-
+@@ -693,36 +644,6 @@
+-def candidate_file(root, field, value, git, revision):
+-    lookup = shlex.join(git + ["ls-tree", "-r", "--name-only", revision])
+-    try:
+-        path = root / path_parts(value)
+-        if path.is_file() and path.resolve() == path:
+-            return path
+-    except Invalid:
+-        pass
+-    raise Invalid(f"package_test.{field} {value!r}: choose a candidate-relative file from `{lookup}`")
+-
+-
+-def script_environment(script, env_file):
+-    path = "/usr/local/bin:/usr/bin:/bin"
+-    with script.open("rb") as stream:
+-        shebang = stream.readline(257)
+-    require(os.access(script, os.X_OK) and shebang.startswith(b"#!") and len(shebang) <= 256
+-            and b"\r" not in shebang and b"\0" not in shebang
+-            and shebang.endswith(b"\n"), f"smoke_argv[0] needs a committed executable script with a shebang: {script.name}")
+-    parts = shebang[2:].decode().split()
+-    require(parts and Path(parts[0]).is_absolute() and shutil.which(parts[0]),
+-            f"smoke interpreter unavailable: {shebang!r}")
+-    if parts[0] in {"/usr/bin/env", "/bin/env"}:
+-        require(len(parts) == 2 and valid_name(parts[1]) and shutil.which(parts[1], path=path),
+-                f"smoke interpreter unavailable or unsupported env shebang: {shebang!r}")
+-    else:
+-        require(len(parts) <= 2, f"unsupported smoke shebang: {shebang!r}")
+-    env = {"PATH": path, "LANG": "C", "LC_ALL": "C"}
+-    if env_file:
+-        for line in env_file.read_text().splitlines():
+-            if not line or line.startswith("#"):
+-                continue
+-            setting = re.fullmatch(r"(TEST_[A-Z0-9_]+)=([a-zA-Z0-9_./:@+-]*)", line)
+-            require(setting and setting[1] not in env,
+-                    "package_test.test_env_file requires unique literal TEST_ keys (KEY=value)")
+-            env[setting[1]] = setting[2]
+-    return env
++PACKAGE_BASE = "dev-c282c876e0a70e0fa7bae4b8-tools:a30d11b40bf6319e7eee81170037aea4aaf64d3e7b307e5d4ffa75ba98af5225"
++PACKAGE_BASE_ID = "sha256:756efec241056e1a8a55810456010a3742501629aaa889f76c98f9b0a2825ec3"
++PACKAGE_SERVICE = {
++    "build": {"context": ".", "network": "none"}, "network_mode": "none",
++    "read_only": True, "user": "0:0", "pull_policy": "never", "logging": {"driver": "none"},
++}
+@@ -731,34 +652,20 @@
+-def validate_package_source(manifest, env):
+-    # Compose resolves includes and extends before emitting its normalized model.
+-    content = manifest.read_text()
+-    try:
+-        model = json.loads(content)
+-    except json.JSONDecodeError:
+-        try:
+-            import yaml
+-        except ImportError as error:
+-            raise Invalid("YAML package Compose requires installed PyYAML; JSON Compose also works") from error
+-        try:
+-            model = yaml.safe_load(content)
+-        except yaml.YAMLError as error:
+-            raise Invalid(f"invalid candidate Compose YAML: {error}") from error
+-    require(isinstance(model, dict) and isinstance(model.get("services"), dict)
+-            and set(model) <= {"version", "name", "services", "networks", "volumes"},
+-            "candidate Compose requires local services, with optional run-owned networks and volumes")
+-    forbidden = {"include", "extends", "env_file", "label_file", "secrets", "configs", "develop", "provider"}
+-    pending = [model]
+-    seen = set()
+-    while pending:
+-        item = pending.pop()
+-        if isinstance(item, (dict, list)):
+-            require(id(item) not in seen, "candidate Compose cannot use recursive or shared YAML aliases")
+-            seen.add(id(item))
+-            if isinstance(item, dict):
+-                require(not forbidden.intersection(item), "candidate Compose references unsupported external inputs")
+-                pending.extend(item.values())
+-            else:
+-                pending.extend(item)
+-        elif isinstance(item, str):
+-            references = re.findall(r"\$(?:\{)?([A-Za-z_][A-Za-z0-9_]*)", item.replace("$$", ""))
+-            require(all(key.startswith("TEST_") and key in env for key in references),
+-                    "candidate Compose interpolation may reference only explicit synthetic TEST_ settings")
++def trusted_package_files():
++    return {
++        "compose.yaml": (json.dumps({"services": {"app": PACKAGE_SERVICE}}) + "\n", 0o644),
++        "Dockerfile": (f"FROM {PACKAGE_BASE}\nCOPY value.txt smoke.sh /synthetic/\n"
++                       'ENTRYPOINT ["php","-S","127.0.0.1:8000","-t","/synthetic"]\n', 0o644),
++        "value.txt": ("phase1-package\n", 0o644),
++        "smoke.sh": ('''#!/bin/sh
++set -eu
++php -r '
++$context = stream_context_create(["http" => ["timeout" => 1, "follow_location" => 0]]);
++for ($i = 0; $i < 15; $i++) {
++    if (@file_get_contents("http://127.0.0.1:8000/value.txt", false, $context) === "phase1-package\\n") {
++        echo "B1 synthetic package smoke passed\\n";
++        exit(0);
++    }
++    usleep(250000);
++}
++exit(1);'
++''', 0o755),
++    }
+@@ -767 +674 @@
+-def package_workflow(config, checkouts, verb):
++def package_workflow(config, checkouts, verb, install):
+@@ -768,0 +676,9 @@
++    fixture = install.parent
++    require(fixture.name.startswith("b1-") and fixture.stat().st_uid == os.geteuid()
++            and stat.S_IMODE(fixture.stat().st_mode) == 0o700 and install == fixture / "dev"
++            and checkouts == {"app": (fixture / "package", PurePosixPath("/workspace"))}
++            and config["cache_dir"] == str(fixture / ".local/dev-cache")
++            and not any(config.get(key) for key in ("commands", "services", "test_services"))
++            and isinstance(spec, dict) and spec == {"checkout": "app", "revision": spec.get("revision"),
++                "compose": "compose.yaml", "smoke_argv": ["smoke.sh"], "timeout_seconds": 60},
++            "package test requires the fixed synthetic package and its private fixture root")
+@@ -770,3 +686,2 @@
+-    revision = spec["revision"]
+-    with ExitStack() as stack:
+-        temp = Path(stack.enter_context(TemporaryDirectory(prefix="dev-package-"))).resolve()
++    with TemporaryDirectory(prefix="dev-package-") as directory:
++        temp = Path(directory).resolve()
+@@ -775,14 +690,10 @@
+-        materialize(root, git, git_env, revision)
+-        manifest = candidate_file(root, "compose", spec["compose"], git, revision)
+-        script = candidate_file(root, "smoke_argv[0]", spec["smoke_argv"][0], git, revision)
+-        env_file = candidate_file(root, "test_env_file", spec["test_env_file"], git, revision) \
+-            if "test_env_file" in spec else None
+-        smoke_env = script_environment(script, env_file)
+-        validate_package_source(manifest, smoke_env)
+-        try:
+-            for tool in ("rootlessctl", "nsenter", "setpriv"):
+-                require(shutil.which(tool), f"package test requires {tool}")
+-            engine = Engine(config.get("engine"))
+-            namespace, fds = private_namespace(engine, stack)
+-        except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+-            raise Invalid(f"package test infrastructure: {error}") from error
++        materialize(root, git, git_env, spec["revision"])
++        files = trusted_package_files()
++        require({path.name for path in root.iterdir()} == set(files)
++                and all((path := root / name).is_file()
++                        and stat.S_IMODE(path.stat().st_mode) == mode
++                        and path.read_bytes() == text.encode()
++                        for name, (text, mode) in files.items()),
++                "archive differs from the fixed synthetic package")
++        engine = Engine(config.get("engine"))
++        require(engine.rootless, "package test requires the bound project-owned rootless engine")
+@@ -790 +701 @@
+-        compose = compose_command(engine, run_id, manifest, env_file or "/dev/null")
++        compose = compose_command(engine, run_id, root / "compose.yaml")
+@@ -800,16 +711,10 @@
+-        names = list(model["services"])
+-        require(names, "candidate Compose must define at least one service")
+-        validate_isolated(model, run_id, names, package=True, root=root)
+-        built = [name for name, service in model["services"].items() if service.get("build")]
+-        build_env = None
+-        if built:
+-            builder = temp / "builder"
+-            builder.mkdir(mode=0o700)
+-            build_env = engine.builder_env(builder, env, credentials=False)
+-        # Prove namespace entry and privilege drop without invoking candidate code.
+-        client_prefix = namespace + ["setpriv", "--bounding-set=-all", "--inh-caps=-all",
+-                                     "--ambient-caps=-all", "--no-new-privs", "--"]
+-        try:
+-            subprocess.run(client_prefix + ["/bin/true"], pass_fds=fds, check=True, timeout=10)
+-        except (OSError, subprocess.SubprocessError) as error:
+-            raise Invalid(f"package test infrastructure: cannot enter private namespace and drop capabilities: {error}") from error
++        service = PACKAGE_SERVICE | {"build": {"context": str(root), "network": "none"}}
++        actual = model.get("services", {}).get("app", {})
++        if actual.get("build", {}).get("dockerfile") == "Dockerfile":
++            del actual["build"]["dockerfile"]
++        require(model == {"name": run_id, "services": {"app": service}},
++                "resolved Compose differs from the fixed synthetic package")
++        builder = temp / "builder"
++        builder.mkdir(mode=0o700)
++        build_env = engine.builder_env(builder, env, credentials=False)
++        require(inspect_image(engine, PACKAGE_BASE) == PACKAGE_BASE_ID, "package PHP base image differs")
+@@ -820,10 +725 @@
+-        # Teardown uses the admitted resource names, independent of changes by the candidate client.
+-        cleanup = temp / "cleanup.json"
+-        image_models = {name: {"build": "."} if service.get("build") else {"image": service["image"]}
+-                        for name, service in model["services"].items()}
+-        cleanup_model = {"services": image_models, "networks": model.get("networks", {}),
+-                         "volumes": model.get("volumes", {})}
+-        cleanup_bytes = json.dumps(cleanup_model)
+-        cleanup_command = compose_command(engine, run_id, cleanup)
+-        verify = lambda: engine.verify(namespace, pass_fds=fds)
+-        verify()
++        engine.verify()
+@@ -832,14 +728,15 @@
+-            if build_env is not None:
+-                verify()
+-                for name in built:
+-                    require(inspect_image(engine, f"{run_id}-{name}", missing_ok=True) is None,
+-                            "package build expected a fresh run image tag")
+-                builder_compose = engine.build_command + compose[len(engine.command):]
+-                status = run_process(builder_compose + ["build", "--builder", engine.builder, "--no-cache"],
+-                                     env=build_env)
+-                if status:
+-                    return status
+-                verify()
+-                for name in built:
+-                    tag = f"{run_id}-{name}"
+-                    print(f"dev.sh: package image {tag} {inspect_image(engine, tag)}", flush=True)
++            engine.verify()
++            tag = f"{run_id}-app"
++            require(inspect_image(engine, tag, missing_ok=True) is None,
++                    "package build expected a fresh run image tag")
++            builder_compose = engine.build_command + compose[len(engine.command):]
++            status = run_process(builder_compose + ["build", "--builder", engine.builder, "--no-cache"],
++                                 env=build_env, timeout=360)
++            if status:
++                return status
++            engine.verify()
++            require(not any((builder / "buildx" / "instances").glob("*"))
++                    and (builder / "config.json").read_bytes() == ANONYMOUS_CLIENT,
++                    "private package client changed during build")
++            image = inspect_image(engine, tag)
++            print(f"dev.sh: package image {tag} {image}", flush=True)
+@@ -847 +744 @@
+-                                            "--wait", "--wait-timeout", str(spec["timeout_seconds"])], env=env)
++                                            "--wait", "--wait-timeout", str(spec["timeout_seconds"])], env=env, timeout=90)
+@@ -850,5 +747,19 @@
+-            # Close the inherited namespace descriptors before exec of the candidate script.
+-            close_fds = "import os,sys\nfor fd in sys.argv[1:3]: os.close(int(fd))\nos.execv(sys.argv[3], sys.argv[3:])"
+-            return run_process(client_prefix + [sys.executable, "-I", "-B", "-c", close_fds,
+-                                                *map(str, fds), str(script), *spec["smoke_argv"][1:]],
+-                               env=smoke_env, cwd=root, pass_fds=fds, timeout=spec["timeout_seconds"])
++            engine.verify()
++            container = output(compose + ["ps", "-q", "app"], env=env, timeout=15)
++            require(re.fullmatch(r"[a-f0-9]{64}", container), "package app identity did not verify")
++            state, = json.loads(output(engine.command + ["inspect", "--type", "container", container],
++                                       env=env, timeout=15))
++            host, network = state["HostConfig"], state["NetworkSettings"]
++            labels = state["Config"]["Labels"]
++            require(state["Id"] == container and state["Image"] == image and state["State"]["Running"]
++                    and labels.get("com.docker.compose.project") == run_id
++                    and labels.get("com.docker.compose.service") == "app"
++                    and state["Config"]["User"] == "0:0" and host["ReadonlyRootfs"]
++                    and not host["Privileged"] and host["LogConfig"]["Type"] == "none"
++                    and host["NetworkMode"] == "none" and not host.get("PortBindings")
++                    and not any((network.get("Ports") or {}).values())
++                    and set(network["Networks"] or {}) <= {"none"} and not state["Mounts"],
++                    "package app runtime identity or portless isolation did not verify")
++            print("dev.sh: package app running with no published listener or mounts", flush=True)
++            return run_process(compose + ["exec", "-T", "--user", "0:0", "app", "/synthetic/smoke.sh"],
++                               env=env, timeout=spec["timeout_seconds"])
+@@ -857,3 +768,2 @@
+-            cleanup.write_text(cleanup_bytes)
+-            return run_process(cleanup_command + ["down", "--volumes", "--remove-orphans",
+-                                                  "--rmi", "local", "--timeout", "10"], env=env, timeout=60)
++            return run_process(compose + ["down", "--volumes", "--remove-orphans", "--rmi", "local",
++                                          "--timeout", "10"], env=env, timeout=60)
+@@ -861 +771 @@
+-        return scoped_run(run_id, verify, workload, teardown)
++        return scoped_run(run_id, engine.verify, workload, teardown)
+@@ -901 +811 @@
+-        return package_workflow(config, checkouts, verb)
++        return package_workflow(config, checkouts, verb, install)

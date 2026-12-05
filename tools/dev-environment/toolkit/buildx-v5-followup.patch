@@ -1,0 +1,93 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -4,0 +5 @@
++from contextlib import contextmanager
+@@ -673,0 +675,10 @@
++@contextmanager
++def package_gate(stage):
++    try:
++        yield
++    except (ValueError, OSError, KeyError, RuntimeError, TypeError, AttributeError,
++            subprocess.SubprocessError, tarfile.TarError):
++        print(f"dev.sh: package preflight stage: {stage}", file=sys.stderr)
++        raise
++
++
+@@ -675,11 +686,12 @@
+-    spec = config["package_test"]
+-    fixture = install.parent
+-    require(fixture.name.startswith("b1-") and fixture.stat().st_uid == os.geteuid()
+-            and stat.S_IMODE(fixture.stat().st_mode) == 0o700 and install == fixture / "dev"
+-            and checkouts == {"app": (fixture / "package", PurePosixPath("/workspace"))}
+-            and config["cache_dir"] == str(fixture / ".local/dev-cache")
+-            and not any(config.get(key) for key in ("commands", "services", "test_services"))
+-            and isinstance(spec, dict) and spec == {"checkout": "app", "revision": spec.get("revision"),
+-                "compose": "compose.yaml", "smoke_argv": ["smoke.sh"], "timeout_seconds": 60},
+-            "package test requires the fixed synthetic package and its private fixture root")
+-    git, git_env = package_settings(spec, checkouts)
++    with package_gate("fixture"):
++        spec = config["package_test"]
++        fixture = install.parent
++        require(fixture.name.startswith("b1-") and fixture.stat().st_uid == os.geteuid()
++                and stat.S_IMODE(fixture.stat().st_mode) == 0o700 and install == fixture / "dev"
++                and checkouts == {"app": (fixture / "package", PurePosixPath("/workspace"))}
++                and config["cache_dir"] == str(fixture / ".local/dev-cache")
++                and not any(config.get(key) for key in ("commands", "services", "test_services"))
++                and isinstance(spec, dict) and spec == {"checkout": "app", "revision": spec.get("revision"),
++                    "compose": "compose.yaml", "smoke_argv": ["smoke.sh"], "timeout_seconds": 60},
++                "package test requires the fixed synthetic package and its private fixture root")
++        git, git_env = package_settings(spec, checkouts)
+@@ -690,10 +702,12 @@
+-        materialize(root, git, git_env, spec["revision"])
+-        files = trusted_package_files()
+-        require({path.name for path in root.iterdir()} == set(files)
+-                and all((path := root / name).is_file()
+-                        and stat.S_IMODE(path.stat().st_mode) == mode
+-                        and path.read_bytes() == text.encode()
+-                        for name, (text, mode) in files.items()),
+-                "archive differs from the fixed synthetic package")
+-        engine = Engine(config.get("engine"))
+-        require(engine.rootless, "package test requires the bound project-owned rootless engine")
++        with package_gate("archive"):
++            materialize(root, git, git_env, spec["revision"])
++            files = trusted_package_files()
++            require({path.name for path in root.iterdir()} == set(files)
++                    and all((path := root / name).is_file()
++                            and stat.S_IMODE(path.stat().st_mode) == mode
++                            and path.read_bytes() == text.encode()
++                            for name, (text, mode) in files.items()),
++                    "archive differs from the fixed synthetic package")
++        with package_gate("binding"):
++            engine = Engine(config.get("engine"))
++            require(engine.rootless, "package test requires the bound project-owned rootless engine")
+@@ -709,12 +723,18 @@
+-        model = json.loads(output(compose + ["config", "--no-env-resolution", "--format", "json"],
+-                                  env=env, timeout=30))
+-        service = PACKAGE_SERVICE | {"build": {"context": str(root), "network": "none"}}
+-        actual = model.get("services", {}).get("app", {})
+-        if actual.get("build", {}).get("dockerfile") == "Dockerfile":
+-            del actual["build"]["dockerfile"]
+-        require(model == {"name": run_id, "services": {"app": service}},
+-                "resolved Compose differs from the fixed synthetic package")
+-        builder = temp / "builder"
+-        builder.mkdir(mode=0o700)
+-        build_env = engine.builder_env(builder, env, credentials=False)
+-        require(inspect_image(engine, PACKAGE_BASE) == PACKAGE_BASE_ID, "package PHP base image differs")
++        with package_gate("compose-config"):
++            model = json.loads(output(compose + ["config", "--no-env-resolution", "--format", "json"],
++                                      env=env, timeout=30))
++            service = PACKAGE_SERVICE | {"build": {"context": str(root), "network": "none"}}
++            actual = model.get("services", {}).get("app", {})
++            if actual.get("build", {}).get("dockerfile") == "Dockerfile":
++                del actual["build"]["dockerfile"]
++            for field in ("command", "entrypoint"):
++                if field in actual and actual[field] is None:
++                    del actual[field]
++            require(model == {"name": run_id, "services": {"app": service}},
++                    "resolved Compose differs from the fixed synthetic package")
++        with package_gate("builder"):
++            builder = temp / "builder"
++            builder.mkdir(mode=0o700)
++            build_env = engine.builder_env(builder, env, credentials=False)
++        with package_gate("base-image"):
++            require(inspect_image(engine, PACKAGE_BASE) == PACKAGE_BASE_ID, "package PHP base image differs")

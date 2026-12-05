@@ -1,0 +1,52 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -226 +226 @@
+-    def verify(self, prefix=(), **kwargs):
++    def verify(self, prefix=(), *, command=None, **kwargs):
+@@ -228 +228 @@
+-        require(daemon_info([*prefix, *self.command], **kwargs) == (self.daemon_id, self.rootless),
++        require(daemon_info([*prefix, *(command or self.command)], **kwargs) == (self.daemon_id, self.rootless),
+@@ -238 +238 @@
+-    def builder_env(self, path, env, *, credentials=True):
++    def builder_env(self, path, env, *, credentials=True, context_command=None):
+@@ -266,3 +266,4 @@
+-            nodes[0]["Endpoint"] = self.endpoint
+-            destination.parent.mkdir(parents=True)
+-            destination.write_text(json.dumps(groups))
++            if context_command is None:
++                nodes[0]["Endpoint"] = self.endpoint
++                destination.parent.mkdir(parents=True)
++                destination.write_text(json.dumps(groups))
+@@ -272,2 +273,2 @@
+-        self.check_builder(env)
+-        if not destination.exists():
++        self.check_builder(env, command=context_command)
++        if context_command is None and not destination.exists():
+@@ -283,2 +284,2 @@
+-    def check_builder(self, env):
+-        result = output(self.command + ["buildx", "inspect", self.builder], env=env, timeout=30)
++    def check_builder(self, env, *, command=None):
++        result = output((command or self.command) + ["buildx", "inspect", self.builder], env=env, timeout=30)
+@@ -287 +288 @@
+-        require(len(sections) == 2 and not re.search(r"^Error:", result, flags=re.M)
++        require(len(sections) == 2 and not re.search(r"^[ \t]*Error:", result, flags=re.M)
+@@ -290 +291,2 @@
+-                and nodes[1][0] == "Endpoint" and nodes[1][1] in {self.context, self.endpoint},
++                and nodes[1][0] == "Endpoint" and nodes[1][1] in {self.context, self.endpoint}
++                and (command is None or re.findall(r"^Status:[ \t]*(.*?)[ \t]*$", sections[1], re.M) == ["running"]),
+@@ -444 +446,4 @@
+-        env = engine.builder_env(Path(builder), os.environ)
++        # Buildx's docker driver uses its Context-backed builder without an instance record.
++        use_context = engine.context != "default" and engine.builder == engine.context
++        command = ["docker", "--context", engine.context] if use_context else None
++        env = engine.builder_env(Path(builder), os.environ, context_command=command)
+@@ -447 +452,2 @@
+-        args = engine.command + ["build", "--builder", engine.builder, "--tag", tag]
++        build = command + ["buildx", "build"] if command else engine.command + ["build"]
++        args = build + ["--builder", engine.builder, "--tag", tag]
+@@ -450 +456,4 @@
+-        engine.verify()
++        if command:
++            engine.verify(command=command, env=env)
++        else:
++            engine.verify()

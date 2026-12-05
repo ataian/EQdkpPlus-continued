@@ -1,0 +1,117 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env python3
+ """Dispatch a trusted dev installation to its local Docker Engine."""
+
++import errno
+ import fcntl
+ from contextlib import contextmanager
+ import hashlib
+@@ -646,10 +647,10 @@
+     return path
+
+
+-def materialize(root, git, env, revision):
++def materialize(root, git, env, revision, paths=()):
+     tar_path = root.parent / "candidate.tar"
+     with tar_path.open("wb") as stream:
+-        subprocess.run(git + ["archive", "--format=tar", revision], env=env, stdout=stream, check=True)
++        subprocess.run(git + ["archive", "--format=tar", revision, *paths], env=env, stdout=stream, check=True)
+     with tarfile.open(tar_path, "r:") as archive:
+         seen = set()
+         for member in archive:
+@@ -667,6 +668,64 @@
+                 target.chmod(0o755 if member.mode & 0o100 else 0o644)
+
+
++STRESSFREI_CREDENTIAL = Path("libraries/twitter/twitter.config.php")
++
++
++def stressfrei_source(project, checkout, *, revision=None, prepare=False):
++    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
++    git = ["git", "--no-replace-objects", "-C", str(checkout)]
++    require(output(git + ["rev-parse", "--show-toplevel"], env=env, timeout=30).strip() == str(checkout)
++            and checkout.stat().st_uid == os.geteuid(), "expected the registered Stressfrei Git checkout")
++    if revision is None:
++        revision = output(git + ["rev-parse", "--verify", "HEAD^{commit}"], env=env, timeout=30).strip()
++    require(re.fullmatch(r"[a-f0-9]{40}", revision), "expected a full source commit")
++    root = project / ".local/portal-source"
++    source = root / revision
++    require(source.resolve() == source, "Stressfrei source projection path changed")
++    if prepare:
++        root.mkdir(mode=0o700, exist_ok=True)
++    if root.exists():
++        require(root.is_dir() and root.stat().st_uid == os.geteuid()
++                and stat.S_IMODE(root.stat().st_mode) == 0o700, "expected private Stressfrei source storage")
++    if prepare and not source.exists():
++        with TemporaryDirectory(prefix="archive-", dir=root) as temporary:
++            tree = Path(temporary) / revision
++            tree.mkdir()
++            materialize(tree, git, env, revision, ("--", ".", f":(exclude,literal){STRESSFREI_CREDENTIAL}"))
++            # The private parent protects the source on the host. Apache must traverse it inside the bind.
++            for directory, _, _ in os.walk(tree):
++                Path(directory).chmod(0o755)
++            # Both producers use complete private trees, so a concurrent promotion can be reused.
++            try:
++                tree.rename(source)
++            except OSError as error:
++                if error.errno not in {errno.EEXIST, errno.ENOTEMPTY}:
++                    raise
++    if source.exists():
++        require(source.is_dir() and source.stat().st_uid == os.geteuid()
++                and stat.S_IMODE(source.stat().st_mode) == 0o755
++                and not os.path.lexists(source / STRESSFREI_CREDENTIAL), "Stressfrei source projection changed")
++    return source
++
++
++def validate_stressfrei_source(model, checkout, source):
++    for name, service in model["services"].items():
++        mounts = service.get("volumes", [])
++        workspace = [mount for mount in mounts if mount["target"] == "/workspace"]
++        if name in {"tools", "portal-tools", "portal"}:
++            require(len(workspace) == 1 and workspace[0].get("type") == "bind"
++                    and workspace[0].get("source") == str(source) and workspace[0].get("read_only") is True
++                    and workspace[0].get("bind", {}).get("create_host_path", False) is False,
++                    f"{name}: expected the read-only Stressfrei source projection")
++        else:
++            require(not workspace, f"{name}: unexpected Stressfrei workspace")
++        for mount in mounts:
++            if mount.get("type") == "bind":
++                path = Path(mount["source"]).resolve()
++                require(not overlaps(path, checkout) and (mount in workspace or not overlaps(path, source)),
++                        f"{name}: unexpected Stressfrei source bind")
++
++
+ PACKAGE_BASE = "dev-c282c876e0a70e0fa7bae4b8-tools:a30d11b40bf6319e7eee81170037aea4aaf64d3e7b307e5d4ffa75ba98af5225"
+ PACKAGE_BASE_ID = "sha256:756efec241056e1a8a55810456010a3742501629aaa889f76c98f9b0a2825ec3"
+ PACKAGE_SERVICE = {
+@@ -886,7 +945,19 @@
+     # Compose config interpolates tools even when only a development service is requested.
+     env.update(DEV_TOOLS_IMAGE=f"{project}-tools:config-only",
+                DEV_TOOLS_USER="0:0" if engine.rootless else f"{os.getuid()}:{os.getgid()}")
++    source = None
++    if "DEV_STRESSFREI_SOURCE" in manifest.read_text():
++        installed_file(install, "helpers/stressfrei/portal_ops.py")
++        require(set(checkouts) == {"portal"} and not test_services, "unexpected Stressfrei checkout or test model")
++        checkout, workspace = checkouts["portal"]
++        require(checkout == target.parent / "src/portal", "Stressfrei launcher checkout binding changed")
++        source = stressfrei_source(target.parent, checkout)
++        mounts[workspace] = (source, True)
++        engine.check_owners(mounts)
++        env["DEV_STRESSFREI_SOURCE"] = str(source)
+     model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [])
++    if source is not None:
++        validate_stressfrei_source(model, checkout, source)
+     for name, spec in test_services.items():
+         require(all(item in model["services"] for item in spec["services"]),
+                 f"test_services.{name}.services must name services in the dev Compose model")
+@@ -895,6 +966,8 @@
+     if verb == "preflight":
+         print("Preflight passed")
+         return 0
++    if source is not None and verb != "update":
++        stressfrei_source(target.parent, checkout, revision=source.name, prepare=True)
+     if verb == "start":
+         engine.verify()
+         return exit_status(subprocess.call(compose + ["up", "-d", "--no-build", "--", *services], env=env))

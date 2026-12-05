@@ -1,0 +1,365 @@
+{
+  "services": {
+    "tools": {
+      "image": "${DEV_TOOLS_IMAGE:?Run dev.sh}",
+      "user": "${DEV_TOOLS_USER:?Run dev.sh}",
+      "entrypoint": [],
+      "pull_policy": "never",
+      "networks": [
+        "api"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
+      "environment": {
+        "HOME": "/opt/project-cache"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers",
+          "target": "/opt/project-dev",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/dev-cache",
+          "target": "/opt/project-cache",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "portal-tools": {
+      "image": "${DEV_TOOLS_IMAGE:?Run dev.sh}",
+      "user": "${DEV_TOOLS_USER:?Run dev.sh}",
+      "entrypoint": [],
+      "pull_policy": "never",
+      "networks": [
+        "db"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
+      "environment": {
+        "HOME": "/opt/project-cache"
+      },
+      "secrets": [
+        "portal_app",
+        "portal_import"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers",
+          "target": "/opt/project-dev",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/dev-cache",
+          "target": "/opt/project-cache",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "portal": {
+      "image": "@PORTAL_IMAGE@",
+      "command": [
+        "/bin/sh",
+        "/opt/project-dev/portal.sh"
+      ],
+      "pull_policy": "never",
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        }
+      },
+      "networks": [
+        "default",
+        "api",
+        "db"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/run",
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
+      "ports": [
+        {
+          "host_ip": "127.0.0.1",
+          "published": "18083",
+          "target": 80,
+          "protocol": "tcp",
+          "mode": "ingress"
+        }
+      ],
+      "secrets": [
+        "portal_app"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "target": "/opt/stressfrei-synthetic",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "${DEV_STRESSFREI_SOURCE:?launcher source projection required}",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers",
+          "target": "/opt/project-dev",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers/apache.conf",
+          "target": "/etc/apache2/sites-enabled/000-default.conf",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/web",
+          "target": "/var/www/html",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/web/data",
+          "target": "/var/www/html/data",
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/web/data/@DATA_FOLDER@/tmp",
+          "target": "/var/www/html/data/@DATA_FOLDER@/tmp",
+          "bind": {
+            "create_host_path": false
+          },
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers/portal.ini",
+          "target": "/usr/local/etc/php/conf.d/zz-phase1.ini",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/web/data/@DATA_FOLDER@/eqdkp/templates",
+          "target": "/var/www/html/data/@DATA_FOLDER@/eqdkp/templates",
+          "bind": {
+            "create_host_path": false
+          },
+          "read_only": true
+        }
+      ]
+    },
+    "db": {
+      "image": "mariadb:10.11",
+      "command": [
+        "mariadbd",
+        "--skip-name-resolve",
+        "--skip-log-bin",
+        "--general-log=0",
+        "--slow-query-log=0",
+        "--local-infile=0",
+        "--event-scheduler=OFF",
+        "--max-statement-time=30",
+        "--max-allowed-packet=64M",
+        "--tmpdir=/var/lib/mysql"
+      ],
+      "pull_policy": "never",
+      "networks": [
+        "db"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/run/mysqld:mode=0700",
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
+      "environment": {
+        "MARIADB_DATABASE": "portaldev",
+        "MARIADB_ROOT_HOST": "localhost",
+        "MARIADB_ROOT_PASSWORD_FILE": "/run/secrets/portal_root"
+      },
+      "secrets": [
+        "portal_root",
+        "portal_import",
+        "portal_app",
+        "portal_root_client"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "healthcheck.sh",
+          "--connect",
+          "--innodb_initialized"
+        ],
+        "interval": "2s",
+        "timeout": "2s",
+        "retries": 30
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "target": "/opt/stressfrei-synthetic",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/db",
+          "target": "/var/lib/mysql",
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@PROJECT@/dev/helpers/db-init",
+          "target": "/docker-entrypoint-initdb.d",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    }
+  },
+  "networks": {
+    "api": {
+      "driver": "bridge",
+      "internal": true,
+      "enable_ipv6": false
+    },
+    "db": {
+      "driver": "bridge",
+      "internal": true,
+      "enable_ipv6": false
+    },
+    "default": {
+      "driver": "bridge",
+      "enable_ipv6": false
+    }
+  },
+  "secrets": {
+    "portal_root": {
+      "file": "@PROJECT@/.local/portal-state/credentials/root"
+    },
+    "portal_import": {
+      "file": "@PROJECT@/.local/portal-state/credentials/import.cnf"
+    },
+    "portal_app": {
+      "file": "@PROJECT@/.local/portal-state/credentials/app.cnf"
+    },
+    "portal_root_client": {
+      "file": "@PROJECT@/.local/portal-state/credentials/root.cnf"
+    }
+  }
+}

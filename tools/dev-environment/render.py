@@ -1,0 +1,76 @@
+"""Materialize the pinned portable candidate for the existing installer."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+ASSET_ROOT = "tools/dev-environment"
+BASE = "dbd3a9166eb11d9c2234944d619dc01d7f9f8244"
+CHECKPOINT = "3129910563dac948ebf631aa685f4661f593a410"
+INITIAL_CANDIDATE = "f24e276413dc65058ba0099034ecf1c5bba6c8e4"
+
+
+def git(checkout, *args):
+    return subprocess.check_output(["git", "-C", checkout, *args])
+
+
+def render(project, checkout, revision, destination):
+    assert project.resolve(strict=True) == project
+    assert checkout.resolve(strict=True) == checkout == project / "src/portal"
+    assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
+    assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    assert git(checkout, "rev-parse", revision + "^").decode().strip() == CHECKPOINT
+    assert git(checkout, "rev-parse", CHECKPOINT + "~17").decode().strip() == INITIAL_CANDIDATE
+    assert git(checkout, "rev-parse", INITIAL_CANDIDATE + "^").decode().strip() == BASE
+    assert not destination.exists() and not destination.is_symlink()
+    assert destination.parent.resolve(strict=True) == destination.parent
+    assert destination.parent.stat().st_uid == os.geteuid()
+    assert destination.parent.stat().st_mode & 0o077 == 0
+    assert not any(c in str(project) for c in '"\\$\n\r')
+    changed = git(checkout, "diff-tree", "--no-commit-id", "-r", "--name-only", revision).decode().splitlines()
+    assert changed and all(path.startswith(ASSET_ROOT + "/") for path in changed)
+    install = project / "dev"
+    definition = git(checkout, "show", f"{revision}:{ASSET_ROOT}/Dockerfile")
+    model_id = "dev-" + hashlib.sha256(os.fsencode(install)).hexdigest()[:24]
+    substitutions = {
+        b"@PROJECT@": os.fsencode(project),
+        b"@CHECKOUT@": os.fsencode(checkout),
+        b"@CANDIDATE@": revision.encode(),
+        b"@MODEL_ID@": model_id.encode(),
+        b"@PORTAL_IMAGE@": model_id.encode() + b"-tools:" + hashlib.sha256(definition).hexdigest().encode(),
+        b"@DATA_FOLDER@": hashlib.md5(b"eqdkp10_portaldev", usedforsecurity=False).hexdigest().encode(),
+    }
+    destination.mkdir(mode=0o700)
+    for line in git(checkout, "ls-tree", "-r", "-z", revision, "--", ASSET_ROOT).split(b"\0"):
+        if not line:
+            continue
+        metadata, raw_path = line.split(b"\t", 1)
+        mode, kind, object_id = metadata.split()
+        relative = Path(os.fsdecode(raw_path)).relative_to(ASSET_ROOT)
+        if relative == Path("render.py") or relative.parts[0] == "toolkit":
+            continue
+        assert kind == b"blob" and mode in (b"100644", b"100755")
+        data = git(checkout, "cat-file", "blob", object_id.decode())
+        for token, value in substitutions.items():
+            data = data.replace(token, value)
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(0o755 if mode == b"100755" else 0o644)
+    for name in ("dev.json", "compose.yaml"):
+        json.loads((destination / name).read_bytes())
+    print("Installer render materialized")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("destination", type=Path)
+    options = parser.parse_args()
+    render(options.project, options.checkout, options.revision, options.destination)
