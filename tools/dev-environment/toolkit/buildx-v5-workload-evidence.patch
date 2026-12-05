@@ -1,0 +1,102 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -676 +676 @@
+-def package_gate(stage):
++def package_gate(stage, *, phase="preflight"):
+@@ -681 +681 @@
+-        print(f"dev.sh: package preflight stage: {stage}", file=sys.stderr)
++        print(f"dev.sh: package {phase} stage: {stage}", file=sys.stderr, flush=True)
+@@ -746,0 +747,8 @@
++        def step(stage, args, *, env, timeout):
++            with package_gate(stage, phase="workload"):
++                status = run_process(args, env=env, timeout=timeout, stderr=subprocess.DEVNULL,
++                                     stdout=None if stage == "smoke" else subprocess.DEVNULL)
++            if status:
++                print(f"dev.sh: package workload stage: {stage}", file=sys.stderr, flush=True)
++            return status
++
+@@ -748,4 +756,5 @@
+-            engine.verify()
+-            tag = f"{run_id}-app"
+-            require(inspect_image(engine, tag, missing_ok=True) is None,
+-                    "package build expected a fresh run image tag")
++            with package_gate("fresh-tag", phase="workload"):
++                engine.verify()
++                tag = f"{run_id}-app"
++                require(inspect_image(engine, tag, missing_ok=True) is None,
++                        "package build expected a fresh run image tag")
+@@ -753,2 +762,2 @@
+-            status = run_process(builder_compose + ["build", "--builder", engine.builder, "--no-cache"],
+-                                 env=build_env, timeout=360)
++            status = step("build", builder_compose + ["build", "--builder", engine.builder, "--no-cache"],
++                          env=build_env, timeout=360)
+@@ -757,5 +766,7 @@
+-            engine.verify()
+-            require(not any((builder / "buildx" / "instances").glob("*"))
+-                    and (builder / "config.json").read_bytes() == ANONYMOUS_CLIENT,
+-                    "private package client changed during build")
+-            image = inspect_image(engine, tag)
++            with package_gate("client-readback", phase="workload"):
++                engine.verify()
++                require(not any((builder / "buildx" / "instances").glob("*"))
++                        and (builder / "config.json").read_bytes() == ANONYMOUS_CLIENT,
++                        "private package client changed during build")
++            with package_gate("image-readback", phase="workload"):
++                image = inspect_image(engine, tag)
+@@ -763,2 +774,3 @@
+-            status = run_process(compose + ["up", "-d", "--no-build", "--pull", "never",
+-                                            "--wait", "--wait-timeout", str(spec["timeout_seconds"])], env=env, timeout=90)
++            status = step("up", compose + ["up", "-d", "--no-build", "--pull", "never",
++                                           "--wait", "--wait-timeout", str(spec["timeout_seconds"])],
++                          env=env, timeout=90)
+@@ -767,16 +779,17 @@
+-            engine.verify()
+-            container = output(compose + ["ps", "-q", "app"], env=env, timeout=15)
+-            require(re.fullmatch(r"[a-f0-9]{64}", container), "package app identity did not verify")
+-            state, = json.loads(output(engine.command + ["inspect", "--type", "container", container],
+-                                       env=env, timeout=15))
+-            host, network = state["HostConfig"], state["NetworkSettings"]
+-            labels = state["Config"]["Labels"]
+-            require(state["Id"] == container and state["Image"] == image and state["State"]["Running"]
+-                    and labels.get("com.docker.compose.project") == run_id
+-                    and labels.get("com.docker.compose.service") == "app"
+-                    and state["Config"]["User"] == "0:0" and host["ReadonlyRootfs"]
+-                    and not host["Privileged"] and host["LogConfig"]["Type"] == "none"
+-                    and host["NetworkMode"] == "none" and not host.get("PortBindings")
+-                    and not any((network.get("Ports") or {}).values())
+-                    and set(network["Networks"] or {}) <= {"none"} and not state["Mounts"],
+-                    "package app runtime identity or portless isolation did not verify")
++            with package_gate("runtime-readback", phase="workload"):
++                engine.verify()
++                container = output(compose + ["ps", "-q", "app"], env=env, timeout=15)
++                require(re.fullmatch(r"[a-f0-9]{64}", container), "package app identity did not verify")
++                state, = json.loads(output(engine.command + ["inspect", "--type", "container", container],
++                                           env=env, timeout=15))
++                host, network = state["HostConfig"], state["NetworkSettings"]
++                labels = state["Config"]["Labels"]
++                require(state["Id"] == container and state["Image"] == image and state["State"]["Running"]
++                        and labels.get("com.docker.compose.project") == run_id
++                        and labels.get("com.docker.compose.service") == "app"
++                        and state["Config"]["User"] == "0:0" and host["ReadonlyRootfs"]
++                        and not host["Privileged"] and host["LogConfig"]["Type"] == "none"
++                        and host["NetworkMode"] == "none" and not host.get("PortBindings")
++                        and not any((network.get("Ports") or {}).values())
++                        and set(network["Networks"] or {}) <= {"none"} and not state["Mounts"],
++                        "package app runtime identity or portless isolation did not verify")
+@@ -784,2 +797,6 @@
+-            return run_process(compose + ["exec", "-T", "--user", "0:0", "app", "/synthetic/smoke.sh"],
+-                               env=env, timeout=spec["timeout_seconds"])
++            return step("smoke", compose + ["exec", "-T", "--user", "0:0", "app", "/synthetic/smoke.sh"],
++                        env=env, timeout=spec["timeout_seconds"])
++
++        def verify_cleanup():
++            with package_gate("cleanup-binding", phase="workload"):
++                engine.verify()
+@@ -788,2 +805,2 @@
+-            return run_process(compose + ["down", "--volumes", "--remove-orphans", "--rmi", "local",
+-                                          "--timeout", "10"], env=env, timeout=60)
++            return step("cleanup", compose + ["down", "--volumes", "--remove-orphans", "--rmi", "local",
++                                              "--timeout", "10"], env=env, timeout=60)
+@@ -791 +808 @@
+-        return scoped_run(run_id, engine.verify, workload, teardown)
++        return scoped_run(run_id, verify_cleanup, workload, teardown)

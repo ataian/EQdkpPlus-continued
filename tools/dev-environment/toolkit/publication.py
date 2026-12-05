@@ -12,8 +12,8 @@ from stage import digest, manifest, read_regular, require, verify_toolkit
 
 SCOPE = {"AGENTS.md", "helpers/dev-runner.py", "helpers/stressfrei/portal_ops.py"}
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
-CHECKPOINT = "469ca67da8c3c16ac287087caea9ec800bd4ce5e"
-CHECKPOINT_SHA = "b0b10569809dbe210dd57ab9bfd68ad53a71ae374abc362e3340908ab3e8e820"
+CHECKPOINT = "7af2140a452a76adb045790af6b81d05a14e4ee1"
+CHECKPOINT_SHA = "ea90d9749ed11d3400855d7dfffa1d635313bd3f0a756a795ffa96d9379946da"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -54,7 +54,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha):
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, record = (bundle / name for name in ("render", "toolkit", "before"))
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha, "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, v5_followup=True)
+    verify_toolkit(toolkit, corrected=True, v5_workload=True)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):

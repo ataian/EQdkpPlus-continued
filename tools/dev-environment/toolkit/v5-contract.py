@@ -6,9 +6,11 @@ from io import StringIO
 import os
 from pathlib import Path, PurePosixPath
 import runpy
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -84,7 +86,7 @@ def b1(runner, parser=None):
             if verb == "exec":
                 assert args[-3:] == ["0:0", "app", "/synthetic/smoke.sh"]
             operations.append(verb)
-        return 0
+        return 2 if operations[-1] == failed_stage else 0
 
     def inspect(engine, tag, *, missing_ok=False):
         assert engine.command == socket
@@ -92,6 +94,8 @@ def b1(runner, parser=None):
             operations.append("base")
             return runner["PACKAGE_BASE_ID"]
         operations.append("absent" if missing_ok else "image")
+        if operations[-1] == failed_stage:
+            raise runner["Invalid"]("simulated image readback failure")
         return None if missing_ok else image
 
     def materialize(path, *args):
@@ -124,6 +128,7 @@ def b1(runner, parser=None):
             tamper = False
             run_id = None
             inject = {}
+            failed_stage = None
             if "trusted_package_files" in runner:
                 status = runner["package_workflow"](config, checkouts, "test-package-preflight", install)
                 assert status == 0 and operations == ["config", "base"]
@@ -133,6 +138,28 @@ def b1(runner, parser=None):
                 status = runner["package_workflow"](config, checkouts, "test-package")
             assert status == 0
             assert operations == ["config", "base", "absent", "build", "image", "up", "ps", "inspect", "exec", "down"]
+            for failed_stage, label in (("build", "build"), ("up", "up"), ("exec", "smoke"), ("down", "cleanup")):
+                operations.clear()
+                diagnostics = StringIO()
+                with redirect_stderr(diagnostics):
+                    status = runner["package_workflow"](config, checkouts, "test-package", install)
+                assert status == 2 and operations[-1] == "down"
+                assert f"dev.sh: package workload stage: {label}" in diagnostics.getvalue().splitlines()
+                if failed_stage == "build":
+                    assert operations == ["config", "base", "absent", "build", "down"]
+            for failed_stage, label in (("absent", "fresh-tag"), ("image", "image-readback")):
+                operations.clear()
+                diagnostics = StringIO()
+                with redirect_stderr(diagnostics):
+                    try:
+                        runner["package_workflow"](config, checkouts, "test-package", install)
+                    except runner["Invalid"] as error:
+                        assert str(error) == "simulated image readback failure"
+                    else:
+                        raise AssertionError("image readback failure returned success")
+                assert operations[-1] == "down" and "up" not in operations
+                assert f"dev.sh: package workload stage: {label}" in diagnostics.getvalue().splitlines()
+            failed_stage = None
             for key, value in (("command", ["sh"]), ("entrypoint", []), ("volumes", ["/private:/data"])):
                 operations.clear()
                 inject = {key: value}
@@ -170,31 +197,47 @@ def operator(helper):
         (parent / "ns/net").symlink_to("/proc/self/ns/net")
         (daemon / "ns/net").touch()
         engine = SimpleNamespace(verify=lambda: None, rootless=True, socket=root / "docker.sock", command=["docker"])
+        pid = os.getpid()
         runner = {"socket_peer": lambda endpoint, _: parent if endpoint.name == "api.sock" else daemon,
-                  "process_ancestors": lambda _: {parent.name}}
+                  "process_ancestors": lambda _: {parent.name, str(pid)}}
         probe = helper["listener"]
         scope = probe.__globals__
+
         def capture(*extra):
             args = ["rootlesskit", "--port-driver=none", "--net", "slirp4netns", "--pidns", *extra,
                     "--", "/synthetic/dockerd", "--publish=child-argument"]
             (parent / "cmdline").write_bytes(("\0".join(args) + "\0").encode())
             output = StringIO()
-            with redirect_stdout(output):
-                probe(engine, runner)
-            return output.getvalue()
+            try:
+                with redirect_stdout(output):
+                    probe(engine, runner)
+            except ValueError as error:
+                return output.getvalue(), str(error)
+            return output.getvalue(), None
 
-        with patch.dict(scope, run=lambda argv, *_: b"28.3.3 fixture" if "version" in argv else b""):
-            result = capture()
+        info = {"apiVersion": "1.1.1", "stateDir": str(state), "childPID": pid,
+                "networkDriver": {"driver": "slirp4netns"}}
+        with patch.dict(scope, run=lambda argv, *_: b"28.3.3 fixture" if "version" in argv else b"",
+                        rootless_info=lambda *_: info):
+            result, error = capture()
+            assert error is None
             assert "port driver none" in result and "namespace True" in result and "listening False" in result
             for flags, kind in ((["-p", "sensitive-fixture"], "-p"),
-                                (["--publish=sensitive-fixture"], "--publish"),
-                                (["--detach-netns"], "--detach-netns")):
-                try:
-                    capture(*flags)
-                except ValueError as error:
-                    assert str(error) == f"unexpected RootlessKit option: {kind}"
-                else:
-                    raise AssertionError(f"forbidden {kind} option passed")
+                                (["--publish=sensitive-fixture"], "--publish")):
+                result, error = capture(*flags)
+                assert error == f"unexpected RootlessKit option: {kind}" and not result
+            for arg, value in (("--detach-netns", "True"), ("--detach-netns=false", "False")):
+                result, error = capture(arg)
+                assert error == "unexpected RootlessKit option: --detach-netns"
+                assert "version/revision 28.3.3 fixture" in result
+                assert f"detach-netns effective flag {value}" in result
+            result, error = capture("--detach-netns=sensitive-fixture")
+            assert error == "unrecognized RootlessKit detach-netns value" and not result
+            result, error = capture("--detach-netns", "--detach-netns=false")
+            assert error == "ambiguous RootlessKit detach-netns options" and not result
+            info["portDriver"] = {"driver": "builtin"}
+            result, error = capture("--detach-netns")
+            assert error == "RootlessKit driver readback disagrees with startup selection" and not result
 
     evidence = helper["package_preflight"]
     result = subprocess.CompletedProcess([], 2, b"", b"dev.sh: package preflight stage: compose-config\n"
@@ -208,6 +251,49 @@ def operator(helper):
         else:
             raise AssertionError("B1 rejected preflight passed")
     assert "sensitive-fixture" not in output.getvalue()
+    result = subprocess.CompletedProcess([], 2, b"dev.sh: package workload stage: build\n",
+        b"dev.sh: package workload stage: image-readback\n"
+        b"dev.sh: package workload stage: sensitive-fixture\n")
+    assert helper["package_workload_stages"](result.stderr) == ["image-readback"]
+
+
+def rootless_api(helper):
+    with TemporaryDirectory(prefix="rk-info-") as directory, socket.socket(socket.AF_UNIX) as server:
+        api = Path(directory) / "api.sock"
+        server.bind(str(api))
+        server.listen()
+        server.settimeout(3)
+        requests = []
+
+        def answer(body):
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(3)
+                requests.append(connection.makefile("rb").readline(128))
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                   + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+        parent = Path("/proc") / str(os.getpid())
+        for body in (b'{"apiVersion":"1.1.1"}', b" " * 8193):
+            worker = Thread(target=answer, args=(body,))
+            worker.start()
+            try:
+                try:
+                    info = helper["rootless_info"](api, parent)
+                except ValueError as error:
+                    assert len(body) == 8193 and str(error) == "RootlessKit info response exceeded bound"
+                else:
+                    assert len(body) < 8193 and info == {"apiVersion": "1.1.1"}
+            finally:
+                worker.join(4)
+                assert not worker.is_alive()
+        assert requests == [b"GET /v1/info HTTP/1.1\r\n"] * 2
+        try:
+            helper["rootless_info"](api, Path("/proc/1"))
+        except ValueError as error:
+            assert str(error) == "RootlessKit API peer changed"
+        else:
+            raise AssertionError("a different Unix peer passed")
 
 
 def listener(helper):
@@ -274,7 +360,9 @@ if __name__ == "__main__":
     if mode == "b1":
         b1(runpy.run_path(operand), *options)
     elif mode == "operator":
-        operator(runpy.run_path(operand))
+        helper = runpy.run_path(operand)
+        operator(helper)
+        rootless_api(helper)
     elif mode == "listener":
         sys.path.insert(0, str(Path(operand).parent))
         listener(runpy.run_path(operand))

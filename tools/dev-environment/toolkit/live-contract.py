@@ -1,5 +1,6 @@
 """Brann-only B1/B2 and listener diagnosis on the verified installed binding."""
 
+from http.client import HTTPException, HTTPResponse
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,9 @@ import re
 import runpy
 import shlex
 import shutil
+import socket
 import stat
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -97,6 +100,15 @@ def package_preflight(command):
     print("B1 fixed package preflight exit 0")
 
 
+def package_workload_stages(stderr):
+    markers = re.findall(
+        rb"^dev.sh: package workload stage: "
+        rb"(fresh-tag|build|client-readback|image-readback|up|runtime-readback|smoke|cleanup-binding|cleanup)$",
+        stderr, re.M,
+    )
+    return list(dict.fromkeys(marker.decode("ascii") for marker in markers))
+
+
 def b1(engine, binding, toolkit, fixture, binding_file, php):
     supplied, mode = read_regular(binding_file)
     require(mode == 0o600 and json.loads(supplied) == binding, "B1 Maker input differs from verified binding")
@@ -142,6 +154,9 @@ def b1(engine, binding, toolkit, fixture, binding_file, php):
     text = (result.stdout + result.stderr).decode(errors="replace")
     names = set(re.findall(r"^dev.sh: run (dev-package-[a-f0-9]{32})(?: |$)", text, re.M))
     print(f"B1 exact synthetic revision {revision}; exit {result.returncode}")
+    if result.returncode:
+        stages = package_workload_stages(result.stderr)
+        print(f"B1 workload failure stages: {', '.join(stages) if stages else 'unclassified'}", flush=True)
     images = []
     if len(names) == 1:
         name, = names
@@ -162,6 +177,29 @@ def b1(engine, binding, toolkit, fixture, binding_file, php):
           + "; original state unchanged; private instance absent; anonymous registry config verified")
 
 
+def rootless_info(api, parent):
+    require(api.resolve() == api and stat.S_ISSOCK(api.stat().st_mode), "unexpected RootlessKit API socket")
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(5)
+            connection.connect(str(api))
+            peer, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            require(str(peer) == parent.name and uid == os.geteuid(), "RootlessKit API peer changed")
+            connection.sendall(b"GET /v1/info HTTP/1.1\r\nHost: rootlesskit\r\nConnection: close\r\n\r\n")
+            with HTTPResponse(connection) as response:
+                response.begin()
+                require(response.status == 200 and response.getheader("Content-Type", "").split(";")[0]
+                        == "application/json", "RootlessKit info response was not JSON success")
+                body = response.read(8193)
+                require(len(body) <= 8192, "RootlessKit info response exceeded bound")
+    except (OSError, HTTPException):
+        raise ValueError("RootlessKit info request failed") from None
+    try:
+        return json.loads(body)
+    except (UnicodeError, json.JSONDecodeError):
+        raise ValueError("invalid RootlessKit info JSON") from None
+
+
 def listener(engine, runner):
     engine.verify()
     require(engine.rootless, "listener diagnosis requires the bound rootless daemon")
@@ -172,13 +210,22 @@ def listener(engine, runner):
     parent = runner["socket_peer"](state / "api.sock", "rootlesskit")
     require(parent.name in runner["process_ancestors"](daemon),
             "RootlessKit API peer is not in the bound daemon's process tree")
-    argv = (parent / "cmdline").read_bytes().decode().rstrip("\0").split("\0")[1:]
+    with (parent / "cmdline").open("rb") as command_line:
+        payload = command_line.read(65537)
+    require(len(payload) <= 65536 and payload.endswith(b"\0"), "RootlessKit command line unavailable")
+    argv = payload[:-1].decode(errors="replace").split("\0")[1:]
     if "--" in argv:
         argv = argv[:argv.index("--")]
     flags = {arg.partition("=")[0] for arg in argv}
-    for label, spellings in (("-p", {"-p", "--p"}), ("--publish", {"-publish", "--publish"}),
-                             ("--detach-netns", {"-detach-netns", "--detach-netns"})):
+    for label, spellings in (("-p", {"-p", "--p"}), ("--publish", {"-publish", "--publish"})):
         require(flags.isdisjoint(spellings), f"unexpected RootlessKit option: {label}")
+    detach = [arg.partition("=")[2] if "=" in arg else "true" for arg in argv
+              if arg.partition("=")[0] in {"-detach-netns", "--detach-netns"}]
+    require(len(detach) <= 1, "ambiguous RootlessKit detach-netns options")
+    booleans = {"1": True, "t": True, "T": True, "true": True, "TRUE": True, "True": True,
+                "0": False, "f": False, "F": False, "false": False, "FALSE": False, "False": False}
+    require(not detach or detach[0] in booleans, "unrecognized RootlessKit detach-netns value")
+    detach_enabled = bool(detach) and booleans[detach[0]]
 
     def option(key, default):
         spellings = {key, key[1:]}
@@ -192,12 +239,40 @@ def listener(engine, runner):
     require(driver in {"none", "builtin", "slirp4netns", "implicit", "pesto", "gvisor-tap-vsock"}
             and network in {"host", "none", "slirp4netns", "pasta", "vpnkit", "lxc-user-nic", "gvisor-tap-vsock"},
             "unrecognized RootlessKit driver classification")
+    info = rootless_info(state / "api.sock", parent)
+    require(isinstance(info, dict) and info.get("stateDir") == str(state)
+            and re.fullmatch(r"1\.[0-9]+\.[0-9]+", str(info.get("apiVersion"))),
+            "RootlessKit API state directory or version differs")
+    child_pid = info.get("childPID")
+    require(type(child_pid) is int and child_pid > 1, "invalid RootlessKit API child identity")
+    child = Path("/proc") / str(child_pid)
+    require(parent.name in runner["process_ancestors"](child)
+            and (child == daemon or child.name in runner["process_ancestors"](daemon)),
+            "RootlessKit API child does not own the bound daemon process tree")
+    net_info, port_info = info.get("networkDriver"), info.get("portDriver")
+    expected_ports = {None, "implicit"} if driver == "implicit" and network == "pasta" else {driver}
+    if driver == "none":
+        expected_ports.add(None)
+    require((net_info is None or isinstance(net_info, dict)) and (port_info is None or isinstance(port_info, dict))
+            and (net_info.get("driver") if net_info is not None else "host") == network
+            and (port_info.get("driver") if port_info is not None else None) in expected_ports,
+            "RootlessKit driver readback disagrees with startup selection")
     private = (daemon / "ns/net").stat()
     physical = Path("/proc/self/ns/net").stat()
     parent_net = (parent / "ns/net").stat()
     require((parent_net.st_dev, parent_net.st_ino) == (physical.st_dev, physical.st_ino),
             "operator listener probe is outside the RootlessKit parent network")
     split = (private.st_dev, private.st_ino) != (physical.st_dev, physical.st_ino)
+    detached_state = "not requested"
+    if detach_enabled:
+        descriptor = child / "root" / state.relative_to("/") / "netns"
+        try:
+            detached = descriptor.stat()
+        except OSError:
+            detached_state = "unverified"
+        else:
+            detached_state = ("matches daemon" if (detached.st_dev, detached.st_ino) ==
+                              (private.st_dev, private.st_ino) else "differs from daemon")
     version = run(engine.command + ["version", "--format", "{{.Server.Version}} {{.Server.GitCommit}}"],
                   "bound server version").decode().strip()
     require(re.fullmatch(r"[0-9A-Za-z.+~-]+ [0-9A-Za-z.+~-]+", version), "unknown server version or revision")
@@ -206,7 +281,8 @@ def listener(engine, runner):
     print(f"E4 bound Docker server version/revision {version}")
     print(f"E4 verified RootlessKit network driver {network}; port driver {driver}; "
           f"separate daemon network namespace {split}; host TCP 18083 listening {listening}")
-    print("E4 RootlessKit explicit publish and detach options absent")
+    print(f"E4 RootlessKit detach-netns effective flag {detach_enabled}; detached state {detached_state}")
+    require(not detach, "unexpected RootlessKit option: --detach-netns")
 
 
 def db_socket(engine):
@@ -225,7 +301,7 @@ def main(action, project, bundle, binding_file):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected private handoff directory")
     toolkit, install = bundle / "toolkit", project / "dev"
-    verify_toolkit(toolkit, corrected=True, v5_followup=True)
+    verify_toolkit(toolkit, corrected=True, v5_workload=True)
     require(read_regular(install / "helpers/dev-runner.py") == read_regular(toolkit / "scripts/dev-runner.py"),
             "installed runner differs from the verified candidate")
     config = json.loads(read_regular(install / "dev.json")[0])

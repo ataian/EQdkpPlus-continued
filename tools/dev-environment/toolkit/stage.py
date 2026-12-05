@@ -23,6 +23,7 @@ CORRECTED_RUNNER = "d0f7a53342f4c406146d30566699b5278690e654b25879b4028486873c62
 V4_RUNNER = "2f25ddbbb7a6ba8c908755a89d8eaa52c49e9130781af22f560187f63c64ef99"
 V5_RUNNER = "237e4b48a7253e5d3e7bb3444c3930a9dadee0fa85985d8c591a9b81e6bbafb9"
 V5_FOLLOWUP_RUNNER = "0efd9f4a5db11983eee5e97d418c5f78521edf9a97d27dd5bb19f8b82d4b72b3"
+V5_WORKLOAD_RUNNER = "1d13c059ce0dca816752a362a9668e8a5687e934989fbe0225f6fa3bb4255808"
 ISOLATED_LAUNCHER = "700963a8e14517d31569a01dbbd1eb3bb861906e172a9ef0f6d8bcd4aef53e9f"
 
 
@@ -51,7 +52,7 @@ def manifest(root):
     return digest("".join(entries).encode())
 
 
-def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_followup=False):
+def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_followup=False, v5_workload=False):
     expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
     if v4:
         expected[RUNNER] = (V4_RUNNER, 0o644)
@@ -59,6 +60,8 @@ def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_fol
         expected[RUNNER] = (V5_RUNNER, 0o644)
     if v5_followup:
         expected[RUNNER] = (V5_FOLLOWUP_RUNNER, 0o644)
+    if v5_workload:
+        expected[RUNNER] = (V5_WORKLOAD_RUNNER, 0o644)
     if corrected and isolated:
         expected["scripts/dev.sh"] = (ISOLATED_LAUNCHER, 0o755)
     for name, (sha, mode) in expected.items():
@@ -78,11 +81,11 @@ def stage(source, destination):
         shutil.copy2(source / name, target)
     verify_toolkit(destination, corrected=False)
     for name in ("buildx-context.patch", "buildx-v4.patch", "buildx-v5.patch", "buildx-v5-followup.patch",
-                 "python-helpers.patch"):
+                 "buildx-v5-workload-evidence.patch", "python-helpers.patch"):
         patch = Path(__file__).with_name(name).resolve()
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
                        cwd=destination, check=True, stdout=subprocess.DEVNULL)
-    verify_toolkit(destination, corrected=True, v5_followup=True)
+    verify_toolkit(destination, corrected=True, v5_workload=True)
     require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
             == set(PINNED), "unexpected staged toolkit file")
     print(f"Toolkit {PIN} corrected manifest SHA-256 {manifest(destination)}")
