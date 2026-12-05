@@ -2,6 +2,8 @@
 
 import re
 
+PAGE_MARKER = "This is the Phase 1 synthetic article marker."
+
 SMALL = (
     "CREATE TABLE `eqdkp10_example` (`id` INT PRIMARY KEY,`value` TEXT) ENGINE=InnoDB;\n"
     "CREATE TABLE `eqdkp10_empty` (`id` INT) ENGINE=InnoDB;\n"
@@ -39,8 +41,9 @@ def page(checkout):
     )
     fixture += """
 INSERT INTO `eqdkp10_article_categories` (id,name,description,permissions,published,aggregation) VALUES (1,'Phase 1 synthetic category','','a:1:{s:3:"rea";a:1:{i:1;i:1;}}',1,'');
-INSERT INTO `eqdkp10_articles` (id,title,text,category,published,previewimage,tags) VALUES (1,'Phase 1 synthetic article','This is the Phase 1 synthetic article marker.',1,1,'','');
 """
+    fixture += ("INSERT INTO `eqdkp10_articles` (id,title,text,category,published,previewimage,tags) "
+                f"VALUES (1,'Phase 1 synthetic article','{PAGE_MARKER}',1,1,'','');\n")
     fixture += "\n".join(
         "INSERT INTO `eqdkp10_cronjobs` (id,repeat_interval,active,extern,ajax,next_run,path) "
         f"VALUES ('{name}',1,1,1,1,1,'core/cronjobs/');"

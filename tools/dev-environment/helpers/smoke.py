@@ -1,10 +1,5 @@
-"""Dispatch the installed launcher command from the isolated helper directory."""
+"""Run the portless checks behind the installed test command."""
 
-import sys
+import os
 
-root = __file__.rpartition("/")[0]
-sys.path[:] = [root + "/stressfrei", *(path for path in sys.path if path not in {"", root})]
-
-from runpy import run_module
-
-run_module("smoke", run_name="__main__", alter_sys=True)
+os.execv("/bin/sh", ["/bin/sh", __file__.rpartition("/")[0] + "/controls.sh"])

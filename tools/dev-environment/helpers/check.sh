@@ -16,17 +16,6 @@ lint() {
         ' lint {} +
 }
 
-if [ "${1:-}" = controls ]; then
-    fixture=$(mktemp -d)
-    trap 'rm -rf -- "$fixture"' EXIT
-    printf '<?php echo 1;\n' > "$fixture/good.php"
-    lint "$fixture"
-    printf '<?php echo ( ;\n' > "$fixture/bad.php"
-    if lint "$fixture"; then exit 1; fi
-    if (PATH="$fixture"; lint "$fixture"); then exit 1; else test "$?" -eq 127; fi
-    exit 0
-fi
-
 php -r '
     if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 3) exit(1);
     foreach (["mysqli","zlib","zip","SimpleXML","gd","mbstring","openssl","hash"] as $extension) {
@@ -38,4 +27,17 @@ php -r '
     if ($cipher === false || openssl_decrypt($cipher, "aes-256-ctr", $key, OPENSSL_RAW_DATA, $iv) !== "phase1") exit(3);
     if (hash("sha256", "abc") !== "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") exit(4);
 '
+
+if [ "${1:-}" = controls ]; then
+    fixture=$(mktemp -d)
+    trap 'rm -rf -- "$fixture"' EXIT
+    printf '<?php echo 1;\n' > "$fixture/good.php"
+    lint "$fixture"
+    printf '<?php echo ( ;\n' > "$fixture/bad.php"
+    if lint "$fixture"; then exit 1; fi
+    if (PATH="$fixture"; lint "$fixture"); then exit 1; else test "$?" -eq 127; fi
+    printf '%s\n' 'PHP 8.3 runtime, valid lint, invalid lint and missing-PHP controls passed'
+    exit 0
+fi
+
 lint .

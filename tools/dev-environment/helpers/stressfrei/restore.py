@@ -204,9 +204,9 @@ def compare(compressed, mode):
 
 def main(action):
     mode = (STATE / "mode").read_text().strip()
-    require(mode in {"real", "synthetic"}, "missing restore scope")
+    require(mode == "synthetic", "v7 only permits a synthetic fixture")
     require((STATE / "isolation-approved").is_file(), "isolation checkpoint is required")
-    expected = ARCHIVE_HASH if mode == "real" else (STATE / "synthetic-sha256").read_text().strip()
+    expected = (STATE / "synthetic-sha256").read_text().strip()
     require(re.fullmatch(r"[a-f0-9]{64}", expected), "missing archive checksum")
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

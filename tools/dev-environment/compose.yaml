@@ -6,7 +6,7 @@
       "entrypoint": [],
       "pull_policy": "never",
       "networks": [
-        "runtime"
+        "api"
       ],
       "dns": [
         "127.0.0.1"
@@ -72,7 +72,9 @@
         }
       },
       "networks": [
-        "runtime"
+        "default",
+        "api",
+        "db"
       ],
       "dns": [
         "127.0.0.1"
@@ -96,13 +98,23 @@
           "host_ip": "127.0.0.1",
           "published": "18083",
           "target": 80,
-          "protocol": "tcp"
+          "protocol": "tcp",
+          "mode": "ingress"
         }
       ],
       "secrets": [
         "portal_app"
       ],
       "volumes": [
+        {
+          "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "target": "/opt/stressfrei-synthetic",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
         {
           "type": "bind",
           "source": "@CHECKOUT@",
@@ -192,7 +204,7 @@
       ],
       "pull_policy": "never",
       "networks": [
-        "runtime"
+        "db"
       ],
       "dns": [
         "127.0.0.1"
@@ -236,6 +248,15 @@
       "volumes": [
         {
           "type": "bind",
+          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "target": "/opt/stressfrei-synthetic",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
           "source": "@PROJECT@/.local/portal-state/db",
           "target": "/var/lib/mysql",
           "bind": {
@@ -255,9 +276,18 @@
     }
   },
   "networks": {
-    "runtime": {
+    "api": {
       "driver": "bridge",
       "internal": true,
+      "enable_ipv6": false
+    },
+    "db": {
+      "driver": "bridge",
+      "internal": true,
+      "enable_ipv6": false
+    },
+    "default": {
+      "driver": "bridge",
       "enable_ipv6": false
     }
   },

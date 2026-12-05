@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+test "$(cat /opt/stressfrei-synthetic)" = "@CANDIDATE@"
 test -f /var/www/html/config.php
 test -d /var/www/html/data
 # Only private application state is writable.

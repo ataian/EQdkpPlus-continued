@@ -17,22 +17,23 @@ import time
 from pathlib import Path
 
 from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
-from restore import ARCHIVE_HASH, DATABASE, Rejected, require
-from synthetic import make
+from restore import DATABASE, Rejected, require
+from smoke import verify_article
+from synthetic import PAGE_MARKER, make
 
 INSTALL = Path(__file__).resolve().parents[2]
 PROJECT = INSTALL.parent
 CHECKOUT = PROJECT / "src/portal"
 PRIVATE = PROJECT / ".local/portal-state"
 CACHE = PROJECT / ".local/dev-cache/stressfrei-phase1"
-SYNTHETIC_PROOF = CACHE.with_name("stressfrei-phase1-synthetic-verified")
 CANDIDATE = "@CANDIDATE@"
 MODEL = "@MODEL_ID@"
 PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
-ARCHIVE = PROJECT / "database/stressfreisql6_2026-12-04_150830.sql.gz"
 READY = PRIVATE / "web/.phase1-ready"
+NETWORKS = {"portal": {"default", "api", "db"}, "db": {"db"}, "tools": {"api"}}
+INTERNAL = {"default": False, "api": True, "db": True}
 
 
 def run(argv, *, data=None, timeout=60, expected=0):
@@ -63,10 +64,7 @@ def write(path, text, mode=0o600):
 
 
 def prepare(mode):
-    require(mode in {"real", "synthetic"}, "unsupported state scope")
-    if mode == "real":
-        require(SYNTHETIC_PROOF.is_file() and SYNTHETIC_PROOF.read_text().strip() == CANDIDATE,
-                "synthetic isolation and teardown evidence required")
+    require(mode == "synthetic", "v7 only permits a synthetic fixture")
     require(not PRIVATE.exists() and not CACHE.exists(), "an owned state directory already exists")
     # These directories are private even when individual files need a mapped container reader.
     PRIVATE.mkdir(mode=0o700)
@@ -101,6 +99,7 @@ def prepare(mode):
     template = (INSTALL / "helpers/instance.php.in").read_text()
     write(web / "config.php", template.replace("@FRESH_KEY@", secrets.token_hex(16)), 0o444)
     write(CACHE / "mode", mode + "\n")
+    write(PRIVATE / "synthetic-runtime", CANDIDATE + "\n", 0o444)
     print("Private target prepared")
 
 
@@ -110,17 +109,60 @@ def require_owned():
         require(path.resolve() == path and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
                 "private state ownership changed")
     require((PRIVATE / "owner").read_text() == CANDIDATE + "\n" + MODEL + "\n", "wrong owned state")
+    marker = PRIVATE / "synthetic-runtime"
+    require(marker.resolve() == marker and marker.is_file() and marker.read_text() == CANDIDATE + "\n"
+            and (CACHE / "mode").read_text() == "synthetic\n"
+            and not (CACHE / "archive-opened").exists(), "expected this candidate's synthetic state")
+
+
+def verify_resolved_networks(model):
+    networks = model["networks"]
+    services = model["services"]
+    require(set(services) == set(NETWORKS) and set(networks) == set(INTERNAL)
+            and not model.get("volumes"), "unexpected resolved model")
+    for key, internal in INTERNAL.items():
+        network = networks[key]
+        require(network["name"] == f"{MODEL}_{key}" and network.get("driver") == "bridge"
+                and network.get("internal", False) is internal and not network.get("external")
+                and not network.get("enable_ipv6"), "unexpected resolved network")
+    for name, service in services.items():
+        require(set(service["networks"]) == NETWORKS[name]
+                and service.get("pull_policy") == "never"
+                and service.get("dns") == ["127.0.0.1"] and service.get("read_only") is True
+                and not any(service.get(key) for key in ("privileged", "cap_add", "network_mode", "pid", "build")),
+                "invalid runtime network or image policy")
+        ports = service.get("ports", [])
+        if name == "portal":
+            require(len(ports) == 1 and ports[0].get("host_ip") == "127.0.0.1"
+                    and str(ports[0].get("published")) == "18083" and ports[0].get("target") == 80
+                    and ports[0].get("protocol") == "tcp" and ports[0].get("mode") == "ingress",
+                    "unexpected resolved Portal port")
+        else:
+            require(not ports, "unexpected DB or tools port")
+
+
+def report_live_ports(name, item):
+    requested = item["HostConfig"].get("PortBindings")
+    effective = item["NetworkSettings"].get("Ports")
+    print(f"{name} HostConfig.PortBindings={json.dumps(requested, sort_keys=True)} "
+          f"NetworkSettings.Ports={json.dumps(effective, sort_keys=True)}", flush=True)
+    return requested or {}, {port: targets for port, targets in (effective or {}).items() if targets}
 
 
 def verify_live_ports(name, item):
     expected = {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18083"}]} if name == "portal" else {}
-    host = item["HostConfig"]
-    require(not host.get("PublishAllPorts") and (host.get("PortBindings") or {}) == expected,
+    requested, effective = report_live_ports(name, item)
+    require(not item["HostConfig"].get("PublishAllPorts") and requested == expected,
             "unexpected requested listener binding")
-    ports = {key: value for key, value in (item["NetworkSettings"]["Ports"] or {}).items() if value}
     if expected:
-        require(ports, "Portal loopback publication requested; effective TCP mapping absent")
-    require(ports == expected, "unexpected live listener binding")
+        require(effective, "Portal loopback publication requested; effective TCP mapping absent")
+    require(effective == expected, "unexpected live listener binding")
+
+
+def verify_host_listener():
+    rows = run(["ss", "-H", "-ltn", "sport = :18083"], timeout=5).decode().splitlines()
+    require(rows and all(row.split()[3:4] == ["127.0.0.1:18083"] for row in rows),
+            "expected only a host loopback listener on TCP 18083")
 
 
 class Bound:
@@ -166,14 +208,7 @@ class Bound:
 
     def inspect_model(self):
         model = json.loads(self.dc("config", "--format", "json"))
-        require(set(model["services"]) == {"portal", "db", "tools"}
-                and set(model["networks"]) == {"runtime"} and not model.get("volumes"),
-                "unexpected resolved model")
-        require(model["networks"]["runtime"].get("internal") is True
-                and all(set(x["networks"]) == {"runtime"} and x.get("pull_policy") == "never"
-                        and x.get("dns") == ["127.0.0.1"] and x.get("read_only") is True
-                        and not any(x.get(key) for key in ("privileged", "cap_add", "network_mode", "pid", "build"))
-                        for x in model["services"].values()), "invalid runtime network or image policy")
+        verify_resolved_networks(model)
         portal, db, tools = (model["services"][name] for name in ("portal", "db", "tools"))
         require(portal["image"] == tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
@@ -194,13 +229,19 @@ class Bound:
     def readback(self):
         model = self.inspect_model()
         resources = self.resources()
+        for name, item in resources.items():
+            verify_live_ports(name, item)
+        if "portal" not in resources:
+            print("Portal container absent; requested and effective port bindings unavailable", flush=True)
         require(set(resources) == {"portal", "db"}, "expected portal and db")
-        network = model["networks"]["runtime"]["name"]
-        network_info, = json.loads(self.docker("network", "inspect", network))
-        require(network_info["Internal"] and network_info["Driver"] == "bridge"
-                and network_info["Labels"].get("com.docker.compose.project") == MODEL
-                and set(network_info["Containers"]) == {i["Id"] for i in resources.values()},
-                "unexpected runtime network membership")
+        networks = {key: layout["name"] for key, layout in model["networks"].items()}
+        for key, internal in INTERNAL.items():
+            network_info, = json.loads(self.docker("network", "inspect", networks[key]))
+            members = {item["Id"] for name, item in resources.items() if key in NETWORKS[name]}
+            require(network_info["Internal"] is internal and network_info["Driver"] == "bridge"
+                    and network_info["Labels"].get("com.docker.compose.project") == MODEL
+                    and set(network_info["Containers"]) == members,
+                    "unexpected live network membership")
         for name, item in resources.items():
             service = model["services"][name]
             host = item["HostConfig"]
@@ -208,7 +249,7 @@ class Bound:
                     and not host.get("CapAdd") and not host.get("PidMode") and host.get("IpcMode") != "host"
                     and host.get("Dns") == ["127.0.0.1"] and host["LogConfig"]["Type"] == "none"
                     and "no-new-privileges:true" in host.get("SecurityOpt", [])
-                    and set(item["NetworkSettings"]["Networks"]) == {network},
+                    and set(item["NetworkSettings"]["Networks"]) == {networks[key] for key in NETWORKS[name]},
                     "unexpected live process or isolation settings")
             expected = {bind["target"]: (bind["source"], not bind.get("read_only", False))
                         for bind in service["volumes"]}
@@ -224,7 +265,6 @@ class Bound:
             print(f"{name} image {image['Id']}")
             for digest in image.get("RepoDigests") or ():
                 print(f"{name} registry digest {digest}")
-            verify_live_ports(name, item)
         require(resources["db"]["State"]["Health"]["Status"] == "healthy", "database readiness failed")
         deadline = time.monotonic() + 20
         while True:
@@ -252,6 +292,7 @@ def boundary():
                     "unexpected protected response")
         finally:
             connection.close()
+    verify_host_listener()
     interfaces = json.loads(run(["ip", "-j", "-4", "address", "show"]))
     nonloopback = [address["local"] for interface in interfaces if interface["ifname"] != "lo"
                    for address in interface["addr_info"] if address["scope"] != "host"]
@@ -351,7 +392,7 @@ def isolation(bound):
         require(json.loads(bound.docker(*canary_client, "counts", address)) == baseline,
                 "synthetic canary observed a connection or DNS probe")
         write(CACHE / "canary-complete", CANDIDATE)
-        print("Synthetic TCP and DNS controls verified")
+        print("Synthetic cross-network TCP and DNS controls verified")
     finally:
         probe_file.unlink(missing_ok=True)
         if canary:
@@ -429,12 +470,8 @@ def activate(bound):
 
 
 def source_path():
-    mode = (CACHE / "mode").read_text().strip()
-    if mode == "synthetic":
-        return PRIVATE / "synthetic.sql.gz"
-    require(mode == "real" and (CACHE / "isolation-approved").is_file(), "isolation checkpoint is required")
-    require(ARCHIVE.parent.resolve() == PROJECT / "database", "archive source directory changed")
-    return ARCHIVE
+    require((CACHE / "mode").read_text().strip() == "synthetic", "v7 only permits a synthetic fixture")
+    return PRIVATE / "synthetic.sql.gz"
 
 
 def launch_restore(verb):
@@ -443,26 +480,24 @@ def launch_restore(verb):
         observed = os.fstat(stream.fileno())
         require(stat.S_ISREG(observed.st_mode) and stat.S_IMODE(observed.st_mode) == 0o600,
                 "archive file type or mode changed")
-        if source == ARCHIVE and not (CACHE / "archive-opened").exists():
-            write(CACHE / "archive-opened", CANDIDATE)
         result = subprocess.run([INSTALL / "dev.sh", verb], cwd=CHECKOUT, stdin=stream, timeout=260)
     require(result.returncode == 0, "launcher restore gate failed")
 
 
 def observe_smoke(bound):
     require(READY.is_file() and (CACHE / "safe-settings-complete").is_file(), "portal is not released")
+    require((CACHE / "synthetic-case").read_text().strip() == "page", "expected the synthetic page fixture")
+    bound.readback()
     safe_state(bound)
     probe = "SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) FROM eqdkp10_cronjobs ORDER BY id;"
     before = bound.sql(probe)
     require(before, "cron readback is empty")
-    result = subprocess.run([INSTALL / "dev.sh", "test"], cwd=CHECKOUT, timeout=40)
-    require(result.returncode == 0, "launcher smoke gate failed")
+    verify_article("127.0.0.1", 18083, "1", PAGE_MARKER)
     require(bound.sql(probe) == before, "cron execution state changed")
-    if (CACHE / "mode").read_text().strip() == "synthetic":
-        require(bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE next_run=1 AND last_run=0;") ==
-                bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs;"), "synthetic due job changed")
+    require(bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE next_run=1 AND last_run=0;") ==
+            bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs;"), "synthetic due job changed")
     safe_state(bound)
-    print("Cron state unchanged across the normal GET")
+    print("Fixture-backed Portal page verified over host loopback; cron state unchanged")
 
 
 def observe_failed_import(bound):
@@ -526,12 +561,6 @@ def teardown(bound):
     require(not any(item["State"]["Running"] for item in bound.resources().values()), "stop owned services first")
     require_no_listener()
     verify_private_mounts()
-    if (CACHE / "archive-opened").is_file():
-        with os.fdopen(os.open(ARCHIVE, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive_stream:
-            digest = hashlib.sha256()
-            for chunk in iter(lambda: archive_stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        require(digest.hexdigest() == ARCHIVE_HASH, "original archive checksum changed")
     clear_mapped_data(bound, PRIVATE / "db", "/var/lib/mysql", DB_IMAGE)
     data = PRIVATE / "web/data"
     if data.exists() or data.is_symlink():
@@ -569,13 +598,17 @@ def main(action, operands):
         mode, = operands
         prepare(mode)
         return
-    if action == "confirm-synthetic":
-        require(not operands and not PRIVATE.exists() and not CACHE.exists(), "synthetic teardown is required")
-        write(SYNTHETIC_PROOF, CANDIDATE + "\n")
-        return
     if action == "binding-negative":
         require(not operands, "unexpected operator arguments")
         binding_negative()
+        return
+    if action == "tools-only":
+        require(not operands, "unexpected operator arguments")
+        require(not any(path.exists() or path.is_symlink() for path in (PRIVATE, CACHE)),
+                "unexpected Portal state in the portless tools usage")
+        require(not Bound().resources(), "unexpected Portal project containers in the portless tools usage")
+        require_no_listener()
+        print("Portless tools usage verified: no Portal or DB containers, listener or test state")
         return
     if action == "e1-images":
         require(not operands, "unexpected operator arguments")
@@ -599,7 +632,12 @@ def main(action, operands):
     elif action == "synthetic-start-readback":
         require((CACHE / "mode").read_text() == "synthetic\n" and not READY.exists()
                 and not (CACHE / "archive-opened").exists(), "startup readback requires closed synthetic state")
-        db = bound.resources().get("db")
+        resources = bound.resources()
+        for name, item in resources.items():
+            report_live_ports(name, item)
+        if "portal" not in resources:
+            print("Portal container absent; requested and effective port bindings unavailable", flush=True)
+        db = resources.get("db")
         require(db is not None, "no owned DB container for startup readback")
         state = db["State"]
         health = state.get("Health", {}).get("Status", "none")

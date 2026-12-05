@@ -87,9 +87,8 @@ def select_article():
     raise Rejected("no bounded article marker available")
 
 
-def smoke():
-    article, marker = select_article()
-    connection = http.client.HTTPConnection("portal", 80, timeout=5)
+def verify_article(host, port, article, marker):
+    connection = http.client.HTTPConnection(host, port, timeout=5)
     try:
         # Keep the application origin identical to the only published endpoint.
         connection.request("GET", "/index.php?a=" + article, headers={
@@ -108,6 +107,11 @@ def smoke():
                         body, marker), "expected article response did not match")
     finally:
         connection.close()
+
+
+def smoke():
+    article, marker = select_article()
+    verify_article("portal", 80, article, marker)
     print("Portal principal and record-backed page verified")
 
 
