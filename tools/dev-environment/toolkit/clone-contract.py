@@ -99,5 +99,14 @@ with TemporaryDirectory() as directory:
         ["php", "-c", assets / "helpers/portal.ini", assets / "toolkit/logger-contract.php"],
         cwd=directory, stderr=subprocess.DEVNULL, check=True,
     )
+with TemporaryDirectory() as directory:
+    fixture = Path(directory)
+    (fixture / "admin").mkdir()
+    (fixture / "includes").mkdir()
+    (fixture / "includes/common.php").write_text("<?php bootstrapItemsFixture();\n")
+    subprocess.run(
+        ["php", assets / "toolkit/raidlog-items-contract.php"],
+        cwd=fixture / "admin", stderr=subprocess.DEVNULL, check=True,
+    )
 runpy.run_path(str(assets / "toolkit/retained-release-contract.py"))
 runpy.run_path(str(assets / "toolkit/clone-lifecycle-contract.py"))
