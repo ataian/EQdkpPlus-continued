@@ -67,6 +67,10 @@ def operator(assets):
     helper = assets / "helpers/stressfrei"
     sys.path.insert(0, str(helper))
     ops = runpy.run_path(str(helper / "portal_ops.py"))
+    settings = ops["settings"]()
+    assert settings.get("notifications_last_cleanup") == settings["session_last_cleanup"] == "2147483647", (
+        "synthetic article rendering would run notification cleanup"
+    )
     compose = json.loads((assets / "compose.yaml").read_text())
     for key, network in compose["networks"].items():
         network["name"] = f'{ops["MODEL"]}_{key}'

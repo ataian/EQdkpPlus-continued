@@ -420,7 +420,8 @@ def settings():
         "server_path": "/", "debug": "0", "auth_method": "db", "cmsbridge_active": "0",
         "lib_email_method": "mail", "lib_email_sendmail_path": "/bin/false",
         "sp_facebook_share": "0", "sp_twitter_share": "0", "sp_whatsapp_share": "0",
-        "sp_facebook_like": "0", "sp_opengraph_tags": "0", "session_last_cleanup": "2147483647",
+        "sp_facebook_like": "0", "sp_opengraph_tags": "0",
+        "session_last_cleanup": "2147483647", "notifications_last_cleanup": "2147483647",
         "data_folder": DATA_FOLDER, "cookie_name": "stressfrei_phase1",
     }
 
