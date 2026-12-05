@@ -40,18 +40,26 @@ python3 -B -E "$ops" smoke
 )
 ```
 
-The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. The restore verbs stream only the verified snapshot to the approved empty database. Restore tools mount only the importer credential and restore checkpoint directory alongside their read-only code and helpers. Comparison checks the table set and exact counts before activation. The archive cleanup predicates are checked with SELECT counts. Activation disables cron and removes all visibility groups from the built-in WoW Progress and Latest Forum Posts widgets. It verifies those settings before opening Portal. The forum dependency stays excluded. Leave failed or interrupted restores closed and inspect the owned state before any recovery. An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Reopen verifies the same DB identity and safe configuration before making Portal available.
+The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. The restore verbs stream only the verified snapshot to the approved empty database. Restore tools mount the importer credential and writable restore checkpoints, including their server approval stamp, alongside read-only code and helpers. The owner-side DB identity record is outside those mounts. The operator records the DB container ID and schema directory identity during `arm` and checks them across restore and before activation. Comparison checks the table set and exact counts before activation. The archive cleanup predicates are checked with SELECT counts. Activation disables cron and removes all visibility groups from the built-in WoW Progress and Latest Forum Posts widgets. It verifies those settings before opening Portal. The forum dependency stays excluded.
+
+An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Direct `dev.sh start` also closes application readiness before Compose can change services. `reopen` checks the DB against the original owner-side identity record and verifies safe configuration before serving traffic. Restart does not run restore or replace the identity record. Leave readiness closed and inspect the owned state after a missing or changed identity, or a failed or interrupted restore.
 
 Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped lifecycle results against the exact candidate. Keep isolated portless and recorded fixture evidence distinct from a live restore. The normal start binds a fixed port. While a retained clone owns it, only run separately staged checks whose binding, mounts, and resources are isolated from that clone. A staged preflight verifies model configuration without starting services.
 
 ## Retained release for the logging correction
 
-This procedure applies to the logging-only release from `f85beacecbbd1cddf30cc926c7321069dc053f64` and its rollback. The procedure does not adopt a release that changes the runtime model. Use the clean exact checkout and owner session on the existing binding. Stage the candidate and original renders and toolkits under an owner-only bundle directly in `@PROJECT@/.local`. Follow [Installation](#installation) through `publication.py capture`, then retain the bundle and approved engine binding for both directions. The operation checks the exact target source projection before closing Portal. A missing or drifted projection stops the operation before interruption.
+This procedure applies to the logging-only release from `f85beacecbbd1cddf30cc926c7321069dc053f64` to `76f5ded1858c1a999e785b058eaa0c1919e4267b` and its rollback. It requires the same installed runtime model. Run the transition script from this procedure's clean checkout in the owner session on the existing binding. Stage both exact historical renders and toolkits using each revision's committed staging scripts, with the old assets in `rollback-render` and `rollback-toolkit`, the target assets in `render` and `toolkit`, and the owner-only bundle directly in `@PROJECT@/.local`. The dedicated capture validates the original installation, both historical renders and their common pinned toolkit. Use the captured bundle and approved engine binding for both directions.
+
+```sh
+transition=@CHECKOUT@/tools/dev-environment/toolkit/retained_release.py
+python3 -B -E "$transition" capture "$bundle" "$binding"
+```
+
+Reuse a verified capture for this pair if the bundle already has one. Before the window, confirm the owned exact source projections for both target revisions are already present from their documented setup. Each transition verifies its target projection before closing Portal. If a projection is absent or has drifted, stop and handle it separately before scheduling the release.
 
 Shaw schedules the window and coordinates exclusive use of the clone. Budget five minutes for Portal and readiness interruption and five additional minutes for rollback. These are estimates. MariaDB stays running. Wait for authorization to use the live clone before running the transition.
 
 ```sh
-transition=@CHECKOUT@/tools/dev-environment/toolkit/retained_release.py
 ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
 python3 -B -E "$transition" apply "$bundle" "$binding"
 python3 -B -E "$ops" smoke

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import publication
 from stage import digest, manifest, read_regular
 
-PRIOR = "f85beacecbbd1cddf30cc926c7321069dc053f64"
 CHECKPOINTS = ("isolation-approved", "canary-complete", "restore-attempted", "import-complete",
                "comparison-complete", "archive-counts-complete", "retained-db", "attendance-before.json")
 RENDER_STAMPS = {"compose.yaml", "helpers/portal.sh", "helpers/stressfrei/portal_ops.py"}
@@ -113,11 +112,6 @@ def close_portal(ops, bound):
     print("Portal closed for the retained release")
 
 
-def verify_projection(ops, bound, revision):
-    source = bound.check_source(ops.PROJECT, ops.CHECKOUT, revision=revision, prepare=False)
-    require(source.is_dir(), "exact source projection is absent")
-
-
 def reopen_portal(release, revision, recorded):
     ops, bound = release.operator(revision)
     require(retained_snapshot(ops, bound, release.old) == recorded, "retained state changed while Portal was closed")
@@ -143,6 +137,7 @@ def reopen_portal(release, revision, recorded):
 def apply(release):
     require(not os.path.lexists(release.journal), "this bundle already recorded a transition")
     require(release.installed() == release.old, "application requires the original installation")
+    release.verify_projection(release.new)
     ops, bound = release.operator(release.old)
     ops.require_owned()
     check_markers(ops, release.old)
@@ -151,7 +146,6 @@ def apply(release):
             "original running Portal revision differs")
     ops.safe_state(bound)
     recorded = retained_snapshot(ops, bound, release.old)
-    verify_projection(ops, bound, release.new)
     publication.write_json(release.journal, {"candidate": release.new, "state": recorded})
     close_portal(ops, bound)
     release.install(release.new)
@@ -163,6 +157,7 @@ def rollback(release):
     journal = json.loads(release.journal.read_text())
     require(journal["candidate"] == release.new, "recovery record is for a different candidate")
     revision = release.installed()
+    release.verify_projection(release.old)
     ops, bound = release.operator(revision)
     recorded = journal["state"]
     require(retained_snapshot(ops, bound, release.old) == recorded, "retained state changed before rollback")
@@ -173,7 +168,6 @@ def rollback(release):
     portal = bound.resources().get("portal")
     require(portal is None or portal["Config"]["Labels"].get(PORTAL_LABEL) in {release.old, release.new},
             "running Portal revision is outside the rollback scope")
-    verify_projection(ops, bound, release.old)
     close_portal(ops, bound)
     if revision != release.old:
         release.install(release.old)
@@ -205,24 +199,39 @@ class Release:
         self.project = project
         self.bundle = bundle
         self.binding = binding
-        self.old = PRIOR
+        self.old = publication.LOGGING_PRIOR
+        self.new = publication.LOGGING_TARGET
         self.journal = bundle / "retained-release.json"
-        self.new = subprocess.check_output(
-            ["git", "-C", project / "src/portal", "rev-parse", "--verify", "HEAD^{commit}"], text=True
-        ).strip()
         private_directory(bundle)
         require(bundle.parent == project / ".local", "use a private bundle directly under the project local directory")
         require(stat.S_IMODE(owned_file(binding).st_mode) == 0o600, "use the private approved engine binding")
-        record = bundle / "before"
-        private_directory(record)
         self.digests = [manifest(bundle / name) for name in ("render", "toolkit", "rollback-render", "rollback-toolkit")]
         verify_release_scope(bundle, self.old, self.new)
+
+    def verify_publication(self, verb):
+        config, _ = read_regular(self.project / "dev/dev.json")
+        binding, _ = read_regular(self.binding)
+        require(json.loads(config)["engine"] == json.loads(binding), "approved engine binding differs")
+        publication.main(verb, self.project, self.new, self.bundle, *self.digests, historical_logging=True)
+
+    def verify_approvals(self):
+        record = self.bundle / "before"
+        private_directory(record)
         for name in ("approved-before.json", "rollback-before.json"):
-            require(set(json.loads((record / name).read_text())) == {"files"}, "expected file-only publication approval")
+            require(set(json.loads(read_regular(record / name)[0])) == {"files"}, "expected file-only publication approval")
 
     def verify_install(self, revision):
         verb = "readback" if revision == self.new else "rollback-readback"
-        publication.main(verb, self.project, self.new, self.bundle, *self.digests)
+        self.verify_publication(verb)
+
+    def verify_projection(self, revision):
+        runner = runpy.run_path(str(self.project / "dev/helpers/dev-runner.py"))
+        try:
+            source = runner["stressfrei_source"](self.project, self.project / "src/portal",
+                                                revision=revision, prepare=False)
+        except (runner["Invalid"], OSError, subprocess.SubprocessError) as error:
+            raise GateError("exact source projection did not verify") from error
+        require(source.is_dir(), "exact source projection is absent")
 
     def installed(self):
         guide = self.project / "dev/AGENTS.md"
@@ -271,16 +280,20 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         verb, bundle, binding = sys.argv[1:]
-        require(verb in {"apply", "rollback"}, "expected apply or rollback")
+        require(verb in {"capture", "apply", "rollback"}, "expected capture, apply or rollback")
         project = Path(__file__).resolve().parents[5]
         release = Release(project, Path(bundle), Path(binding))
-        cache = project / ".local/dev-cache/stressfrei-phase1"
-        private_directory(cache)
-        lock = cache / "lock"
-        owned_file(lock)
-        with lock.open("r") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            (apply if verb == "apply" else rollback)(release)
+        if verb == "capture":
+            release.verify_publication("capture")
+        else:
+            release.verify_approvals()
+            cache = project / ".local/dev-cache/stressfrei-phase1"
+            private_directory(cache)
+            lock = cache / "lock"
+            owned_file(lock)
+            with lock.open("r") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                (apply if verb == "apply" else rollback)(release)
     except GateError as error:
         sys.exit(f"Retained release stopped: {error}")
     except (OSError, ValueError, AssertionError, KeyError, subprocess.SubprocessError) as error:

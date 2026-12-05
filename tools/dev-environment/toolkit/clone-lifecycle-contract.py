@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import portal_ops
 from restore import Rejected
@@ -24,6 +24,76 @@ def rejects(operation, reason):
         assert str(error) == reason
     else:
         raise AssertionError(reason)
+
+
+runner = runpy.run_path("/opt/project-dev/dev-runner.py")
+start = runner["start_stressfrei"]
+revision = portal_ops.CANDIDATE
+with TemporaryDirectory() as directory:
+    project = Path(directory)
+    state = project / ".local/portal-state"
+    state.mkdir(mode=0o700, parents=True)
+    web = state / "web"
+    web.mkdir()
+    ready = web / ".phase1-ready"
+    (state / "owner").write_text(f"{revision}\nsynthetic\n")
+    (state / "synthetic-runtime").write_text(f"{revision}\n")
+    cache = project / "cache"
+    cache.mkdir()
+    restore_state = state / "restore"
+    restore_state.mkdir()
+    (cache / "safe-settings-complete").write_text(revision)
+    (cache / "canary-complete").write_text(revision)
+    model = {"services": {"portal": {
+        "labels": {"org.stressfrei.candidate": revision},
+        "volumes": [{"target": "/var/www/html", "source": str(web), "type": "bind", "read_only": True}],
+    }}}
+    old_id = "a" * 64
+    db = {"Id": old_id, "State": {"Running": True, "Health": {"Status": "healthy"}}}
+    bound = Mock(resources=Mock(return_value={"db": db}), docker=Mock(return_value=b"12:34"),
+                 sql=Mock(return_value=[old_id[:12]]))
+    safe = Mock()
+    with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore_state, READY=ready, safe_state=safe,
+                        launch_restore=Mock(side_effect=AssertionError("restart invoked restore"))):
+        portal_ops.arm(bound)
+        checkpoint = (cache / "retained-db").read_bytes()
+
+        def compose_up(*args, **kwargs):
+            assert not ready.exists(), "stale readiness survived until Compose up"
+            try:
+                with runner["stressfrei_lifecycle"](project):
+                    raise AssertionError("parallel readiness operation acquired the startup lock")
+            except BlockingIOError:
+                pass
+            return 0
+
+        def start_portal():
+            with patch.object(start.__globals__["subprocess"], "call", side_effect=compose_up):
+                assert start(project, "synthetic", project / revision, model, ["recorded", "up"], {}) == 0
+            assert not ready.exists()
+
+        ready.write_text(revision)
+        start_portal()
+        db["Id"] = "b" * 64
+        rejects(lambda: portal_ops.reopen(bound), "verified database identity differs")
+        db["Id"] = old_id
+        bound.docker.return_value = b"12:35"
+        rejects(lambda: portal_ops.reopen(bound), "verified database identity differs")
+        safe.assert_not_called()
+        assert not ready.exists()
+        bound.docker.return_value = b"12:34"
+        portal_ops.reopen(bound)
+        assert ready.read_text() == revision
+        db["State"]["Running"] = False
+        portal_ops.operate("stop", bound)
+        assert not ready.exists()
+        start_portal()
+        db["State"]["Running"] = True
+        portal_ops.reopen(bound)
+        assert ready.read_text() == revision and (cache / "retained-db").read_bytes() == checkpoint
+        assert (restore_state / "isolation-approved").read_text() == old_id[:12]
+        assert not (restore_state / "restore-attempted").exists()
+print("Recorded startup closed stale readiness. Healthy replacement and schema drift stayed closed. Same DB reopened without restore.")
 
 
 with sqlite3.connect(":memory:") as db:

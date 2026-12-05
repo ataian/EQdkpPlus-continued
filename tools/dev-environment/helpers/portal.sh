@@ -1,9 +1,7 @@
 #!/bin/sh
 set -eu
 test "$(cat /opt/stressfrei-synthetic)" = "@CANDIDATE@"
-if [ -e /var/www/html/.phase1-ready ] || [ -L /var/www/html/.phase1-ready ]; then
-    test "$(cat /var/www/html/.phase1-ready)" = "@CANDIDATE@"
-fi
+test ! -e /var/www/html/.phase1-ready && test ! -L /var/www/html/.phase1-ready || exit 1
 test -f /var/www/html/config.php
 test -d /var/www/html/data
 # Only private application state is writable.

@@ -205,6 +205,7 @@ class Bound:
         self.source = runner["stressfrei_source_path"](PROJECT, CANDIDATE)
         self.check_source = runner["stressfrei_source"]
         self.validate_source_mounts = runner["validate_stressfrei_source"]
+        self.lifecycle = runner["stressfrei_lifecycle"]
         self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0",
                                                "DEV_STRESSFREI_SOURCE": str(self.source)}
         require(self.engine.rootless, "expected the approved rootless binding")
@@ -505,11 +506,43 @@ def verify_hidden_widgets(bound):
     ) == ["0"], "an externally backed widget is visible")
 
 
+def database_identity(bound):
+    db = bound.resources().get("db", {})
+    state = db.get("State", {})
+    identity = db.get("Id", "")
+    require(state.get("Running") and state.get("Health", {}).get("Status") == "healthy"
+            and re.fullmatch(r"[a-f0-9]{64}", identity), "owned database identity is unavailable")
+    inode = bound.docker("exec", identity, "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).decode().strip()
+    require(re.fullmatch(r"[0-9]+:[0-9]+", inode), "database state identity is unavailable")
+    return f"{identity}\n{inode}"
+
+
+def verify_database(bound):
+    checkpoint = CACHE / "retained-db"
+    info = checkpoint.lstat()
+    require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600
+            and checkpoint.read_text() == database_identity(bound), "verified database identity differs")
+
+
+def arm(bound):
+    bound.readback()
+    require((CACHE / "canary-complete").read_text() == CANDIDATE and not os.path.lexists(READY)
+            and not os.path.lexists(RESTORE / "isolation-approved"), "closed unarmed state with canary evidence is required")
+    identity = database_identity(bound)
+    hostname, = bound.sql("SELECT @@hostname;")
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and database_identity(bound) == identity, "invalid DB identity")
+    write(CACHE / "retained-db", identity)
+    write(RESTORE / "isolation-approved", hostname)
+    print("Operator isolation checkpoint recorded")
+
+
 def activate(bound):
     require((RESTORE / "comparison-complete").is_file()
             and (CACHE / "archive-counts-complete").read_text() == CANDIDATE
-            and not READY.exists(), "restore comparison is required")
+            and not os.path.lexists(READY), "restore comparison is required")
     bound.readback()
+    verify_database(bound)
     require(bound.sql("SELECT @@hostname;") == [(RESTORE / "isolation-approved").read_text()],
             "approved restore server changed")
     require(bound.sql("SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
@@ -534,9 +567,20 @@ def activate(bound):
         "GRANT DROP ON portaldev.eqdkp10_raidlogimport_cache TO 'portal_app'@'%';"
     )
     safe_state(bound)
+    verify_database(bound)
     write(CACHE / "safe-settings-complete", CANDIDATE)
     write(READY, CANDIDATE, 0o444)
     print("Safe portal configuration verified")
+
+
+def reopen(bound):
+    require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
+            "closed state with verified safe configuration is required")
+    bound.readback()
+    verify_database(bound)
+    safe_state(bound)
+    verify_database(bound)
+    write(READY, CANDIDATE, 0o444)
 
 
 def launch_restore(verb):
@@ -793,13 +837,19 @@ def main(action, operands):
         return
     require_owned()
     require(not operands, "unexpected operator arguments")
-    if action in {"restore", "verify-restore"}:
-        launch_restore(action)
-        return
     if action == "raid-export":
         verified_raid_export()
         return
     bound = Bound()
+    if action in {"arm", "restore", "verify-restore", "activate", "stop", "reopen", "teardown"}:
+        with bound.lifecycle(PROJECT):
+            require_owned()
+            operate(action, bound)
+    else:
+        operate(action, bound)
+
+
+def operate(action, bound):
     if action == "readback":
         bound.readback()
     elif action == "start-readback":
@@ -826,12 +876,11 @@ def main(action, operands):
     elif action == "isolation":
         isolation(bound)
     elif action == "arm":
-        bound.readback()
-        require((CACHE / "canary-complete").read_text() == CANDIDATE, "canary evidence is required")
-        hostname, = bound.sql("SELECT @@hostname;")
-        require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid DB identity")
-        write(RESTORE / "isolation-approved", hostname)
-        print("Operator isolation checkpoint recorded")
+        arm(bound)
+    elif action in {"restore", "verify-restore"}:
+        verify_database(bound)
+        launch_restore(action)
+        verify_database(bound)
     elif action == "activate":
         activate(bound)
     elif action == "smoke":
@@ -842,26 +891,12 @@ def main(action, operands):
         observe_attendance(bound, action)
     elif action == "stop":
         READY.unlink(missing_ok=True)
-        owned = bound.resources()
-        try:
-            if (CACHE / "safe-settings-complete").is_file() and owned.get("db", {}).get("State", {}).get("Running"):
-                identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
-                require(re.fullmatch(rb"[0-9]+:[0-9]+", identity), "database state identity is unavailable")
-                restart = CACHE / "retained-db"
-                restart.unlink(missing_ok=True)
-                write(restart, owned["db"]["Id"] + "\n" + identity.decode())
-        finally:
-            bound.dc("stop", "--timeout", "10", "portal", "db")
+        bound.resources()
+        bound.dc("stop", "--timeout", "10", "portal", "db")
         require(not any(item["State"]["Running"] for item in bound.resources().values()),
                 "an owned service is still running")
     elif action == "reopen":
-        require((CACHE / "safe-settings-complete").read_text() == CANDIDATE, "safe configuration is required")
-        bound.readback()
-        safe_state(bound)
-        identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
-        require((CACHE / "retained-db").read_text() == bound.resources()["db"]["Id"] + "\n" + identity.decode(),
-                "restart did not retain the same database")
-        write(READY, CANDIDATE, 0o444)
+        reopen(bound)
     elif action == "teardown":
         teardown(bound)
     else:

@@ -100,14 +100,15 @@ class Fixture:
     def inspect_model(self):
         return {"services": {"portal": {"labels": {PORTAL_LABEL: self.revision}}}}
 
-    def check_source(self, project, checkout, *, revision, prepare):
-        assert project == self.project and checkout == self.checkout and not prepare
+    def verify_projection(self, revision):
         if not self.candidate_projection:
             verify = runner["stressfrei_source"]
             # Only record Git's checkout identity. The real guard sees the missing projection.
-            with patch.dict(verify.__globals__, output=lambda *args, **kwargs: str(checkout)):
-                return verify(project, checkout, revision=revision, prepare=False)
-        return project / revision
+            with patch.dict(verify.__globals__, output=lambda *args, **kwargs: str(self.checkout)):
+                source = verify(self.project, self.checkout, revision=revision, prepare=False)
+        else:
+            source = self.project / revision
+        retained_release.require(source.is_dir(), "exact source projection is absent")
 
     def resources(self):
         return {
@@ -154,8 +155,11 @@ with TemporaryDirectory() as directory:
     fixture = Fixture(Path(directory), candidate_projection=False)
     rejected(apply, fixture, "exact source projection is absent")
     assert not fixture.journal.exists() and fixture.calls == []
+    fixture.journal.write_text(json.dumps({"candidate": fixture.new, "state": {}}))
+    rejected(rollback, fixture, "exact source projection is absent")
+    assert fixture.calls == []
     fixture.assert_released(fixture.old)
-    print("Absent candidate projection rejected before journaling, publication or Portal interruption")
+    print("Absent release and rollback projections rejected before publication or Portal interruption")
 
 
 with TemporaryDirectory() as directory:

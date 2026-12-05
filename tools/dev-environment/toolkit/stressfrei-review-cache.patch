@@ -49,14 +49,54 @@
 +        validate_tools(tools, env, mounts)
 +        require(not tools.get("secrets") and "portal-tools" not in services,
 +                "ordinary tools must be credential-free and cannot declare Portal restore tools")
-@@ -1011 +1020,2 @@
+@@ -781,0 +791,30 @@
++@contextmanager
++def stressfrei_lifecycle(project):
++    state = project / ".local/portal-state"
++    require(state.resolve() == state, "expected canonical Stressfrei Portal state")
++    lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
++    try:
++        info = os.fstat(lock)
++        require(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
++                "expected private Stressfrei Portal state")
++        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        yield lock
++    finally:
++        os.close(lock)
++
++
++def start_stressfrei(project, model_name, source, model, command, env):
++    with stressfrei_lifecycle(project) as lock:
++        verify_stressfrei_start(project, model_name, source, model)
++        web = project / ".local/portal-state/web"
++        roots = [mount for mount in model["services"]["portal"]["volumes"] if mount["target"] == "/var/www/html"]
++        require(web.is_dir() and web.resolve() == web and web.stat().st_uid == os.geteuid()
++                and len(roots) == 1 and roots[0].get("type") == "bind" and roots[0].get("source") == str(web)
++                and roots[0].get("read_only") is True
++                and roots[0].get("bind", {}).get("create_host_path", False) is False,
++                "expected the owned read-only Portal document root")
++        # A healthy DB can be a replacement. Only the operator can reopen readiness after readback.
++        (web / ".phase1-ready").unlink(missing_ok=True)
++        return exit_status(subprocess.call(command, env=env, pass_fds=(lock,)))
++
++
+@@ -1011 +1050,2 @@
 -    model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [])
 +    model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [],
 +                             stressfrei=source is not None)
-@@ -1013,0 +1024,6 @@
+@@ -1013,0 +1054,6 @@
 +        if verb in {"restore", "verify-restore"}:
 +            verify_stressfrei_start(target.parent, project, source, model)
 +            state = target.parent / ".local/portal-state/restore"
 +            require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
 +                    and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private restore checkpoints")
 +            engine.check_owners({PurePosixPath("/opt/portal-restore"): (state, False)})
+@@ -1022,0 +1069,2 @@
++        engine.verify()
++        command = compose + ["up", "-d", "--no-build", "--", *services]
+@@ -1024,3 +1072,2 @@
+-            verify_stressfrei_start(target.parent, project, source, model)
+-        engine.verify()
+-        return exit_status(subprocess.call(compose + ["up", "-d", "--no-build", "--", *services], env=env))
++            return start_stressfrei(target.parent, project, source, model, command, env)
++        return exit_status(subprocess.call(command, env=env))
