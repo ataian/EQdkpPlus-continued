@@ -28,6 +28,7 @@ V5_CANONICAL_RUNNER = "f3b6b0f5b81c14c51965f370bfd24511d7a439b30e9d5e97ae89aedb6
 V8_RUNNER = "746665d2b06ea543a8b95dfe63aa14d984c46fa271dc98fb720f291036b05c67"
 REVIEW1_RUNNER = "d86a2f61355fc82f5612f23f2bf9f673a8557fa3d04fa16ed73339fa06651f6d"
 REVIEW2_RUNNER = "8a8e75fef9470ae3d15e9b6b4e9a871ecd720fab0e31b576d0c831775560bd01"
+FUNCTIONAL_RUNNER = "edcb399f3de57dbf6349bf18076398f982bc57bd3133bdda12c8f17a966e0c64"
 ISOLATED_LAUNCHER = "700963a8e14517d31569a01dbbd1eb3bb861906e172a9ef0f6d8bcd4aef53e9f"
 
 
@@ -57,7 +58,7 @@ def manifest(root):
 
 
 def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_followup=False, v5_workload=False,
-                   v5_canonical=False, v8=False, review1=False, review2=False):
+                   v5_canonical=False, v8=False, review1=False, review2=False, functional=False):
     expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
     if v4:
         expected[RUNNER] = (V4_RUNNER, 0o644)
@@ -75,6 +76,8 @@ def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_fol
         expected[RUNNER] = (REVIEW1_RUNNER, 0o644)
     if review2:
         expected[RUNNER] = (REVIEW2_RUNNER, 0o644)
+    if functional:
+        expected[RUNNER] = (FUNCTIONAL_RUNNER, 0o644)
     if corrected and isolated:
         expected["scripts/dev.sh"] = (ISOLATED_LAUNCHER, 0o755)
     for name, (sha, mode) in expected.items():
@@ -95,11 +98,12 @@ def stage(source, destination):
     verify_toolkit(destination, corrected=False)
     for name in ("buildx-context.patch", "buildx-v4.patch", "buildx-v5.patch", "buildx-v5-followup.patch",
                  "buildx-v5-workload-evidence.patch", "buildx-v5-canonical-tag.patch", "stressfrei-v8-tools.patch",
-                 "python-helpers.patch", "stressfrei-review1-source.patch", "stressfrei-review2-source.patch"):
+                 "python-helpers.patch", "stressfrei-review1-source.patch", "stressfrei-review2-source.patch",
+                 "stressfrei-functional-start.patch"):
         patch = Path(__file__).with_name(name).resolve()
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
                        cwd=destination, check=True, stdout=subprocess.DEVNULL)
-    verify_toolkit(destination, corrected=True, review2=True)
+    verify_toolkit(destination, corrected=True, functional=True)
     require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
             == set(PINNED), "unexpected staged toolkit file")
     print(f"Toolkit {PIN} corrected manifest SHA-256 {manifest(destination)}")

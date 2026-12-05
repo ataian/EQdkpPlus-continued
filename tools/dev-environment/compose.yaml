@@ -118,6 +118,9 @@
     },
     "portal": {
       "image": "@PORTAL_IMAGE@",
+      "labels": {
+        "org.stressfrei.candidate": "@CANDIDATE@"
+      },
       "command": [
         "/bin/sh",
         "/opt/project-dev/portal.sh"
@@ -218,30 +221,12 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/web/data/@DATA_FOLDER@/tmp",
-          "target": "/var/www/html/data/@DATA_FOLDER@/tmp",
-          "bind": {
-            "create_host_path": false
-          },
-          "read_only": true
-        },
-        {
-          "type": "bind",
           "source": "@PROJECT@/dev/helpers/portal.ini",
           "target": "/usr/local/etc/php/conf.d/zz-phase1.ini",
           "read_only": true,
           "bind": {
             "create_host_path": false
           }
-        },
-        {
-          "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/web/data/@DATA_FOLDER@/eqdkp/templates",
-          "target": "/var/www/html/data/@DATA_FOLDER@/eqdkp/templates",
-          "bind": {
-            "create_host_path": false
-          },
-          "read_only": true
         }
       ]
     },

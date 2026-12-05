@@ -13,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 
 def page_import(assets, checkout):
@@ -40,9 +41,32 @@ def page_import(assets, checkout):
     raid_members, = [statement for statement in restore["statements"](verified)
                      if statement.startswith(b"CREATE TABLE `eqdkp10_groups_raid_members`")]
     assert b"`member_id`" in raid_members and b"`user_id`" not in raid_members
+    compressed = gzip.compress(fixture["make"]("raid", checkout, ("test-one", "test-two")).encode(), mtime=0)
+    sql = BytesIO()
+    counts = restore["scan"](compressed, sql.write)
+    assert counts["eqdkp10_users"] == 2, "synthetic login accounts are missing"
+    assert counts["eqdkp10_members"] == 3 and counts["eqdkp10_raidlogimport_zone"] == 1
+    assert counts["eqdkp10_raids"] == counts["eqdkp10_raid_attendees"] == counts["eqdkp10_raidlogimport_cache"] == 0
+    assert b'class=&quot;system-article&quot; title=&quot;calendar&quot;' in sql.getvalue()
+    assert hashlib.md5(b"category6", usedforsecurity=False).hexdigest().encode() in sql.getvalue()
+    assert b"('special_members','a:0:{}')" in sql.getvalue(), "missing supported special-character list"
+    log = ElementTree.fromstring(fixture["raid_log"](1700000000))
+    assert tuple(p.text for p in log.findall("raiddata/members/member/name")) == fixture["MEMBERS"][:2]
 
 
 def model(assets):
+    apache = (assets / "helpers/apache.conf").read_text()
+    assert all(value not in apache for value in (
+        "REQUEST_METHOD", "QUERY_STRING", "unset Cookie", "form-action", "default-src", "DirectoryIndex disabled",
+    )), "Apache still overrides ordinary browser behavior"
+    assert ".phase1-ready !-f" in apache and "Require all denied" in apache
+    assert "repository" not in apache.partition("<DirectoryMatch")[2].partition("</DirectoryMatch>")[0], (
+        "Apache replaces the Portal's extension staging denial"
+    )
+    repository = apache.partition('<Directory /var/www/html/data/@DATA_FOLDER@/repository>')[2]
+    assert repository.partition("</Directory>")[0].strip() == "AllowOverride AuthConfig", (
+        "extension staging must use the Portal-generated authorization file"
+    )
     compose = json.loads((assets / "compose.yaml").read_text())
     services = compose["services"]
     assert not services["tools"].get("secrets"), "ordinary tools require absent Portal credentials"
@@ -83,6 +107,7 @@ def operator(assets):
     sys.path.insert(0, str(helper))
     ops = runpy.run_path(str(helper / "portal_ops.py"))
     settings = ops["settings"]()
+    assert settings.get("cookie_path") == "/", "Portal only issues session cookies when cookie_path is populated"
     assert settings.get("notifications_last_cleanup") == settings["session_last_cleanup"] == "2147483647", (
         "synthetic article rendering would run notification cleanup"
     )
@@ -129,6 +154,13 @@ def operator(assets):
                 assert allowed
     cleanup_listener(ops, local, wildcard)
     cleanup_canary(ops)
+    with TemporaryDirectory(prefix="stressfrei-empty-db-") as directory:
+        db = Path(directory) / "db"
+        db.mkdir(mode=0o700)
+        with patch.object(subprocess, "run") as docker:
+            empty_bind = type("Bound", (), {"docker": lambda *args: docker(*args)})()
+            ops["clear_mapped_data"](empty_bind, db, "/var/lib/mysql", "absent.invalid/mariadb")
+            docker.assert_not_called()
     try:
         ops["prepare"]("real")
     except ops["Rejected"] as error:
@@ -230,6 +262,34 @@ def runner_tools(normalized, runner):
     tools = model["services"]["tools"]
     env = {"DEV_TOOLS_IMAGE": tools["image"], "DEV_TOOLS_USER": tools["user"]}
     scoped = model["services"]["portal-tools"]
+    start_guard = runner.get("verify_stressfrei_start")
+    assert start_guard, "launcher start lacks a committed source/state guard"
+    with TemporaryDirectory(prefix="stressfrei-start-recording-") as directory:
+        project = Path(directory).resolve()
+        state = project / ".local/portal-state"
+        state.mkdir(mode=0o700, parents=True)
+        (state / "web").mkdir()
+        candidate = "a" * 40
+        different = "b" * 40
+        marker, ready = state / "synthetic-runtime", state / "web/.phase1-ready"
+        (state / "owner").write_text(candidate + "\nrecording-model\n")
+        start_model = deepcopy(model)
+        start_model["services"]["portal"]["labels"] = {"org.stressfrei.candidate": candidate}
+        for revision, owned, readiness, allowed in (
+            (different, candidate, candidate, False), (candidate, different, None, False),
+            (candidate, candidate, different, False), (candidate, candidate, None, True),
+            (candidate, candidate, candidate, True),
+        ):
+            marker.write_text(owned + "\n")
+            ready.unlink(missing_ok=True)
+            if readiness:
+                ready.write_text(readiness)
+            try:
+                start_guard(project, "recording-model", project / revision, start_model)
+            except runner["Invalid"]:
+                assert not allowed
+            else:
+                assert allowed, "mixed source and state admitted to start"
     mounts = {Path(item["target"]): (Path(item["source"]), item.get("read_only", False))
               for item in tools["volumes"]}
 

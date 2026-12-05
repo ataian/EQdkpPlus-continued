@@ -1,4 +1,4 @@
-"""Materialize the pinned portable candidate for the existing installer."""
+"""Materialize a committed functional-testing candidate for the existing installer."""
 
 import argparse
 import hashlib
@@ -9,13 +9,12 @@ import subprocess
 from pathlib import Path
 
 ASSET_ROOT = "tools/dev-environment"
-BASE = "dbd3a9166eb11d9c2234944d619dc01d7f9f8244"
-CHECKPOINT = "3129910563dac948ebf631aa685f4661f593a410"
-INITIAL_CANDIDATE = "f24e276413dc65058ba0099034ecf1c5bba6c8e4"
+BASE = "a2dc5c1fcc5486c2a8d0871f58d1e48576cfce45"
 
 
 def git(checkout, *args):
-    return subprocess.check_output(["git", "-C", checkout, *args])
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", checkout, *args], env=env)
 
 
 def render(project, checkout, revision, destination):
@@ -23,16 +22,15 @@ def render(project, checkout, revision, destination):
     assert checkout.resolve(strict=True) == checkout == project / "src/portal"
     assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
     assert re.fullmatch(r"[0-9a-f]{40}", revision)
-    assert git(checkout, "rev-parse", revision + "^").decode().strip() == CHECKPOINT
-    assert git(checkout, "rev-parse", CHECKPOINT + "~17").decode().strip() == INITIAL_CANDIDATE
-    assert git(checkout, "rev-parse", INITIAL_CANDIDATE + "^").decode().strip() == BASE
+    assert git(checkout, "rev-parse", "--verify", revision + "^{commit}").decode().strip() == revision
+    assert git(checkout, "merge-base", BASE, revision).decode().strip() == BASE
     assert not destination.exists() and not destination.is_symlink()
     assert destination.parent.resolve(strict=True) == destination.parent
     assert destination.parent.stat().st_uid == os.geteuid()
     assert destination.parent.stat().st_mode & 0o077 == 0
     assert not any(c in str(project) for c in '"\\$\n\r')
-    changed = git(checkout, "diff-tree", "--no-commit-id", "-r", "--name-only", revision).decode().splitlines()
-    assert changed and all(path.startswith(ASSET_ROOT + "/") for path in changed)
+    changed = git(checkout, "diff", "--name-only", "-z", BASE, revision).split(b"\0")[:-1]
+    assert changed and all(path.startswith(os.fsencode(ASSET_ROOT + "/")) for path in changed)
     install = project / "dev"
     definition = git(checkout, "show", f"{revision}:{ASSET_ROOT}/Dockerfile")
     model_id = "dev-" + hashlib.sha256(os.fsencode(install)).hexdigest()[:24]

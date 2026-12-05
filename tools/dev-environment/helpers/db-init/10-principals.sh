@@ -17,5 +17,5 @@ app_password=$(password /run/secrets/portal_app)
     printf "CREATE USER 'portal_app'@'%%' IDENTIFIED BY '%s';\n" "$app_password"
     printf '%s\n' \
         "GRANT CREATE, INSERT, SELECT ON portaldev.* TO 'portal_import'@'%';" \
-        "GRANT SELECT ON portaldev.* TO 'portal_app'@'%';"
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON portaldev.* TO 'portal_app'@'%';"
 } | mariadb --defaults-extra-file=/run/secrets/portal_root_client --protocol=socket --batch >/dev/null 2>&1
