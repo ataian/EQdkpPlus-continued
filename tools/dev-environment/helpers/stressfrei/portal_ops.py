@@ -112,6 +112,17 @@ def require_owned():
     require((PRIVATE / "owner").read_text() == CANDIDATE + "\n" + MODEL + "\n", "wrong owned state")
 
 
+def verify_live_ports(name, item):
+    expected = {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18083"}]} if name == "portal" else {}
+    host = item["HostConfig"]
+    require(not host.get("PublishAllPorts") and (host.get("PortBindings") or {}) == expected,
+            "unexpected requested listener binding")
+    ports = {key: value for key, value in (item["NetworkSettings"]["Ports"] or {}).items() if value}
+    if expected:
+        require(ports, "Portal loopback publication requested; effective TCP mapping absent")
+    require(ports == expected, "unexpected live listener binding")
+
+
 class Bound:
     def __init__(self):
         runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
@@ -213,9 +224,7 @@ class Bound:
             print(f"{name} image {image['Id']}")
             for digest in image.get("RepoDigests") or ():
                 print(f"{name} registry digest {digest}")
-            ports = {key: value for key, value in item["NetworkSettings"]["Ports"].items() if value}
-            require(ports == ({"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18083"}]}
-                              if name == "portal" else {}), "unexpected live listener binding")
+            verify_live_ports(name, item)
         require(resources["db"]["State"]["Health"]["Status"] == "healthy", "database readiness failed")
         deadline = time.monotonic() + 20
         while True:

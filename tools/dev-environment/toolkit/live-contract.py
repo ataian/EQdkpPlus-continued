@@ -1,6 +1,5 @@
-"""Brann-only synthetic B1/B2 and MariaDB socket probes on the installed binding."""
+"""Brann-only B1/B2 and listener diagnosis on the verified installed binding."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +52,10 @@ def b2(engine, binding, toolkit, fixture):
     before = instance_state(binding, wrong)
     require(before[1] is None, "B2 mismatch alias already has an instance")
     images = image_snapshot(engine)
+    builder = fixture / "docker"
+    builder.mkdir(mode=0o700)
+    engine.builder_env(builder, {"PATH": os.environ.get("PATH", os.defpath)}, credentials=False)
+    print("B2 before: original named Buildx instance " + (f"SHA-256 {before[0]}" if before[0] else "absent"))
     dev = fixture / "dev"
     (dev / "helpers").mkdir(parents=True)
     cache = fixture / "cache"
@@ -84,40 +87,23 @@ def verify_clean(engine, run_id):
 
 
 def b1(engine, binding, toolkit, fixture, binding_file, php):
-    for tool in ("rootlessctl", "nsenter", "setpriv"):
-        require(shutil.which(tool), f"B1 unverified: approved {tool} unavailable on PATH")
     supplied, mode = read_regular(binding_file)
     require(mode == 0o600 and json.loads(supplied) == binding, "B1 Maker input differs from verified binding")
     before = instance_state(binding)
+    print("B1 before: original named Buildx instance " + (f"SHA-256 {before[0]}" if before[0] else "absent"),
+          flush=True)
+    runner = runpy.run_path(str(toolkit / "scripts/dev-runner.py"))
+    require(runner["PACKAGE_BASE"] == php and runner["PACKAGE_BASE_ID"] == PHP_ID, "B1 base differs")
     checkout = fixture / "package"
     checkout.mkdir()
-    (checkout / "compose.yaml").write_text(json.dumps({"services": {
-        "app": {"build": ".", "ports": ["127.0.0.1:18765:8000"]},
-    }}))
-    (checkout / "Dockerfile").write_text(
-        f"FROM {php}\nCOPY value.txt /synthetic/value.txt\n"
-        'ENTRYPOINT ["php","-S","0.0.0.0:8000","-t","/synthetic"]\n'
-    )
-    (checkout / "value.txt").write_text("phase1-package\n")
-    smoke = checkout / "smoke.sh"
-    smoke.write_text("""#!/bin/sh
-set -eu
-attempt=0
-while [ "$attempt" -lt 15 ]; do
-    if value=$(/usr/bin/curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:18765/value.txt); then
-        test "$value" = phase1-package
-        printf '%s\n' 'B1 synthetic package smoke passed'
-        exit 0
-    fi
-    attempt=$((attempt + 1))
-    sleep 1
-done
-exit 1
-""")
-    smoke.chmod(0o755)
+    files = runner["trusted_package_files"]()
+    for name, (payload, mode) in files.items():
+        path = checkout / name
+        path.write_text(payload)
+        path.chmod(mode)
     git = ["git", "-C", str(checkout)]
     run(git + ["init", "-q", "--template="], "B1 synthetic Git init")
-    run(git + ["add", "--", "compose.yaml", "Dockerfile", "value.txt", "smoke.sh"], "B1 synthetic Git add")
+    run(git + ["add", "--", *files], "B1 synthetic Git add")
     run(git + ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Stressfrei fixture",
                "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Synthetic package"], "B1 fixture commit")
     revision = run(git + ["rev-parse", "--verify", "HEAD"], "B1 fixture revision").decode().strip()
@@ -140,10 +126,10 @@ exit 1
     launcher = install / "dev.sh"
     preflight = [str(launcher), "test-package-preflight"]
     print(shlex.join(preflight), flush=True)
-    run(preflight, "B1 private namespace preflight", timeout=60)
-    print("B1 private namespace preflight exit 0")
+    run(preflight, "B1 fixed package preflight", timeout=90)
+    print("B1 fixed package preflight exit 0")
     command = [str(launcher), "test-package"]
-    result = subprocess.run(command, capture_output=True, timeout=600)
+    result = subprocess.run(command, capture_output=True, timeout=720)
     text = (result.stdout + result.stderr).decode(errors="replace")
     names = set(re.findall(r"^dev.sh: run (dev-package-[a-f0-9]{32})(?: |$)", text, re.M))
     print(shlex.join(command))
@@ -152,16 +138,57 @@ exit 1
         name, = names
         print(f"B1 run {name}")
         verify_clean(engine, name)
+    require(instance_state(binding) == before, "B1 changed the relevant original Buildx instance")
     require(result.returncode == 0 and len(names) == 1, "B1 launcher did not complete successfully")
     images = re.findall(rf"^dev.sh: package image {name}-app (sha256:[a-f0-9]{{64}})$", text, re.M)
     require(len(images) == 1 and "B1 synthetic package smoke passed" in text
-            and "anonymous registry config verified" in text,
+            and "anonymous registry config verified" in text
+            and "package app running with no published listener or mounts" in text,
             "B1 build image, credential-free client or smoke evidence missing")
-    require(instance_state(binding) == before, "B1 changed the relevant original Buildx instance")
     image_ids(engine, php)
     print(f"B1 package image {images[0]}; exact smoke and cleanup verified")
     print("B1 original named instance " + ("present" if before[0] is not None else "absent")
           + "; original state unchanged; private instance absent; anonymous registry config verified")
+
+
+def listener(engine, runner):
+    engine.verify()
+    require(engine.rootless, "listener diagnosis requires the bound rootless daemon")
+    daemon = runner["socket_peer"](engine.socket, "dockerd")
+    state = engine.socket.parent / "rootlesskit"
+    require(state.resolve() == state and state.stat().st_uid == os.geteuid()
+            and state.stat().st_mode & 0o077 == 0, "private RootlessKit state did not verify")
+    parent = runner["socket_peer"](state / "api.sock", "rootlesskit")
+    require(parent.name in runner["process_ancestors"](daemon),
+            "RootlessKit API peer is not in the bound daemon's process tree")
+    argv = (parent / "cmdline").read_bytes().decode().rstrip("\0").split("\0")[1:]
+
+    def option(key, default):
+        values = [arg.split("=", 1)[1] if arg.startswith(key + "=") else argv[i + 1]
+                  for i, arg in enumerate(argv) if arg == key or arg.startswith(key + "=")]
+        require(len(values) <= 1, "ambiguous RootlessKit startup flags")
+        return values[0] if values else default
+
+    driver = option("--port-driver", "none")
+    network = option("--net", "host")
+    require(re.fullmatch(r"[a-z0-9-]+", driver) and re.fullmatch(r"[a-z0-9-]+", network),
+            "invalid RootlessKit driver readback")
+    require(not any(arg.startswith(("-p", "--publish", "--detach-netns")) for arg in argv),
+            "unexpected RootlessKit publish or detach flag")
+    private = (daemon / "ns/net").stat()
+    physical = Path("/proc/self/ns/net").stat()
+    parent_net = (parent / "ns/net").stat()
+    require((parent_net.st_dev, parent_net.st_ino) == (physical.st_dev, physical.st_ino),
+            "operator listener probe is outside the RootlessKit parent network")
+    split = (private.st_dev, private.st_ino) != (physical.st_dev, physical.st_ino)
+    version = run(engine.command + ["version", "--format", "{{.Server.Version}} {{.Server.GitCommit}}"],
+                  "bound server version").decode().strip()
+    require(re.fullmatch(r"[0-9A-Za-z.+~-]+ [0-9A-Za-z.+~-]+", version), "unknown server version or revision")
+    listening = bool(run(["ss", "-H", "-ltn", "sport = :18083"], "host listener readback").strip())
+    engine.verify()
+    print(f"E4 bound Docker server version/revision {version}")
+    print(f"E4 verified RootlessKit network driver {network}; port driver {driver}; "
+          f"separate daemon network namespace {split}; host TCP 18083 listening {listening}")
 
 
 def db_socket(engine):
@@ -180,7 +207,7 @@ def main(action, project, bundle, binding_file):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected private handoff directory")
     toolkit, install = bundle / "toolkit", project / "dev"
-    verify_toolkit(toolkit, corrected=True, v4=True)
+    verify_toolkit(toolkit, corrected=True, v5=True)
     require(read_regular(install / "helpers/dev-runner.py") == read_regular(toolkit / "scripts/dev-runner.py"),
             "installed runner differs from the verified candidate")
     config = json.loads(read_regular(install / "dev.json")[0])
@@ -191,13 +218,15 @@ def main(action, project, bundle, binding_file):
     portal_commit = run(["git", "-C", str(project / "src/portal"), "rev-parse", "--verify", "HEAD"],
                         "Portal revision readback").decode().strip()
     require(portal_commit == readback["commit"], "Portal candidate differs from the verified installation")
-    if action == "b1":
-        require(shutil.which("rootlessctl"), "B1 unverified: approved rootlessctl unavailable on PATH")
-    engine = runpy.run_path(str(install / "helpers/dev-runner.py"))["Engine"](binding)
+    runner = runpy.run_path(str(install / "helpers/dev-runner.py"))
+    engine = runner["Engine"](binding)
     php = json.loads(read_regular(bundle / "render/compose.yaml")[0])["services"]["portal"]["image"]
     image_ids(engine, php)
     print(f"Candidate {portal_commit}; runner SHA-256 {digest(read_regular(install / 'helpers/dev-runner.py')[0])}")
-    print("Verified named Context-backed builder on the installed rootless binding")
+    print("Verified installed rootless binding and matching Context/builder names")
+    if action == "listener":
+        listener(engine, runner)
+        return
     if action == "db-socket":
         db_socket(engine)
         return
@@ -216,7 +245,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         action, project, bundle, binding_file = sys.argv[1:]
-        require(action in {"b1", "b2", "db-socket"}, "expected b1, b2 or db-socket")
+        require(action in {"b1", "b2", "db-socket", "listener"}, "expected b1, b2, db-socket or listener")
         main(action, Path(project), Path(bundle), Path(binding_file))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         sys.exit(f"Operator evidence gate failed: {error}")
