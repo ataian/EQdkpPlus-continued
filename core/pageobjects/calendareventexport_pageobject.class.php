@@ -40,8 +40,8 @@ class calendareventexport_pageobject extends pageobject {
 			$output = $this->in->get('output');
 
 			// raid groups
-			$this->raidgroup_dd		= $this->pdh->aget('raid_groups', 'name', false, array($this->pdh->get('raid_groups', 'id_list')));
-			$arrRaidgroups			= array(0=>$this->user->lang('raidevent_raid_all_raidgroups')) + $this->raidgroup_dd;
+			$arrGroupNames			= $this->pdh->aget('raid_groups', 'name', false, array($this->pdh->get('raid_groups', 'id_list')));
+			$arrRaidgroups			= array(0=>$this->user->lang('raidevent_raid_all_raidgroups')) + $arrGroupNames;
 
 			$flipstruc = array_flip($menu_structure);
 			if($output && in_array($output, $flipstruc)){
