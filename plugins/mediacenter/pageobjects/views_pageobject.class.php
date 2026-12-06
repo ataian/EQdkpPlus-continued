@@ -1330,8 +1330,6 @@ return '<a href=\"' + url + '\">'+title+'</a>'+desc;"));
   					'CATEGORY_AND_ALBUM' => $this->pdh->geth('mediacenter_media', 'category_id', array($intMediaID, true)).((strlen($this->pdh->geth('mediacenter_media', 'album_id', array($intMediaID, true)))) ? ' &bull; '.$this->pdh->geth('mediacenter_media', 'album_id', array($intMediaID, true)): ''),
   					'DESCRIPTION'	=> $this->bbcode->remove_bbcode($this->pdh->get('mediacenter_media', 'description', array($intMediaID))),
   					'TYPE'			=> $this->pdh->geth('mediacenter_media', 'type', array($intMediaID)),
-  					'S_MC_TOOLBAR'	=> ($arrPermissions['create'] || $this->user->check_auth('a_mediacenter_manage', false)),
-  					'MC_TOOLBAR'	=> $jqToolbar['id'],
   			));
   		}
   		
@@ -1350,8 +1348,6 @@ return '<a href=\"' + url + '\">'+title+'</a>'+desc;"));
   					'CATEGORY_AND_ALBUM' => $this->pdh->geth('mediacenter_media', 'category_id', array($intMediaID, true)).((strlen($this->pdh->geth('mediacenter_media', 'album_id', array($intMediaID, true)))) ? ' &bull; '.$this->pdh->geth('mediacenter_media', 'album_id', array($intMediaID, true)): ''),
   					'DESCRIPTION'	=> $this->bbcode->remove_bbcode($this->pdh->get('mediacenter_media', 'description', array($intMediaID))),
   					'TYPE'			=> $this->pdh->geth('mediacenter_media', 'type', array($intMediaID)),
-  					'S_MC_TOOLBAR'	=> ($arrPermissions['create'] || $this->user->check_auth('a_mediacenter_manage', false)),
-  					'MC_TOOLBAR'	=> $jqToolbar['id'],
   			));
   		}
   		
