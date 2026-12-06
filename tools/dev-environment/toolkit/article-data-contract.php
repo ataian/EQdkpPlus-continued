@@ -207,6 +207,7 @@ foreach ([
 echo "Settings changed username and email availability matched before/after filtering: available true, duplicate false\n";
 
 require '/workspace/core/comments.class.php';
+require '/workspace/core/notifications.class.php';
 class registry {
     public static function fetch($name, $params = []) {
         if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
@@ -315,7 +316,7 @@ $comments->in = new class {
     public function get($key, $default = '', $filter = '') {
         return match ($key) {
             'attach_id' => $this->thread, 'page' => 'articles', 'comment' => 'Ordinary fixture post',
-            'ntfy_type' => 'comment_new_article', default => $default,
+            'ntfy_type' => 'comment_new_article', 'ntfy_category' => 1, default => $default,
         };
     }
 };
@@ -323,10 +324,29 @@ $comments->hooks = new class {
     public int $calls = 0;
     public function process($hook, $data, $return) { ++$this->calls; return $data; }
 };
-$comments->ntfy = new class {
-    public array $calls = [];
-    public function add(...$args): void { $this->calls[] = $args[0]; }
+$comments->ntfy = new class extends notifications {
+    public $pdh, $user;
+    public function __construct() {}
 };
+$comments->ntfy->user = $viewer;
+$comments->ntfy->pdh = new class {
+    public array $calls = [];
+    public function get($module, $field, $arguments): array {
+        return match ([$module, $field, $arguments]) {
+            ['user', 'notification_articlecategory_abos', [1, 34]] => [4],
+            ['user', 'notification_settings', [4]] => [],
+            default => throw new LogicException('Article notification tried to resolve an unconfigured delivery method'),
+        };
+    }
+    public function put($module, $action, $arguments): int {
+        $this->calls[] = [$module, $action, $arguments[0], $arguments[1]];
+        return 35;
+    }
+    public function process_hook_queue(): void {}
+};
+set_error_handler(static function ($level, $message, $file, $line) {
+    throw new ErrorException($message, 0, $level, $file, $line);
+});
 foreach ([1, '2_42', '3_17'] as $thread) {
     $comments->in->thread = $thread;
     ob_start();
@@ -342,11 +362,12 @@ $comments->UserID = 2;
 $comments->in->thread = '2_42';
 $comments->pdh->eventVisible = false;
 $comments->Save();
+restore_error_handler();
 if ($comments->pdh->writes !== [
     ['comment', 'insert', [1, 2, 'Ordinary fixture post', 'articles', 0]],
     ['comment', 'insert', ['2_42', 2, 'Ordinary fixture post', 'articles', 0]],
     ['comment', 'insert', ['3_17', 2, 'Ordinary fixture post', 'articles', 0]],
-] || $comments->ntfy->calls !== array_fill(0, 3, 'comment_new_article') || $comments->hooks->calls !== 3) {
+] || $comments->ntfy->pdh->calls !== array_fill(0, 3, ['notifications', 'add', 'comment_new_article', 4]) || $comments->hooks->calls !== 3) {
     throw new LogicException('Discussion write or notification differed from the allowed threads');
 }
 echo "Static, attached event and character posts preserved their threads and denied writes and notifications\n";
