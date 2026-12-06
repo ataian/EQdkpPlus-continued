@@ -886,13 +886,19 @@ if ($mode === 'offline-tooltip') {
     (new ReflectionMethod(urlfetcher::class, '__construct'))->invoke($transport);
 
     $armory = new class($transport) extends bnet_armory {
+        public array $cacheWrites = [];
         public function __construct(private urlfetcher $transport) { parent::__construct(); }
         public function __get($name) { return $name === 'puf' ? $this->transport : null; }
         protected function get_CachedData($filename, $force = false, $binary = false, $returniffalse = false, $returnServerPath = false) {
             return false;
         }
         protected function set_CachedData($json, $filename, $binary = false) {
-            throw new LogicException('Unavailable Armory overwrote cached data');
+            $this->cacheWrites[] = match (true) {
+                str_starts_with($filename, 'client_token_id_') && $json === false => 'empty token',
+                str_starts_with($filename, 'client_token_ts_') && is_int($json) => 'expiry',
+                str_starts_with($filename, 'client_token_') && $json === false => 'empty response',
+                default => throw new LogicException('Offline Armory changed its cache output'),
+            };
         }
     };
     $game = (new ReflectionClass(wow::class))->newInstanceWithoutConstructor();
@@ -911,6 +917,7 @@ if ($mode === 'offline-tooltip') {
     };
     $expected = ['talents_tt_1: local talent', 'talents_tt_2: local talent', 'caltooltip_itemlvl: --'];
     if ($game->calendar_membertooltip(17) !== $expected || $game->calendar_membertooltip(18) !== $expected ||
+        $armory->cacheWrites !== ['empty response', 'empty token', 'expiry', 'empty token', 'expiry'] ||
         $transport->fetch('https://fixture.invalid/') !== false ||
         $transport->get_method() !== '') {
         throw new LogicException('An offline tooltip must preserve local data and omit unavailable item level');
