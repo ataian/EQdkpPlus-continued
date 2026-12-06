@@ -16,6 +16,51 @@
  */
 class FilterInput
 {
+	public $tagsArray, $attrArray, $tagsMethod, $attrMethod, $xssAuto;
+
+	// These lists were present before the EQdkp InputFilter update c6a91baea.
+	public $tagBlacklist = array(
+			'applet',
+			'body',
+			'bgsound',
+			'base',
+			'basefont',
+			'canvas',
+			'embed',
+			'frame',
+			'frameset',
+			'head',
+			'html',
+			'id',
+			'iframe',
+			'ilayer',
+			'layer',
+			'link',
+			'meta',
+			'name',
+			'object',
+			'script',
+			'style',
+			'title',
+			'xml',
+	);
+
+	public $attrBlacklist = array(
+			'action',
+			'background',
+			'codebase',
+			'dynsrc',
+			'formaction',
+			'lowsrc',
+	);
+
+	private $blacklistedChars = array(
+			'&tab;',
+			'&space;',
+			'&colon;',
+			'&column;',
+	);
+
 	/**
 	 * A flag for Unicode Supplementary Characters (4-byte Unicode character) stripping.
 	 *
@@ -1164,7 +1209,7 @@ class FilterInput
 			
 			foreach ($trans_tbl as $k => $v)
 			{
-				$ttr[$v] = utf8_encode($k);
+				$ttr[$v] = mb_convert_encoding($k, 'UTF-8', 'ISO-8859-1');
 			}
 		}
 		
@@ -1173,14 +1218,14 @@ class FilterInput
 		// Convert decimal
 		$source = preg_replace_callback('/&#(\d+);/m', function($m)
 		{
-			return utf8_encode(chr($m[1]));
+			return mb_convert_encoding(chr($m[1]), 'UTF-8', 'ISO-8859-1');
 		}, $source
 		);
 		
 		// Convert hex
 		$source = preg_replace_callback('/&#x([a-f0-9]+);/mi', function($m)
 		{
-			return utf8_encode(chr(hexdec($m[1])));
+			return mb_convert_encoding(chr(hexdec($m[1])), 'UTF-8', 'ISO-8859-1');
 		}, $source
 		);
 		

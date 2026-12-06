@@ -43,6 +43,65 @@ if (hasTags($articles) || $articles->get_tags(1) !== [] || $articles->get_votes_
 }
 echo "Product readers returned empty lists for the synthetic article and category\n";
 
+require '/workspace/core/constants.php';
+abstract class pdh_w_generic {
+    public $root_path = '/workspace/';
+    public $user, $pdh, $db, $bbcode, $time, $logs, $hooks;
+}
+require '/workspace/core/data_handler/includes/modules/write/articles/pdh_w_articles.class.php';
+
+$writer = new class extends pdh_w_articles {
+    public function __construct() {}
+};
+$writer->pdh = new class($fixture['article']) {
+    public array $hooks = [];
+    public function __construct(private array $article) {}
+    public function get($module, $field, $arguments) {
+        return $field === 'alias' ? $this->article['alias'] : $this->article + array_fill_keys(
+            ['featured', 'comments', 'votes', 'show_from', 'show_to', 'user_id', 'date', 'hide_header'], 0);
+    }
+    public function enqueue_hook($hook) { $this->hooks[] = $hook; }
+};
+$writer->db = new class {
+    public array $stored;
+    public function prepare($sql) {
+        if ($sql !== 'UPDATE __articles :p WHERE id=?') throw new LogicException('Unexpected article query');
+        return $this;
+    }
+    public function set($data) { $this->stored = $data; return $this; }
+    public function execute($id) { return $id === 1; }
+};
+$writer->user = new class {
+    public int $id = 2;
+    public function check_auth($permission, $fail) {
+        if ($permission !== 'u_articles_script') throw new LogicException('Unexpected script permission');
+        return false;
+    }
+};
+$writer->bbcode = new class { public function replace_shorttags($text) { return $text; } };
+$writer->time = (object) ['time' => 1];
+$writer->logs = new class { public function diff(...$arguments) { return []; } };
+$writer->hooks = new class { public function isRegistered($hook) { return false; } };
+$savedTitle = serialize(['english' => 'Guild’s A & B']);
+$html = '<p title="Cr&#233;m&#xE9;">Málaga &amp; Zürich — édition synthétique.</p>';
+$expectedHtml = '<p title="Crémé">Málaga & Zürich — édition synthétique.</p>';
+$diagnostics = [];
+set_error_handler(static function (int $severity) use (&$diagnostics): bool {
+    $diagnostics[] = $severity;
+    return true;
+});
+try {
+    $saved = $writer->update(1, $savedTitle, $html, [], '', $fixture['article']['alias'],
+        1, 0, (int) $fixture['article']['category'], 2, 0, 0, 1, '', '', 0);
+} finally {
+    restore_error_handler();
+}
+if ($saved !== 1 || $diagnostics || $writer->db->stored['title'] !== $savedTitle ||
+    $writer->db->stored['text'] !== htmlspecialchars($expectedHtml) ||
+    $writer->pdh->hooks !== ['articles_update', 'article_categories_update']) {
+    throw new LogicException('Ordinary editor update changed its stored Unicode or emitted PHP diagnostics');
+}
+echo "Article update preserved Unicode title and filtered markup without script permission\n";
 
 set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
     throw new ErrorException($message, 0, $severity, $file, $line);
