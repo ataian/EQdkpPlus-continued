@@ -403,6 +403,7 @@ if (str_starts_with($mode, 'signup-')) {
                 },
                 'user' => [],
                 'event' => '',
+                'raid_groups_members' => parent::get($key, $field, $args),
                 default => 0,
             };
         }
