@@ -179,7 +179,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not native.stderr, native.stderr
 
     raid_render = calendar("raid-render")
-    assert raid_render.stdout == "Native raid rendering preserved status counts, member controls and character lookup"
+    assert raid_render.stdout == "Native raid rendering preserved status counts, member controls, character lookup and role icons"
     assert not raid_render.stderr, raid_render.stderr
     print(raid_render.stdout)
 

@@ -80,7 +80,7 @@ final class FixtureCalendarQuery {
 }
 
 abstract class pdh_r_generic {
-    public $db, $time, $user, $pdh;
+    public $db, $time, $user, $pdh, $pdc;
 }
 
 class FixtureCalendar {
@@ -339,8 +339,11 @@ if (str_starts_with($mode, 'signup-')) {
     exit;
 }
 if ($mode === 'raid-render') {
+    abstract class gen_class { public $pdh, $pfh, $root_path, $server_path; }
+    require '/workspace/core/game.class.php';
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/roles/pdh_r_roles.class.php';
     require '/workspace/core/data_handler/includes/modules/read/user/pdh_r_user.class.php';
     require '/workspace/core/html/hdropdown.class.php';
 
@@ -352,12 +355,22 @@ if ($mode === 'raid-render') {
         public bool $hasGuest = false;
         public bool $retiredRole = false;
         private pdh_r_user $reader;
+        private pdh_r_roles $roles;
+        private game $roleGame;
 
         public function __construct() {
             $this->data['user_id'] = 31;
             $this->time = self::START - 7200;
             $this->reader = new pdh_r_user();
             $this->reader->pdh = $this;
+            $this->roles = new pdh_r_roles();
+            $this->roles->pdc = $this;
+            $this->roles->init();
+            $this->roleGame = (new ReflectionClass(game::class))->newInstanceWithoutConstructor();
+            (new ReflectionProperty(game::class, 'game'))->setValue($this->roleGame, 'wow');
+            $this->roleGame->pdh = $this->roleGame->pfh = $this;
+            $this->roleGame->root_path = '/workspace/';
+            $this->roleGame->server_path = '/';
         }
 
         public function get($key, $field = '', $args = []) {
@@ -402,7 +415,10 @@ if ($mode === 'raid-render') {
                 'calendar_raid_guests' => $this->hasGuest ? 1 : 0,
                 'calendar_raid_status' => [0, 1, 2, 3, 4],
                 'calendar_raid_status_user' => [1, 2, 3],
-                'calendar_raid_nsfilter', 'roles' => [],
+                'pdh_roles_table.roles' => [1 => ['name' => 'Synthetic role', 'icon' => '2.png']],
+                'pdh_roles_table.roles_id' => [1 => 'Synthetic role'],
+                'roles' => $field === 'icon' ? $this->roles->get_icon($args[0]) : [],
+                'calendar_raid_nsfilter' => [],
                 'article_categories' => ['social_share_buttons' => false],
                 default => parent::get($key, $field, $args),
             };
@@ -417,10 +433,16 @@ if ($mode === 'raid-render') {
         public function assign_block_vars($block, $values): void { $this->blocks[$block][] = $values; }
         public function decode_entity($text): string { return $text; }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function FolderPath($folder, $type): string { return '/workspace/tools/dev-environment/'; }
+        public function decorate($type, $id, ...$args) {
+            return $type === 'roles'
+                ? (new ReflectionMethod(game::class, 'decorate_roles'))->invoke($this->roleGame, $id, ...$args)
+                : '';
+        }
         public function __call($method, $args) {
             return match ($method) {
                 'aget', 'maget', 'sort', 'get_groups_with_active_auth' => [],
-                'buildlink', 'decorate', 'get_name', 'simpleBuild' => '',
+                'buildlink', 'get_name', 'simpleBuild' => '',
                 'check_group', 'exists', 'isRegistered', 'get_game_settings', 'callFunc' => false,
                 'json_dropdown', 'dd_ajax_request' => ['', ''],
                 'add_js', 'add_rssfeed', 'callSocialPlugins', 'Collapse', 'Dialog', 'SetVars' => null,
@@ -460,14 +482,16 @@ if ($mode === 'raid-render') {
     $fixture->retiredRole = true;
     $fixture->blocks = [];
     $raid->display();
-    $retiredCategories = array_filter($fixture->blocks['raidstatus.classes'],
-        static fn($category) => $category['ID'] === -9 && $category['SHOW'] && $category['COUNT'] === 1);
+    $retiredCategories = array_values(array_filter($fixture->blocks['raidstatus.classes'],
+        static fn($category) => $category['ID'] === -9 && $category['SHOW'] && $category['COUNT'] === 1));
     $attendees = $fixture->blocks['raidstatus.classes.status'];
     if (count($retiredCategories) !== 1 || count($attendees) !== 1 ||
-        $attendees[0]['NAME'] !== 'Synthetic retired-role character' || $attendees[0]['GUEST']) {
-        throw new LogicException('Retired-role category must keep the character without showing a guest');
+        $retiredCategories[0]['CLASS_ICON'] !== false ||
+        $attendees[0]['NAME'] !== 'Synthetic retired-role character' || $attendees[0]['GUEST'] ||
+        !str_contains($fixture->decorate('roles', 1), "src='/games/wow/icons/roles/2.png'")) {
+        throw new LogicException('Raid display must preserve valid role icons and show retired-role characters without an icon or guest');
     }
-    echo 'Native raid rendering preserved status counts, member controls and character lookup';
+    echo 'Native raid rendering preserved status counts, member controls, character lookup and role icons';
     exit;
 }
 if ($mode === 'offline-tooltip') {
