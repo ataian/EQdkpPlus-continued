@@ -43,6 +43,7 @@ class calendar_pageobject extends pageobject {
 
 	// sign into multiple raids in the raid list
 	public function mass_signin(){
+		$failed = false;
 		$eventids = $this->in->getArray('selected_ids', 'int');
 		$memberId = $this->in->get('member_id', 0);
 		$userChars = $this->pdh->get('member', 'connection_id', array($this->user->id));
@@ -88,7 +89,7 @@ class calendar_pageobject extends pageobject {
 					continue;
 				}
 
-				$this->pdh->put('calendar_raids_attendees', 'update_status', array(
+				$result = $this->pdh->put('calendar_raids_attendees', 'update_status', array(
 					$eventid,
 					$memberId,
 					$myrole,
@@ -97,8 +98,10 @@ class calendar_pageobject extends pageobject {
 					$oldMemberId,
 					$this->in->get('member_note'),
 				));
+				if($result === false) $failed = true;
 			}
 		}
+		if($failed) $this->core->message($this->user->lang('calendar_statuschange_title_notchanged'), $this->user->lang('error'), 'error');
 		$this->pdh->process_hook_queue();
 	}
 

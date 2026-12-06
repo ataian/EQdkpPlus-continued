@@ -31,6 +31,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update');
 		}
 
+		// Return the new row ID, zero for a successful update, or false on failure.
 		public function update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0){
 			$memberrole = ($memberrole>0) ? $memberrole : 0;
 			if($signed_memberid > 0){
@@ -56,7 +57,8 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'signup_status'			=> $signupstatus,
 				))->execute($signed_memberid, $eventid);
 
-				$affectedID	= false;
+				if(!$objQuery) return false;
+				$affectedID	= 0;
 			}else{
 				$rand_value		= random_integer(1,100);
 				$raidgroup_new	= 0;
@@ -76,7 +78,9 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'signedbyadmin'			=> $signedbyadmin
 				))->execute();
 
-				$affectedID	= $objQuery->insertId;
+				if(!$objQuery) return false;
+				$affectedID	= (int)$objQuery->insertId;
+				if($affectedID < 1) return false;
 
 				// old & new array for comparison
 				$arrNew = array(
@@ -164,7 +168,6 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					$this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
 				}
 			}
-			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
 		}
 
 		public function toggle_twinks($eventid, $new_memid, $old_memid, $role){;

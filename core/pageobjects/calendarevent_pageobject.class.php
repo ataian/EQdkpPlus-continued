@@ -173,7 +173,9 @@ class calendarevent_pageobject extends pageobject {
 				}else{
 					#update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0)
 					$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $attendeeid));
-					$this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid));
+					if($this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid)) === false){
+						message_die($this->user->lang('calendar_statuschange_title_notchanged'));
+					}
 					//Send Notification
 					$this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
 				}
@@ -322,8 +324,12 @@ class calendarevent_pageobject extends pageobject {
 					$strSignUpNote,
 			));
 
-			//A new row was inserted, otherwise $intAffectedID = false
-			if($intAffectedID){
+			if($intAffectedID === false){
+				$this->display(array('style' => 'error', 'title' => $this->user->lang('error'),
+					'text' => $this->user->lang('calendar_statuschange_title_notchanged')));
+				return;
+			}
+			if($intAffectedID > 0){
 				//There are other user attendees
 				if(count($arrAttendeeIDs)){
 					//Delete the new added row
@@ -414,7 +420,7 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator changes a char for an already signed in char
 	public function change_char(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$this->pdh->put('calendar_raids_attendees', 'update_status', array(
+			$result = $this->pdh->put('calendar_raids_attendees', 'update_status', array(
 				$this->url_id,
 				$this->in->get('charchange_char', 0),
 				$this->in->get('charchange_role', 0),
@@ -423,6 +429,9 @@ class calendarevent_pageobject extends pageobject {
 				$this->in->get('subscribed_member_id', 0),
 				''
 			));
+			if($result === false){
+				$this->core->message($this->user->lang('calendar_statuschange_title_notchanged'), $this->user->lang('error'), 'error');
+			}
 			$this->pdh->process_hook_queue();
 		}
 	}

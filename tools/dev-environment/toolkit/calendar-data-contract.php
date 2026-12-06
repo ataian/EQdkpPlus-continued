@@ -351,7 +351,7 @@ if ($mode === 'attendee-writer') {
     $update = $writer->update_status(42, 17, 2, 2, 9, 17);
     $cache->setValue($reader, [42 => [17 => $query->row]]);
     $visible = $reader->get_myattendees(42, 31);
-    if ($update !== false || $visible['signup_status'] !== 2 || $visible['note'] !== FixtureCalendar::NOTE ||
+    if ($update !== 0 || $visible['signup_status'] !== 2 || $visible['note'] !== FixtureCalendar::NOTE ||
         count($writer->audit) !== 2 || $writer->audit[1][1]['{L_MEMBER}'] !== 'Fixture member' ||
         $writer->pdh->hooks !== array_fill(0, 2, ['calendar_raid_attendees_update', [42]])) {
         throw new LogicException('Updating the existing signup changed its readback, audit or refresh behavior');
