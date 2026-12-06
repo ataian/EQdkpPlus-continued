@@ -117,8 +117,9 @@ function bootstrapItemsFixture() {
         'rli' => new class {
             public $queuedLoot = [];
             public $reviewError = [];
+            public $ignoreDissed = 'disenchanted,bank';
             public function config($name) {
-                return ['ignore_dissed' => 'disenchanted,bank', 'no_del_warn' => true, 'itempool_save' => true,
+                return ['ignore_dissed' => $this->ignoreDissed, 'no_del_warn' => true, 'itempool_save' => true,
                         'deactivate_adj' => true][$name] ?? 0;
             }
             public function get_cache_data($name) { return $name === 'item' ? [] : 'items'; }
@@ -136,9 +137,11 @@ function bootstrapItemsFixture() {
         'member' => new class {
             public $name_ids = ['Fixture member' => 19];
             public $writes = 0;
+            public $special = [];
             public function display() {}
             public function insert() { ++$this->writes; }
             public function get_for_dropdown($mode) { return $this->name_ids; }
+            public function check_special($name) { $this->special[] = $name; }
         },
         'raid' => new class {
             public $raidlist = [1 => 'Fixture raid'];
@@ -228,7 +231,7 @@ set_error_handler(static function ($level, $message, $file, $line) use (&$diagno
     echo basename($file) . ':' . $line . ' ' . $message . "\n";
     $diagnosticSeen = true;
     return true;
-}, E_WARNING | E_DEPRECATED);
+}, E_WARNING | E_DEPRECATED | E_NOTICE);
 
 requestItems(['checkitem' => 'submit'], 'items.html');
 suggestions([], []);
@@ -273,6 +276,18 @@ expect($raid->rows === [1] && $raid->attendance === [[1, 19]] && $rli->queuedLoo
        registry::fetch('member')->writes === 1 && registry::fetch('adj')->writes === 0 &&
        registry::fetch('pdh')->writes === [['rli_item', 'add', ['42', 2, 3]]],
        'Malformed XML changed an existing record');
+
+$valid = new SimpleXMLElement('<raidlog><raiddata><zones><zone><name>Fixture raid</name>' .
+    '<enter>1796585280</enter><leave>1796588880</leave></zone></zones><bosskills/>' .
+    '<members><member><name>Fixture member</name><times><time>1796585280</time></times></member></members>' .
+    '<items/></raiddata></raidlog>');
+expect(plus_format::check($valid)[1] === true, 'Structured no-loot XML failed validation');
+
+$rli->ignoreDissed = null;
+requestItems(['checkitem' => 'submit'], 'items.html');
+expect(registry::fetch('member')->special === ['disenchanted', 'bank'],
+       'The default optional recipients changed');
+
 restore_error_handler();
 expect(!$diagnosticSeen, 'Raid-Log-Import emitted PHP diagnostics');
 echo "Items form, itempool redisplay, summary, review errors, authorized/denied writes and malformed XML controls passed\n";
