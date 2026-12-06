@@ -366,15 +366,13 @@ class StringFactory
             }
             if(( 74 <= $outLen ) &&
                 ( self::$BS2 === $tmp[$x]) && // '\\'
+                ( $x1 < $inLen ) &&
                 (( $LCN === $tmp[$x1]) ||
                     ( $UCN === $tmp[$x1]))) {
                 $string .= Util::$CRLF . $SPBSLCN; // don't break lines inside '\n'
                 $x      += 2;
-                if( $inLen < $x ) {
-                    $string .= Util::$CRLF;
-                    break; // or here...
-                }
                 $outLen = 3;
+                continue;
             }
             elseif( 75 <= $outLen ) {
                 $string .= Util::$CRLF;
