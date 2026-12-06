@@ -157,6 +157,7 @@ class calendarevent_pageobject extends pageobject {
 
 	// save the drag & drop action
 	public function perform_dragndrop(){
+		$saved = false;
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
 			$classid		= $this->in->get('classid', 0);
 			$attendeeid		= $this->in->get("attendeeid", 0);
@@ -169,20 +170,21 @@ class calendarevent_pageobject extends pageobject {
 			if($classid > 0 && $attendeeid > 0){
 				if($isguest == 'true'){
 					#dragdrop_update($guestid, $role=0, $status=1)
-					$this->pdh->put('calendar_raids_guests', 'dragdrop_update', array($attendeeid, $newrole, $newstatus));
+					$saved = $this->pdh->put('calendar_raids_guests', 'dragdrop_update', array($attendeeid, $newrole, $newstatus)) === true;
 				}else{
 					#update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0)
 					$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $attendeeid));
-					if($this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid)) === false){
-						message_die($this->user->lang('calendar_statuschange_title_notchanged'));
+					$saved = $this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid)) !== false;
+					if($saved){
+						$this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
 					}
-					//Send Notification
-					$this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
 				}
-				$this->pdh->process_hook_queue();
+				if($saved) $this->pdh->process_hook_queue();
 			}
 		}
-		die('classid: '.$classid.'  / attendeeid: '.$attendeeid.' / is guest: '.$isguest.' / NEW role: '.$newrole.' / NEW status: '.$newstatus);
+		http_response_code($saved ? 200 : 409);
+		header('Content-Type: application/json; charset=UTF-8');
+		exit(json_encode(array('ok' => $saved)));
 	}
 
 	public function change_attendancestatus($eventid, $status){
