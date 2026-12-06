@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import unittest
 from unittest.mock import Mock, patch
 
 import portal_ops
@@ -94,6 +95,106 @@ with TemporaryDirectory() as directory:
         assert (restore_state / "isolation-approved").read_text() == old_id[:12]
         assert not (restore_state / "restore-attempted").exists()
 print("Recorded startup closed stale readiness. Healthy replacement and schema drift stayed closed. Same DB reopened without restore.")
+
+
+class RetainedSwitchContract(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.state = root / "state"
+        self.state.mkdir(mode=0o700)
+        self.cache = root / "cache"
+        self.cache.mkdir(mode=0o700)
+        self.web = self.state / "web"
+        (self.web / "data").mkdir(parents=True)
+        self.ready = self.web / ".phase1-ready"
+        self.selection = self.cache / "selected-source"
+        self.pending = self.cache / "revision-switch-pending"
+        self.previous, self.target = revision, "a" * 40
+        self.files = {Path("index.php"), Path("other.php")}
+        for path in self.files:
+            (self.web / path).symlink_to(Path("/workspace") / path)
+        self.enterContext(patch.multiple(
+            portal_ops, PRIVATE=self.state, CACHE=self.cache, READY=self.ready, SWITCH_ENABLED=True,
+            REFERENCE=False, require_owned=Mock(), require_candidate=Mock(), git=Mock(),
+            document_sources=Mock(return_value=self.files), safe_state=Mock(), verify_database=Mock(),
+        ))
+        portal_ops.publish_checkpoint(self.selection, self.previous)
+        (self.cache / "safe-settings-complete").write_text(self.previous)
+
+    def test_missing_selector_at_enrollment_blocks_start_and_reopen(self):
+        self.selection.unlink()
+        model = {"services": {"portal": {
+            "labels": {"org.stressfrei.candidate": self.previous},
+            "volumes": [{"target": "/var/www/html", "source": str(self.web), "type": "bind", "read_only": True}],
+        }}}
+        (self.state / "owner").write_text(f"{self.previous}\nsynthetic\n")
+        (self.state / "synthetic-runtime").write_text(f"{self.previous}\n")
+        operator = {"require_selection": portal_ops.require_selection, "CANDIDATE": self.previous}
+        with patch.object(start.__globals__["subprocess"], "call", return_value=0) as compose:
+            with self.assertRaisesRegex(Rejected, "selected Portal revision is missing"):
+                start(self.state.parent, "synthetic", self.state.parent / self.previous, model,
+                      ["recorded", "up"], {}, state=self.state, operator=operator)
+            compose.assert_not_called()
+        with self.assertRaisesRegex(Rejected, "selected Portal revision is missing"):
+            portal_ops.reopen(Mock(revision=self.previous))
+        self.assertFalse(self.ready.exists())
+
+    def test_non_entrypoint_link_drift_blocks_reopen(self):
+        path = self.web / "other.php"
+        path.unlink()
+        path.symlink_to("/workspace/index.php")
+        bound = Mock(revision=self.previous)
+        with self.assertRaisesRegex(Rejected, "unexpected document root entry"):
+            portal_ops.reopen(bound)
+        self.assertFalse(self.ready.exists())
+        path.unlink()
+        path.symlink_to("/workspace/other.php")
+        portal_ops.reopen(bound)
+        self.assertEqual(self.ready.read_text(), self.previous)
+
+    def exercise_switch(self, *, reject_report=False):
+        self.ready.write_text(self.previous)
+        prior = Mock(revision=self.previous)
+        target = Mock(revision=self.target, source=self.cache / self.target, env={}, compose=["recorded"])
+        target.source.mkdir()
+        for path in self.files:
+            (target.source / path).touch()
+        target.lifecycle = lambda project: runner["stressfrei_lifecycle"](project, state=self.state)
+        target.resources.return_value = {"db": {"State": {"Running": True}}}
+        dc = portal_ops.Bound.dc
+        target.dc = lambda *args, **kwargs: dc(target, *args, **kwargs)
+
+        def report(bound, evidence):
+            if bound is target and reject_report:
+                raise Rejected("final evidence output failed")
+
+        with patch.multiple(portal_ops, Bound=Mock(side_effect=[target, prior]),
+                            retained_evidence=Mock(return_value=("db", "restore")), report_revision=report), \
+                patch.object(portal_ops.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"")) as compose:
+            if reject_report:
+                with self.assertRaisesRegex(Rejected, "final evidence output failed"):
+                    portal_ops.switch_revision(self.target)
+            else:
+                portal_ops.switch_revision(self.target)
+                descriptors = [call.kwargs.get("pass_fds", ()) for call in compose.call_args_list]
+                self.assertEqual(len(descriptors), 2)
+                self.assertEqual(len(descriptors[0]), 1)
+                self.assertEqual(descriptors[0], descriptors[1])
+
+    def test_final_evidence_failure_keeps_receipt_and_readiness_closed(self):
+        self.exercise_switch(reject_report=True)
+        self.assertFalse(self.ready.exists())
+        self.assertEqual(self.pending.read_text(), f"{self.previous}\n{self.target}\n")
+
+    def test_mutation_inherits_lock_and_releases_with_receipt(self):
+        self.exercise_switch()
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.cache / "revision-switch-last").read_text(), f"{self.previous}\n{self.target}\n")
+        self.assertEqual(self.ready.read_text(), self.target)
+
+
+retained_switch = unittest.defaultTestLoader.loadTestsFromTestCase(RetainedSwitchContract)
+assert unittest.TextTestRunner(verbosity=2).run(retained_switch).wasSuccessful(), "retained switch contracts failed"
 
 with TemporaryDirectory() as directory:
     ready = Path(directory) / "ready"
