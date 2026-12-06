@@ -428,6 +428,37 @@ if ($mode === 'attendee-writer') {
         count($writer->audit) !== 2 || count($writer->pdh->hooks) !== 2) {
         throw new LogicException('Rejected attendance writes must leave rows, audit and refresh queue unchanged');
     }
+    require '/workspace/libraries/dbal/dbal.class.php';
+    require '/workspace/libraries/dbal/mysqli.dbal.class.php';
+    $connection = new class extends mysqli {
+        public int $attempts = 0;
+        public function __construct() {}
+        public function real_escape_string(string $string): string { return addslashes($string); }
+        public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool {
+            ++$this->attempts;
+            throw new mysqli_sql_exception('Controlled statement rejection', 1062);
+        }
+    };
+    $writer->db = new class($connection) {
+        public function __construct(private mysqli $connection) {}
+        public function prepare($sql): DB_Mysqli_Statement {
+            $statement = new class($this->connection) extends DB_Mysqli_Statement {
+                public function __construct($connection) {
+                    $this->resConnection = $connection;
+                    $this->strTablePrefix = 'fixture_';
+                    $this->strDebugPrefix = '';
+                    $this->objLogger = new class { public function log(...$args): void {} };
+                }
+            };
+            return $statement->prepare($sql);
+        }
+    };
+    $rejectedInsert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
+    $rejectedUpdate = $writer->update_status(42, 17, 2, 1, 9, 17);
+    if ($rejectedInsert !== false || $rejectedUpdate !== false || $connection->attempts !== 2 ||
+        count($writer->audit) !== 2 || count($writer->pdh->hooks) !== 2) {
+        throw new LogicException('Strict MySQLi rejection must keep the failed-write contract');
+    }
     echo 'Production attendee writer preserved first signup and existing-row update';
     exit;
 }
