@@ -32,6 +32,7 @@ if ( !class_exists( "pdh_r_mediacenter_categories" ) ) {
 	public $default_lang = 'english';
 	public $mediacenter_categories = null;
 	public $sortation = null;
+	public $alias = null;
 	private $arrTempPermissions = array();
 
 	public $hooks = array(
