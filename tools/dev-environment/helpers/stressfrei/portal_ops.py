@@ -30,6 +30,8 @@ PRIVATE = Path("@STATE@")
 CACHE = Path("@OWNER_CHECKS@")
 RESTORE = PRIVATE / "restore"
 CANDIDATE = "@CANDIDATE@"
+INSTALL_REVISION = "@INSTALL_REVISION@"
+SWITCH_ENABLED = "@SWITCH_ENABLED@" == "1"
 MODEL = "@MODEL_ID@"
 PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
@@ -60,13 +62,18 @@ def run(argv, *, data=None, timeout=60, expected=0):
 
 
 def git(*args):
-    return run(["git", "-C", CHECKOUT, *args])
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    result = subprocess.run(["git", "--no-replace-objects", "-C", CHECKOUT, *args],
+                            capture_output=True, timeout=60, env=env)
+    require(result.returncode == 0, "required Git check failed")
+    return result.stdout
 
 
-def require_candidate():
+def require_candidate(revision=None):
     require(INSTALL == Path("@INSTALL@") and CHECKOUT.resolve() == CHECKOUT, "wrong project installation")
     if not REFERENCE:
-        require(git("rev-parse", "--verify", "HEAD^{commit}").strip() == CANDIDATE.encode(), "wrong candidate revision")
+        require(git("rev-parse", "--verify", "HEAD^{commit}").strip() == (revision or selected_source()).encode(),
+                "wrong candidate revision")
         require(not git("status", "--porcelain", "--untracked-files=all"), "checkout has local input")
     for name in ("config.php", "data", "news"):
         path = CHECKOUT / name
@@ -94,6 +101,21 @@ def resolve_input(directory, digest):
     return matches[0]
 
 
+def document_sources(revision):
+    files = set()
+    for entry in git("ls-tree", "-r", "-z", revision).split(b"\0")[:-1]:
+        attributes, name = entry.split(b"\t", 1)
+        relative = Path(os.fsdecode(name))
+        if relative.parts[0] in {"archived", "smf-themes", "install", "tools", "data", "news"}:
+            continue
+        if relative == Path("libraries/twitter/twitter.config.php"):
+            continue
+        require(attributes.split()[0] in {b"100644", b"100755"}, "unsupported checkout entry")
+        if not relative.name.startswith(".") and relative.name not in {"config.php", "cronjob.php"}:
+            files.add(relative)
+    return files
+
+
 def prepare():
     require(not any(os.path.lexists(path) for path in (PRIVATE, CACHE)), "an owned state directory already exists")
     snapshot = resolve_input(PROJECT / "database", ARCHIVE_HASH)
@@ -111,18 +133,7 @@ def prepare():
     target = web / PROTECTED.lstrip("/")
     target.parent.mkdir(parents=True)
     write(target, SENTINEL + "\n", 0o444)
-    for entry in git("ls-tree", "-r", "-z", CANDIDATE).split(b"\0"):
-        if not entry:
-            continue
-        attributes, name = entry.split(b"\t", 1)
-        relative = Path(os.fsdecode(name))
-        if relative.parts[0] in {"archived", "smf-themes", "install", "tools", "data", "news"}:
-            continue
-        if relative == runner["STRESSFREI_CREDENTIAL"]:
-            continue
-        require(attributes.split()[0] in {b"100644", b"100755"}, "unsupported checkout entry")
-        if relative.name.startswith(".") or relative.name in {"config.php", "cronjob.php"}:
-            continue
+    for relative in document_sources(CANDIDATE):
         target = web / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(Path("/workspace") / relative)
@@ -205,7 +216,7 @@ def listener_rows():
 
 
 class Bound:
-    def __init__(self):
+    def __init__(self, revision=None):
         runner = runpy.run_path(str(PROJECT / "dev/helpers/dev-runner.py"))
         config = json.loads((PROJECT / "dev/dev.json").read_text())
         require(config.get("checkouts") == {"portal": {"host_path": str(CHECKOUT), "mount": "/workspace"}},
@@ -215,12 +226,14 @@ class Bound:
         self.compose = runner["compose_command"](self.engine, MODEL, INSTALL / "compose.yaml")
         # Scoped shutdown needs Compose interpolation even when the source has drifted.
         self.start_guard = runner["verify_stressfrei_start"]
-        self.source = runner["stressfrei_source_path"](PROJECT, CANDIDATE)
+        self.revision = revision or selected_source()
+        self.source = runner["stressfrei_source_path"](PROJECT, self.revision)
         self.check_source = runner["stressfrei_source"]
         self.validate_source_mounts = runner["validate_stressfrei_source"]
         self.lifecycle = lambda project: runner["stressfrei_lifecycle"](project, state=PRIVATE)
         self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0",
-                                               "DEV_STRESSFREI_SOURCE": str(self.source)}
+                                               "DEV_STRESSFREI_SOURCE": str(self.source),
+                                               "DEV_STRESSFREI_REVISION": self.revision}
         require(self.engine.rootless, "expected the approved rootless binding")
 
     def docker(self, *args, data=None, timeout=30, expected=0):
@@ -261,7 +274,7 @@ class Bound:
         return result
 
     def inspect_model(self):
-        self.check_source(PROJECT, CHECKOUT, revision=CANDIDATE)
+        require(self.check_source(PROJECT, CHECKOUT, revision=self.revision).is_dir(), "source projection is missing")
         model = json.loads(self.dc("config", "--format", "json"))
         verify_resolved_networks(model)
         self.validate_source_mounts(model, CHECKOUT, self.source)
@@ -269,8 +282,8 @@ class Bound:
             model["services"][name] for name in ("portal", "app", "db", "tools", "portal-tools")
         )
         require(portal["image"] == app["image"] == tools["image"] == restore_tools["image"] == PORTAL_IMAGE and db["image"] == DB_IMAGE
-                and portal.get("labels", {}).get("org.stressfrei.candidate") == CANDIDATE
-                and app.get("labels", {}).get("org.stressfrei.candidate") == CANDIDATE
+                and portal.get("labels", {}).get("org.stressfrei.candidate") == self.revision
+                and app.get("labels", {}).get("org.stressfrei.candidate") == self.revision
                 and set(portal.get("depends_on", {})) == {"app"} and set(app.get("depends_on", {})) == {"db"}
                 and not db.get("depends_on") and not portal.get("secrets")
                 and not tools.get("depends_on") and not restore_tools.get("depends_on")
@@ -642,6 +655,132 @@ def read_checkpoint(checkpoint):
     return checkpoint.read_text()
 
 
+def selected_source():
+    selection = CACHE / "selected-source"
+    if not SWITCH_ENABLED or not os.path.lexists(selection):
+        return CANDIDATE
+    return read_storage_checkpoint("selected-source", r"[a-f0-9]{40}")
+
+
+def require_selection(revision):
+    require(not os.path.lexists(CACHE / "revision-switch-pending"), "Portal revision switch requires scoped recovery")
+    require(revision == selected_source(), "Stressfrei source commit differs from the selected Portal revision")
+    require_candidate(revision)
+    require_owned()
+
+
+def link_directories(files):
+    return {parent for path in files for parent in path.parents if parent != Path(".")}
+
+
+def verify_document_links(files):
+    web = PRIVATE / "web"
+    require(web.resolve() == web and web.is_dir() and web.stat().st_uid == os.geteuid(), "unexpected document root")
+    dirs, links = set(), set()
+    for root, subdirs, names in os.walk(web):
+        parent = Path(root)
+        if parent == web:
+            require("data" in subdirs, "private document data directory is missing")
+            subdirs.remove("data")
+            names = [name for name in names if name not in {"config.php", READY.name}]
+        for name in (*subdirs, *names):
+            path = parent / name
+            relative = path.relative_to(web)
+            info = path.lstat()
+            require(info.st_uid == os.geteuid(), "document root ownership changed")
+            if stat.S_ISDIR(info.st_mode):
+                dirs.add(relative)
+            else:
+                require(path.is_symlink() and path.readlink() == Path("/workspace") / relative,
+                        "unexpected document root entry")
+                links.add(relative)
+    require(links == files and dirs == link_directories(files), "document root differs from its selected source")
+
+
+def retained_evidence(bound):
+    identity = verify_database(bound)
+    origin = read_storage_checkpoint("archive-counts-complete", r"[a-f0-9]{40}")
+    git("merge-base", "--is-ancestor", origin, CANDIDATE)
+    require(bound.sql("SELECT @@hostname;", container=identity.splitlines()[0])
+            == [read_checkpoint(RESTORE / "isolation-approved")], "approved restore server changed")
+    records = (CACHE / "retained-db", CACHE / "archive-counts-complete", CACHE / "safe-settings-complete",
+               *(RESTORE / name for name in ("isolation-approved", "restore-attempted", "import-complete",
+                                              "comparison-complete")))
+    evidence = []
+    for path in records:
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and path.resolve() == path and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o022, "restore evidence ownership changed")
+        evidence.append((info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns,
+                         hashlib.sha256(path.read_bytes()).hexdigest()))
+    return hashlib.sha256(identity.encode()).hexdigest(), hashlib.sha256(repr(evidence).encode()).hexdigest()
+
+
+def report_revision(bound, evidence):
+    db, restore = evidence
+    print(f"Revision port={PORT} source={bound.revision} database={db} restore-evidence={restore}", flush=True)
+
+
+def switch_revision(revision):
+    require(SWITCH_ENABLED and not REFERENCE, "revision switching requires the development launcher")
+    require(re.fullmatch(r"[a-f0-9]{40}", revision), "switch requires a full commit ID")
+    require_candidate(revision)
+    git("merge-base", "--is-ancestor", INSTALL_REVISION, revision)
+    git("diff", "--quiet", INSTALL_REVISION, revision, "--", "tools/dev-environment/helpers",
+        "tools/dev-environment/compose.yaml", "tools/dev-environment/dev.json",
+        "tools/dev-environment/Dockerfile", "tools/dev-environment/Dockerfile.dockerignore")
+    target = Bound(revision)
+    pending = CACHE / "revision-switch-pending"
+    web = PRIVATE / "web"
+    with target.lifecycle(PROJECT):
+        require_owned()
+        require(not os.path.lexists(pending), "Portal revision switch requires scoped recovery")
+        prior = Bound()
+        prior.readback()
+        prior.start_guard(PROJECT, MODEL, prior.source, prior.inspect_model(), state=PRIVATE, enrollment=CANDIDATE)
+        require(READY.is_file() and READY.read_text() == prior.revision, "current Portal is not released")
+        safe_state(prior)
+        before = retained_evidence(prior)
+        report_revision(prior, before)
+        old_files, new_files = document_sources(prior.revision), document_sources(revision)
+        verify_document_links(old_files)
+        target.check_source(PROJECT, CHECKOUT, revision=revision, prepare=True)
+        require(all((target.source / path).is_file() for path in new_files), "target document source is incomplete")
+        target.inspect_model()
+        require_candidate(revision)
+        if revision != prior.revision:
+            publish_checkpoint(pending, f"{prior.revision}\n{revision}\n")
+            READY.unlink()
+            target.dc("stop", "--timeout", "10", "portal", "app")
+            require({name for name, item in target.resources().items() if item["State"]["Running"]} == {"db"},
+                    "expected only the retained database to be running")
+            require(retained_evidence(target) == before, "database or restore evidence changed")
+            for path in old_files - new_files:
+                (web / path).unlink()
+            previous_dirs, next_dirs = link_directories(old_files), link_directories(new_files)
+            for path in sorted(previous_dirs - next_dirs, key=lambda path: len(path.parts), reverse=True):
+                (web / path).rmdir()
+            for path in sorted(next_dirs - previous_dirs, key=lambda path: len(path.parts)):
+                (web / path).mkdir(mode=0o755)
+            for path in new_files - old_files:
+                (web / path).symlink_to(Path("/workspace") / path)
+            verify_document_links(new_files)
+            target.dc("up", "-d", "--no-deps", "--no-build", "--", "app", "portal")
+            verify_reopen(target)
+            require(retained_evidence(target) == before, "database or restore evidence changed")
+            require_candidate(revision)
+            with NamedTemporaryFile(mode="w", dir=CACHE) as staged:
+                staged.write(revision)
+                staged.flush()
+                selection = CACHE / "selected-source"
+                replacement = CACHE / "revision-switch-selection"
+                os.link(staged.name, replacement)
+                replacement.replace(selection)
+            pending.unlink()
+            write(READY, revision, 0o444)
+        report_revision(target, retained_evidence(target))
+
+
 def publish_checkpoint(path, text):
     with NamedTemporaryFile(mode="w", dir=path.parent) as staged:
         staged.write(text)
@@ -763,14 +902,18 @@ def activate(bound):
     print("Safe portal configuration verified")
 
 
-def reopen(bound):
+def verify_reopen(bound):
     require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
             "closed state with verified safe configuration is required")
     bound.readback()
     verify_database(bound)
     safe_state(bound)
     verify_database(bound)
-    write(READY, CANDIDATE, 0o444)
+
+
+def reopen(bound):
+    verify_reopen(bound)
+    write(READY, selected_source(), 0o444)
 
 
 def run_restore(bound, verb, worker, lock):
@@ -825,7 +968,7 @@ def restore_snapshot(verb, worker):
 
 
 def verified_raid_export():
-    require(READY.is_file() and READY.read_text() == CANDIDATE, "Portal must be released before staging the raid export")
+    require(READY.is_file() and READY.read_text() == selected_source(), "Portal must be released before staging the raid export")
     source = resolve_input(PROJECT / "docs", RAID_HASH)
     target = PRIVATE / "approved-raid.xml"
     if not os.path.lexists(target):
@@ -987,7 +1130,7 @@ def gate_readback(bound):
     require(all(re.fullmatch(r"[a-f0-9]{64}", row) for row in rows), "member wall readback failed")
     marker = hashlib.sha256("\n".join(rows).encode()).hexdigest()
     db = hashlib.sha256(identity.encode()).hexdigest()
-    print(f"Gate port={PORT} source={CANDIDATE} database={db} member-wall={marker}")
+    print(f"Gate port={PORT} source={bound.revision} database={db} member-wall={marker}")
 
 
 def diagnostics(bound):
@@ -1199,6 +1342,10 @@ def resume_reference(bound):
 
 
 def main(action, operands):
+    if SWITCH_ENABLED and action not in {"stop", "teardown"}:
+        require(not os.path.lexists(CACHE / "revision-switch-pending"), "Portal revision switch requires scoped recovery")
+        if action in {"prepare", "arm", "restore", "verify-restore", "activate", "isolation"}:
+            require(selected_source() == CANDIDATE, "setup requires the original enrolled revision")
     if action not in {"stop", "teardown"}:
         require_candidate()
     if action == "prepare":
@@ -1243,6 +1390,8 @@ def main(action, operands):
                   "record-reference-storage", "diagnostics", "provision-member", "provision-importer"}:
         with bound.lifecycle(PROJECT):
             require_owned()
+            if SWITCH_ENABLED and action not in {"stop", "teardown"}:
+                require_selection(bound.revision)
             operate(action, bound)
     else:
         operate(action, bound)

@@ -1,0 +1,141 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -774,14 +774,15 @@
+                         f"{name}: unexpected Stressfrei source bind")
+
+
+-def verify_stressfrei_start(project_root, model_name, source, model, *, state=None):
++def verify_stressfrei_start(project_root, model_name, source, model, *, state=None, enrollment=None):
+     candidate = model["services"]["portal"].get("labels", {}).get("org.stressfrei.candidate")
+     require(candidate == source.name, "Stressfrei source commit differs from the installed Portal candidate")
+     state = state or project_root / ".local/portal-state"
+     require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
+             and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private Stressfrei Portal state")
+-    for relative, expected in (("owner", f"{candidate}\n{model_name}\n"),
+-                               ("synthetic-runtime", f"{candidate}\n"), ("web/.phase1-ready", candidate)):
++    enrollment = enrollment or candidate
++    for relative, expected in (("owner", f"{enrollment}\n{model_name}\n"),
++                               ("synthetic-runtime", f"{enrollment}\n"), ("web/.phase1-ready", candidate)):
+         marker = state / relative
+         if relative == "web/.phase1-ready" and not os.path.lexists(marker):
+             continue
+@@ -807,10 +808,13 @@
+         os.close(lock)
+
+
+-def start_stressfrei(project, model_name, source, model, command, env, *, state=None):
++def start_stressfrei(project, model_name, source, model, command, env, *, state=None, operator=None):
+     state = state or project / ".local/portal-state"
+     with stressfrei_lifecycle(project, state=state) as lock:
+-        verify_stressfrei_start(project, model_name, source, model, state=state)
++        if operator is not None:
++            operator["require_selection"](source.name)
++        verify_stressfrei_start(project, model_name, source, model, state=state,
++                                enrollment=None if operator is None else operator["CANDIDATE"])
+         web = state / "web"
+         roots = [mount for mount in model["services"].get("app", model["services"]["portal"])["volumes"] if mount["target"] == "/var/www/html"]
+         require(web.is_dir() and web.resolve() == web and web.stat().st_uid == os.geteuid()
+@@ -1002,13 +1006,17 @@
+     return 0
+
+
+-def stressfrei_restore(install, engine, compose, env, verb, steps):
++def stressfrei_operator(install):
+     helper = installed_file(install, "helpers/stressfrei/portal_ops.py")
+     sys.path.insert(0, str(helper.parent))
+     try:
+-        operator = runpy.run_path(str(helper))
++        return runpy.run_path(str(helper))
+     finally:
+         sys.path.pop(0)
++
++
++def stressfrei_restore(install, engine, compose, env, verb, steps):
++    operator = stressfrei_operator(install)
+     action = "import" if verb == "restore" else "compare"
+     command = ["timeout", "240", "python3", "-B", str(HELPERS / "restore.py"), action]
+     require(len(steps) == 1 and steps[0][1] == command, "unexpected Stressfrei restore worker")
+@@ -1038,15 +1046,21 @@
+                 "DEV_PREFLIGHT_TARGET must identify the final project dev/ directory")
+     config, dispatch, services, mounts, checkouts, test_services = read_config(install, target)
+     admit_engine(config.get("engine"))
++    manifest = install / "compose.yaml"
++    manifest_text = installed_file(install, "compose.yaml").read_text()
++    switch_enabled = "${DEV_STRESSFREI_REVISION:?launcher revision required}" in manifest_text
++    selectors = SELECTED_COMMANDS | ({"switch"} if switch_enabled else set())
+     verbs = [*BUILTINS, *(item for item in dispatch if item not in BUILTINS)]
++    if switch_enabled:
++        verbs.append("switch")
+     require(valid_name(verb), f"unsupported command: {verb}")
+-    selected = verb in SELECTED_COMMANDS
++    selected = verb in selectors
+     require(len(operands) == int(selected) and all(operands),
+             f"{verb} expects {'one nonempty selector' if selected else 'no arguments'}")
+     require(verb != "test-e2e-selected" or not operands[0].startswith("-"),
+             f"{verb} expects a selection, not an option")
+     if verb == "help":
+-        print("Usage: dev.sh {" + "|".join(f"{item} SELECTOR" if item in SELECTED_COMMANDS else item
++        print("Usage: dev.sh {" + "|".join(f"{item} SELECTOR" if item in selectors else item
+                                            for item in verbs) + "}")
+         print("build/check/test and project workflows require commands; start requires services.")
+         print("test-package and test-package-preflight require package_test.")
+@@ -1056,15 +1070,14 @@
+         return package_workflow(config, checkouts, verb, install)
+     if verb == "start":
+         require(services, "start requires configured services")
+-    elif verb not in {"preflight", "update"}:
++    elif verb not in {"preflight", "update"} and not (switch_enabled and verb == "switch"):
+         require(verb in dispatch, f"{verb} is not configured in commands")
+     for path in ("Dockerfile", "compose.yaml", "helpers/run-in-tools.sh"):
+         installed_file(install, path)
+     engine = Engine(config.get("engine"))
+     engine.check_owners(mounts)
+     project = "dev-" + hashlib.sha256(os.fsencode(target)).hexdigest()[:24]
+-    manifest = install / "compose.yaml"
+-    stressfrei = "DEV_STRESSFREI_SOURCE" in manifest.read_text()
++    stressfrei = "DEV_STRESSFREI_SOURCE" in manifest_text
+     model_name = project + "-php83" if stressfrei else project
+     compose = compose_command(engine, model_name, manifest, project_dir=target if target != install else None)
+     env = compose_env()
+@@ -1072,21 +1085,31 @@
+     env.update(DEV_TOOLS_IMAGE=f"{project}-tools:config-only",
+                DEV_TOOLS_USER="0:0" if engine.rootless else f"{os.getuid()}:{os.getgid()}")
+     source = None
++    operator = None
+     if stressfrei:
+         installed_file(install, "helpers/stressfrei/portal_ops.py")
+         require(set(checkouts) == {"portal"} and not test_services, "unexpected Stressfrei checkout or test model")
+         checkout, workspace = checkouts["portal"]
+         require(checkout == target.parent / "src/portal", "Stressfrei launcher checkout binding changed")
++        if switch_enabled and verb in {"switch", "start", "restore", "verify-restore"}:
++            operator = stressfrei_operator(install)
++        if verb == "switch":
++            operator["switch_revision"](operands[0])
++            return 0
+         source = stressfrei_source(target.parent, checkout, prepare=verb not in {"preflight", "update"})
+         mounts[workspace] = (source, True)
+         engine.check_owners(mounts)
+         env["DEV_STRESSFREI_SOURCE"] = str(source)
++        env["DEV_STRESSFREI_REVISION"] = source.name
+     model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [],
+                              stressfrei=source is not None)
+     if source is not None:
+         validate_stressfrei_source(model, checkout, source)
+         portal_state = target.parent / ".local/portal-state-php83"
+         if verb in {"restore", "verify-restore"}:
++            if operator is not None:
++                operator["require_selection"](source.name)
++                require(source.name == operator["CANDIDATE"], "restore requires the original enrolled revision")
+             verify_stressfrei_start(target.parent, model_name, source, model, state=portal_state)
+             state = portal_state / "restore"
+             require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
+@@ -1105,7 +1128,8 @@
+         engine.verify()
+         command = compose + ["up", "-d", "--no-build", "--", *services]
+         if source is not None:
+-            return start_stressfrei(target.parent, model_name, source, model, command, env, state=portal_state)
++            return start_stressfrei(target.parent, model_name, source, model, command, env,
++                                   state=portal_state, operator=operator)
+         return exit_status(subprocess.call(command, env=env))
+     spec = test_services.get(verb)
+     if spec:

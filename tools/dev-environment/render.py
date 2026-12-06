@@ -23,7 +23,7 @@ def git(checkout, *args):
     return subprocess.check_output(["git", "--no-replace-objects", "-C", checkout, *args], env=env)
 
 
-def render(project, checkout, revision, destination, *, reference_port=None):
+def render(project, checkout, revision, destination, *, reference_port=None, enrollment=None):
     assert project.resolve(strict=True) == project
     assert checkout.resolve(strict=True) == checkout == project / "src/portal"
     assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
@@ -39,7 +39,11 @@ def render(project, checkout, revision, destination, *, reference_port=None):
     if os.fsencode(ITEMS_FIX) in changed:
         assert git(checkout, "rev-parse", f"{revision}:{ITEMS_FIX}").strip() == ITEMS_FIX_BLOB
         changed.remove(os.fsencode(ITEMS_FIX))
-    assert changed and all(path.startswith(os.fsencode(ASSET_ROOT + "/")) for path in changed)
+    if enrollment is None:
+        assert changed and all(path.startswith(os.fsencode(ASSET_ROOT + "/")) for path in changed)
+    else:
+        assert reference_port is None and re.fullmatch(r"[0-9a-f]{40}", enrollment)
+        assert git(checkout, "merge-base", enrollment, revision).decode().strip() == enrollment
     install = project / "dev"
     image_model = "dev-" + hashlib.sha256(os.fsencode(install)).hexdigest()[:24]
     model_id = image_model + "-php83"
@@ -64,7 +68,11 @@ def render(project, checkout, revision, destination, *, reference_port=None):
         b"@OWNER_CHECKS@": os.fsencode(checks),
         b"@PORT@": str(port).encode(),
         b"@REFERENCE@": b"1" if reference_port is not None else b"0",
-        b"@CANDIDATE@": portal_revision.encode(),
+        b"@CANDIDATE@": (enrollment or portal_revision).encode(),
+        b"@LIVE_REVISION@": (b"${DEV_STRESSFREI_REVISION:?launcher revision required}"
+                             if enrollment else portal_revision.encode()),
+        b"@INSTALL_REVISION@": revision.encode(),
+        b"@SWITCH_ENABLED@": b"1" if enrollment else b"0",
         b"@MODEL_ID@": model_id.encode(),
         b"@PORTAL_IMAGE@": image_model.encode() + b"-tools:" + hashlib.sha256(definition).hexdigest().encode(),
         b"@DATA_FOLDER@": hashlib.md5(b"eqdkp10_portaldev", usedforsecurity=False).hexdigest().encode(),
@@ -137,8 +145,11 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("--reference-port", type=int)
     parser.add_argument("--reuse-reference", action="store_true")
+    parser.add_argument("--enrollment", help="existing development installation's state enrollment commit")
     options = parser.parse_args()
     if options.reuse_reference:
+        assert options.enrollment is None
         reference_render(options.project, options.checkout, options.revision, options.destination, options.reference_port)
     else:
-        render(options.project, options.checkout, options.revision, options.destination, reference_port=options.reference_port)
+        render(options.project, options.checkout, options.revision, options.destination,
+               reference_port=options.reference_port, enrollment=options.enrollment)

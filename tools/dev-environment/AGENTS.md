@@ -1,6 +1,6 @@
 # Stressfrei PHP tools and local Portal clone
 
-Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate checkout at `@CHECKOUT@` on the existing `devteam-stressfrei` binding. Shaw operates the local install and journey. Harrison reviews the commit and evidence independently.
+Installed tooling `@INSTALL_REVISION@`. Development state enrollment `@CANDIDATE@`. Run the launcher from the clean candidate checkout at `@CHECKOUT@` on the existing `devteam-stressfrei` binding. Shaw operates the local install and journey. Harrison reviews the commit and evidence independently.
 
 ## Portless PHP tools
 
@@ -10,7 +10,7 @@ Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate che
 @PROJECT@/dev/dev.sh check
 ```
 
-`update` builds and activates the PHP 8.3 tools image through the bound launcher when a new tools image is needed. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. The launcher validates a private read-only source projection for each commit. Local edits, untracked files and the instance credential file `libraries/twitter/twitter.config.php` stay out of the tools container. Routine tools use an ephemeral writable cache and a tools-only Compose project with its own internal `api` bridge, with no Portal dependencies, host cache, private checkpoint mounts or published ports. Use the launcher for all project toolchain commands.
+`update` builds and activates the PHP 8.3 tools image through the bound launcher when a new tools image is needed. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. Record its actual status. The launcher validates a private read-only source projection for each commit. Local edits, untracked files and the instance credential file `libraries/twitter/twitter.config.php` stay out of the tools container. Routine tools use an ephemeral writable cache and a tools-only Compose project with its own internal `api` bridge, with no Portal dependencies, host cache, private checkpoint mounts or published ports. Use the launcher for all project toolchain commands.
 
 ## Default local Portal setup
 
@@ -45,6 +45,20 @@ The operator checks live network membership, mounts, DB health, requested and ef
 An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Direct `dev.sh start` also closes application readiness before Compose can change services. `reopen` checks the DB against the original owner-side identity record and verifies safe configuration before serving traffic. Restart does not run restore or replace the identity record. Leave readiness closed and inspect the owned state after a missing or changed identity, or a failed or interrupted restore.
 
 Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped lifecycle results against the exact candidate. Keep isolated portless and recorded fixture evidence distinct from a live restore. The normal start binds a fixed port. While a retained clone owns it, only run separately staged checks whose binding, mounts, and resources are isolated from that clone. A staged preflight verifies model configuration without starting services.
+
+## Switch the retained development Portal to an exact revision
+
+Use the existing owner session, the running released development Portal and exclusive use of the registered checkout. Check `dev.sh help` for `switch SELECTOR`. On a clean checkout at the intended commit, run:
+
+```sh
+/home/mariko/projects/stressfrei/dev/dev.sh preflight
+/home/mariko/projects/stressfrei/dev/dev.sh switch "$(git rev-parse --verify HEAD)"
+python3 -B -E /home/mariko/projects/stressfrei/dev/helpers/stressfrei/portal_ops.py smoke
+```
+
+The full commit ID must match checkout HEAD, descend from the installed tooling revision and use the same rendered runtime inputs. `switch` verifies the old and new projections, the managed document links, the existing healthy database and the owner-side restore evidence. It closes readiness and recreates only the app and ingress when the revision changes. It verifies the effective mount, source label, loopback listener and retained evidence before recording the selection and reopening. Record both `Revision` lines and the smoke result. `start` and `reopen` require the selected clean checkout for an ordinary restart. The first Portal request can run the selected application's usual version handling on the retained development database.
+
+On a rejected input before the window, preserve it and verify the intended commit in a clean detached worktree. The live command requires the registered checkout to pass its own guards. On ownership or readback drift, stop. A private `revision-switch-pending` receipt in the development owner-checks directory preserves the old and target commits if the switch is interrupted after admission. Keep readiness closed and retain the receipt, both projections, the staged install bundle and the original DB evidence for owner recovery. Verify DB and restore evidence against the recorded before result, then reconcile only the managed document links and app/ingress in this project against one of the recorded projections. Require a complete live readback before releasing readiness. Use the staged rollback inputs for a verified installation rollback. Application-level changes already committed to the DB require separate review before reverting source.
 
 ## PHP 8.3 comparison
 
@@ -194,5 +208,7 @@ Teardown verifies absence of the TCP 18083 listener, owned Compose resources, th
 ## Installation
 
 Use `render.py` on the exact Git commit, `toolkit/stage.py` with toolkit pin `889654e965d2848d9b3c025aed13b105387333e2`, and the staged installer. In the private bundle keep the new `render` and `toolkit`. Read the previous commit from the installed guide and use that revision's committed `render.py` and toolkit staging scripts to build `rollback-render` and `rollback-toolkit`. The previous install's verified staging artifacts can also supply both directories. Run `toolkit/publication.py capture` with the project root, candidate commit, bundle and the manifest digests in directory order `render`, `toolkit`, `rollback-render`, `rollback-toolkit`. Capture checks the prior bytes and modes against the current install. Use `before/approved-before.json` and the existing engine binding for the installer, then run `readback` with the same arguments on success.
+
+To enable `switch` for the retained development installation, pass `--enrollment FULL_COMMIT_ID` to `render.py` and to each `publication.py` invocation. Use the enrollment commit from the verified retained installation. Stage the new toolkit with `--revision-switch`. Preserve the verified prior render and toolkit for rollback. The enrollment remains the origin of the DB and restore records after the selected source changes. The reference render uses its original setup revision and dedicated guide procedure.
 
 If installation reports a failure, retain its output and run `rollback-readback` to check whether the prior install is intact. If that check fails and `readback` verifies the complete candidate replacement, run the installer from `rollback-toolkit` with `rollback-render`, `before/rollback-before.json` and the same binding, then run `rollback-readback` again. If neither readback verifies, retain the state for scoped recovery. Keep binding contents out of evidence.

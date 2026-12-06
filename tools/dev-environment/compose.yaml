@@ -112,7 +112,7 @@
     "portal": {
       "image": "@PORTAL_IMAGE@",
       "labels": {
-        "org.stressfrei.candidate": "@CANDIDATE@"
+        "org.stressfrei.candidate": "@LIVE_REVISION@"
       },
       "command": [
         "apache2-foreground",
@@ -170,7 +170,7 @@
     "app": {
       "image": "@PORTAL_IMAGE@",
       "labels": {
-        "org.stressfrei.candidate": "@CANDIDATE@"
+        "org.stressfrei.candidate": "@LIVE_REVISION@"
       },
       "command": [
         "/bin/sh",
