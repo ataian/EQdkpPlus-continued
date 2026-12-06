@@ -579,7 +579,7 @@ if (!class_exists("jquery")) {
 				$ids = $id;
 			}
 
-			if(is_array($myarray) && count($myarray) > 0){
+			if(is_array($myarray)){
 				foreach($myarray as $k => $v){
 					$myarray[$k] = $this->sanitize($v, true);
 				}
@@ -768,7 +768,7 @@ if (!class_exists("jquery")) {
 				}
 			}
 
-			if(!$returnJS){
+			if(!$returnJS && !isset($options['return_function'])){
 				$this->tpl->add_js($this->returnJScache['calendar'][$name], 'docready');
 			}
 

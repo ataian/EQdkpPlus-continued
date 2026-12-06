@@ -119,7 +119,8 @@ function bootstrapItemsFixture() {
             public $reviewError = [];
             public $ignoreDissed = 'disenchanted,bank';
             public function config($name) {
-                return ['ignore_dissed' => $this->ignoreDissed, 'no_del_warn' => true, 'itempool_save' => true,
+                if ($name === 'ignore_dissed') return $this->ignoreDissed;
+                return ['no_del_warn' => true, 'itempool_save' => true,
                         'deactivate_adj' => true][$name] ?? 0;
             }
             public function get_cache_data($name) { return $name === 'item' ? [] : 'items'; }
@@ -283,6 +284,8 @@ $valid = new SimpleXMLElement('<raidlog><raiddata><zones><zone><name>Fixture rai
     '<members><member><name>Fixture member</name><times><time>1796585280</time></times></member></members>' .
     '<items/></raiddata></raidlog>');
 expect(plus_format::check($valid)[1] === true, 'Structured no-loot XML failed validation');
+unset($valid->raiddata->zones->zone->name);
+expect(plus_format::check($valid)[1] === false, 'Structured XML accepted a missing zone name');
 
 $rli->ignoreDissed = null;
 requestItems(['checkitem' => 'submit'], 'items.html');

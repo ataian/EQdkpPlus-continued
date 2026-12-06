@@ -52,6 +52,7 @@ class hmultiselect extends html {
 	protected static $type = 'dropdown';
 
 	public $name				= '';
+	public $class;
 	public $options, $todisable, $selectedtext, $filter, $clickfunc;
 	public $disabled			= false;
 

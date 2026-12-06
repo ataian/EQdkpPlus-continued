@@ -39,7 +39,8 @@ class rli_item extends gen_class {
 		$this->items = $this->rli->get_cache_data('item');
 		if($this->in->exists('loots')) $this->load_items();
 		
-		if(strlen($this->config('ignore_dissed'))) $this->toignore = preg_split("/[\s,]+/", $this->config('ignore_dissed'));
+		$ignoredRecipients = $this->config('ignore_dissed') ?? '';
+		if(strlen($ignoredRecipients)) $this->toignore = preg_split("/[\s,]+/", $ignoredRecipients);
 	}
 	
 	public function reset() {
