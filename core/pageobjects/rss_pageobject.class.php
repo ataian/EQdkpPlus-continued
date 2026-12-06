@@ -64,7 +64,7 @@ class rss_pageobject extends pageobject {
 		$feed->feedfile		= $this->env->link.$this->strPathPlain.'?key='.$strExchangeKey;
 		$feed->link			= $this->env->link;
 		$feed->title		= $this->config->get('main_title').$strTitle;
-		$feed->description	= strip_tags(br2nl(xhtml_entity_decode($this->bbcode->remove_embeddedMedia($this->bbcode->remove_shorttags(($arrCategory['description'] ?? ''))))));
+		$feed->description	= strip_tags(br2nl(xhtml_entity_decode($this->bbcode->remove_embeddedMedia($this->bbcode->remove_shorttags($arrCategory['description'] ?? '')))));
 		$feed->published	= time();
 		$feed->language		= 'EN-EN';
 

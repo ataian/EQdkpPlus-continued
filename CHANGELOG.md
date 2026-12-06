@@ -8,3 +8,4 @@
 - Replace the two legacy iCalcreator distributions and migrate Portal calendar feeds and downloads.
 - Apply event visibility checks to single-event and attendance exports and use the exchange key owner for feed selection.
 - Declare template cache fields and preserve literal article text in RSS XML.
+- Use the existing UTF-8 route for native calendar event links.

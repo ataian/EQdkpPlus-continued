@@ -105,7 +105,7 @@ class FixtureCalendar {
             },
             'type' => $GLOBALS['mode'] === 'exchange-appointments' ? 'appointments' : 'raids',
             'calendars' => match ($field) {
-                'feed' => 'http://fixture.invalid/synthetic.ics',
+                'feed' => $GLOBALS['mode'] === 'native' ? '' : 'http://fixture.invalid/synthetic.ics',
                 'color' => '#ffffff',
                 'type' => $args[0] === 7 ? '2' : '1',
                 default => $GLOBALS['mode'] === 'exchange-appointments' ? '5,7' : '5',
@@ -118,11 +118,16 @@ class FixtureCalendar {
                     'notes' => self::NOTE, 'extension' => ['raid_eventid' => 12]],
                 'private_userperm' => $this->eventReader()->get_private_userperm($args[0],
                     str_ends_with($GLOBALS['mode'], '-denied') ? 77 : 31),
-                'time_start' => self::START,
-                'time_end' => self::END,
+                'time_start' => $args[0] === 45 ? strtotime('2026-10-29 23:00Z') : self::START,
+                'time_end' => $args[0] === 45 ? strtotime('2026-10-31 23:00Z') : self::END,
+                'allday' => $args[0] === 45 ? 1 : 0,
+                'extension' => [],
+                'calendar_id' => 7,
+                'private', 'is_owner', 'is_invited', 'joined_invitation', 'check_operatorperm' => false,
+                'creator', 'sharedevent_attendees', 'event_icon' => '',
                 'name' => match ($args[0]) {
                     42 => self::TITLE, 43 => 'Other private event', 44 => 'Other calendar event',
-                    45 => 'Synthetic appointment',
+                    45 => 'Málaga synthetic appointment',
                 },
                 'notes' => $args[0] === 43 ? 'Other private note' : self::NOTE,
                 default => throw new LogicException('Unexpected fixture event field'),
@@ -135,7 +140,7 @@ class FixtureCalendar {
         };
     }
 
-    public function check_auth($permission, $die, $viewer): bool {
+    public function check_auth($permission, $die, $viewer = 0): bool {
         return $this->check_pageobject(substr($permission, 3), $die, $viewer);
     }
     public function check_pageobject($page, $die, $viewer): bool {
@@ -149,6 +154,8 @@ class FixtureCalendar {
         };
     }
     public function newtime($date, $hour, $flag): int { return $date; }
+    public function build($page, $title, $id): string { return "/$page/$title-$id"; }
+    public function date($format, $time): string { return gmdate($format, $time); }
     public function fromformat($value, $format): int { return 0; }
     public function createRepeatableEvents($time, $days): int { return self::START - 86400; }
     public function lang($key): string {
@@ -169,10 +176,10 @@ final class registry {
 class pageobject {
     public $root_path = '/workspace/';
     public $url_id = 42;
-    public $in, $time, $pdh, $config, $user;
+    public $in, $time, $pdh, $config, $user, $routing;
 
     public function __construct() {
-        $this->in = $this->time = $this->pdh = $this->config = $this->user = new FixtureCalendar();
+        $this->in = $this->time = $this->pdh = $this->config = $this->user = $this->routing = new FixtureCalendar();
     }
 }
 
@@ -186,14 +193,16 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
-if ($mode === 'incoming') {
-    stream_wrapper_unregister('http');
-    stream_wrapper_register('http', FixtureCalendarStream::class);
+if ($mode === 'incoming' || $mode === 'native') {
+    if ($mode === 'incoming') {
+        stream_wrapper_unregister('http');
+        stream_wrapper_register('http', FixtureCalendarStream::class);
+    }
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     $page = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
     (new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
-    $events = $page->get_json_helper(5);
-    echo json_encode(['version' => ICALCREATOR_VERSION, 'events' => $events], JSON_THROW_ON_ERROR);
+    $events = $page->get_json_helper($mode === 'native' ? 7 : 5);
+    echo json_encode(['version' => defined('ICALCREATOR_VERSION') ? ICALCREATOR_VERSION : null, 'events' => $events], JSON_THROW_ON_ERROR);
     exit;
 }
 

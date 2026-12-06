@@ -138,6 +138,11 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert received["version"] == "iCalcreator 2.40.10"
     assert not incoming.stderr, incoming.stderr
 
+    native = calendar("native")
+    events = json.loads(native.stdout)["events"]
+    assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]
+    assert not native.stderr, native.stderr
+
     for mode in ("single", "exchange"):
         result = calendar(mode)
         lines = result.stdout.splitlines()
@@ -157,9 +162,23 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
 
     appointments = calendar("exchange-appointments")
     assert [line for line in appointments.stdout.splitlines() if line.startswith("SUMMARY:")] == [
-        "SUMMARY:Synthetic appointment"
+        "SUMMARY:Málaga synthetic appointment"
     ] and not appointments.stderr
+    assert "DTSTART:20261029T230000Z" in appointments.stdout
+    assert "DTEND:20261031T230000Z" in appointments.stdout
     uninvited = calendar("exchange-uninvited")
     assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
     assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
+
+# The whole-tree launcher check selects *.php. These shipped examples and the
+# environment template contain PHP but use non-runtime filename extensions.
+alternate_php = (
+    Path("/workspace/config.php.example"),
+    *sorted(Path("/workspace/libraries/elfinder/php").glob("connector*.php-dist")),
+    Path("/workspace/libraries/twitter/twitter.config.php.example"),
+    assets / "helpers/instance.php.in",
+)
+for path in alternate_php:
+    subprocess.run(["php", "-l", str(path)], check=True, stdout=subprocess.DEVNULL)
+print(f"Lint passed for {len(alternate_php)} PHP example and template sources outside the *.php inventory")
