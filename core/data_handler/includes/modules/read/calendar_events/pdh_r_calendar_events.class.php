@@ -461,7 +461,8 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 		}
 
 		public function get_notes($id, $bbcode2html=false){
-			return 	($bbcode2html) ?  $this->bbcode->toHTML($this->events[$id]['notes']) : $this->bbcode->remove_bbcode($this->events[$id]['notes']);
+			$note = $this->events[$id]['notes'] ?? '';
+			return ($bbcode2html) ? $this->bbcode->toHTML($note) : $this->bbcode->remove_bbcode($note);
 		}
 
 		public function get_html_notes($id){

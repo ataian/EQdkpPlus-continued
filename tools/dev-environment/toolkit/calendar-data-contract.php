@@ -1103,7 +1103,7 @@ if ($mode === 'raid-render') {
         }
     }
     $fixture->hasGuest = false;
-    foreach ([[null, '', ''], ['[b]Fixture[/b] & text', '<b>Fixture</b> &amp; text', 'Fixture & text']] as [$raw, $html, $plain]) {
+    foreach ([[null, '', ''], ['[b]Fixture[/b] & text', '<strong>Fixture</strong> &amp; text', 'Fixture & text']] as [$raw, $html, $plain]) {
         $fixture->eventNote = $raw;
         if ($listing->get_json_helper(5)[0]['note'] !== $html || $fixture->get('calendar_events', 'notes', [42]) !== $plain) {
             throw new LogicException('Native calendar must preserve empty or formatted event notes');
