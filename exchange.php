@@ -172,10 +172,13 @@ if(registry::register('input')->get('out') != ''){
 					);
 
 					if($description_usercontent){
-						$e->newValarm()
+						// Legacy feeds keep the original component as well as its reminder variant.
+						$reminder = clone $e;
+						$reminder->newValarm()
 							->setAction('DISPLAY')
-							->setDescription($e->getSummary())
+							->setDescription($reminder->getSummary())
 							->setTrigger('-PT1H');
+						$v->setComponent($reminder);
 					}
 				}
 			}
