@@ -158,6 +158,18 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     }), (note, mixed_events)
     assert not mixed.stderr, mixed.stderr
 
+    raid_controls = {
+        "invited-raid-groups": "[true,true,false]",
+        "attendee-writer": "Production attendee writer preserved first signup and existing-row update",
+    }
+    raid_failures = {}
+    for mode, expected in raid_controls.items():
+        result = calendar(mode)
+        if result.stderr or result.stdout != expected:
+            raid_failures[mode] = (result.stdout, result.stderr)
+    assert not raid_failures, raid_failures
+    print("Calendar groups and production attendee writer preserved invitation and row semantics")
+
     signup_modes = ("signup-single", "signup-bulk", "signup-bulk-mixed",
                     "signup-single-private", "signup-bulk-private",
                     "signup-unlinked", "signup-outside-scope")

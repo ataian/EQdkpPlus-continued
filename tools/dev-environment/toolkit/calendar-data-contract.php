@@ -92,6 +92,7 @@ class FixtureCalendar {
     public string $header_format = '';
     public array $data = ['user_id' => -1];
     public array $style = ['style_id' => 11];
+    public ?array $raidInvites = null;
     private static string $message;
 
     public function __construct() {
@@ -100,6 +101,7 @@ class FixtureCalendar {
             'exchange-uninvited', 'exchange-denied' => 31,
             default => -1,
         };
+        if (str_ends_with($GLOBALS['mode'] ?? '', '-group')) $this->raidInvites = [8, 9];
     }
 
     public function assign_vars($values): void { self::$message = $values['MSG_TEXT']; }
@@ -117,6 +119,18 @@ class FixtureCalendar {
             44 => ['calendar_id' => 6, 'private' => 0],
             45 => ['calendar_id' => 7, 'private' => 0],
         ];
+        if ($this->raidInvites !== null) {
+            $reader->events[42]['creator'] = 67;
+            $reader->events[42]['extension'] = ['calendarmode' => 'raid', 'invited_raidgroup' => $this->raidInvites];
+        }
+        return $reader;
+    }
+
+    private function raidGroups(): pdh_r_raid_groups_members {
+        require_once '/workspace/core/data_handler/includes/modules/read/raid_groups_members/pdh_r_raid_groups_members.class.php';
+        $reader = new pdh_r_raid_groups_members();
+        $reader->pdh = $this;
+        $reader->raid_memberships = [17 => [9 => 0], 18 => [10 => 1]];
         return $reader;
     }
 
@@ -142,12 +156,14 @@ class FixtureCalendar {
             },
             'eventid' => 42,
             'event' => self::TITLE,
+            'member' => match ($args[0] ?? 0) { 31 => [17], 77 => [18], default => [] },
+            'raid_groups_members' => $this->raidGroups()->{'get_'.$field}(...$args),
             'calendar_events' => match ($field) {
                 'id_list' => $this->eventReader()->get_id_list(...$args),
                 'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END,
                     'notes' => self::NOTE, 'extension' => ['raid_eventid' => 12]],
                 'private_userperm' => $this->eventReader()->get_private_userperm($args[0],
-                    str_ends_with($GLOBALS['mode'], '-denied') ? 77 : 31),
+                    $args[1] ?? (str_ends_with($GLOBALS['mode'], '-denied') ? 77 : 31)),
                 'time_start' => $args[0] === 45 ? strtotime('2026-10-29 23:00Z') : self::START,
                 'time_end' => $args[0] === 45 ? strtotime('2026-10-31 23:00Z') : self::END,
                 'allday' => $args[0] === 45 ? 1 : 0,
@@ -167,7 +183,7 @@ class FixtureCalendar {
             'guildtag' => 'Synthetic',
             'calendar_raids_attendees' => $field === 'html_status'
                 ? (($GLOBALS['mode'] === 'exchange-cross-session' && $args === [42, 31, false]) ? '1' : '')
-                : [],
+                : ($field === 'myattendees' && $this->raidInvites !== null ? null : []),
             default => '',
         };
     }
@@ -259,6 +275,82 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if ($mode === 'invited-raid-groups') {
+    $fixture = new FixtureCalendar();
+    $fixture->raidInvites = [8, 9];
+    $gate = static fn($viewer) => $fixture->get('calendar_events', 'private_userperm', [42, $viewer]);
+    $laterGroup = $gate(31);
+    $fixture->raidInvites = [];
+    echo json_encode([$laterGroup, $gate(67), $gate(31)], JSON_THROW_ON_ERROR);
+    exit;
+}
+if ($mode === 'attendee-writer') {
+    abstract class gen_class { public $db, $time, $pdh, $logs; }
+    require '/workspace/core/logs.class.php';
+    require '/workspace/core/data_handler/includes/modules/write/pdh_w_generic.class.php';
+    require '/workspace/core/data_handler/includes/modules/write/calendar_raids_attendees/pdh_w_calendar_raids_attendees.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/calendar_raids_attendees/pdh_r_calendar_raids_attendees.class.php';
+    $query = new class {
+        public array $row = [];
+        public int $insertId = 51;
+        private string $sql;
+        private array $values;
+        public function prepare($sql): self { $this->sql = $sql; return $this; }
+        public function set($values): self { $this->values = $values; return $this; }
+        public function execute(...$keys): self {
+            if ($this->sql === 'INSERT INTO __calendar_raid_attendees :p' && !$keys && !$this->row) {
+                $this->row = $this->values;
+            } elseif (str_starts_with($this->sql, 'UPDATE __calendar_raid_attendees') && $keys === [17, 42]) {
+                $this->row = $this->values + $this->row;
+            } else {
+                throw new LogicException('Unexpected attendance write');
+            }
+            return $this;
+        }
+    };
+    $reader = new pdh_r_calendar_raids_attendees();
+    $writer = new class extends pdh_w_calendar_raids_attendees {
+        public array $audit = [];
+        public function __construct() {}
+        public function log_insert($tag, $values, $record_id, $record='', $admin_action=true, $plugin='', $userid=false) {
+            $this->audit[] = [$tag, $values, $record_id];
+        }
+    };
+    $writer->db = $query;
+    $writer->time = new FixtureCalendar();
+    $writer->logs = (new ReflectionClass(logs::class))->newInstanceWithoutConstructor();
+    $writer->pdh = $reader->pdh = new class($reader) {
+        public array $hooks = [];
+        public function __construct(private pdh_r_calendar_raids_attendees $reader) {}
+        public function get($module, $field, $args) {
+            return match ([$module, $field]) {
+                ['member', 'connection_id'] => [17], ['member', 'name'] => 'Fixture member',
+                ['calendar_events', 'name'] => 'Fixture raid', ['raid_groups_members', 'memberships'] => [9],
+                ['calendar_raids_attendees', 'note'], ['calendar_raids_attendees', 'status'] => $this->reader->{'get_'.$field}(...$args),
+            };
+        }
+        public function enqueue_hook($hook, $args): void { $this->hooks[] = [$hook, $args]; }
+    };
+    $insert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
+    $cache = new ReflectionProperty(pdh_r_calendar_raids_attendees::class, 'attendees');
+    $cache->setValue($reader, [42 => [17 => $query->row]]);
+    $visible = $reader->get_myattendees(42, 31);
+    if ($insert !== 51 || $visible['member_id'] !== 17 || $visible['calendar_events_id'] !== 42 ||
+        $visible['signup_status'] !== 1 || $visible['member_role'] !== 2 || $visible['raidgroup'] !== 9 ||
+        $visible['note'] !== FixtureCalendar::NOTE || $visible['timestamp_signup'] !== FixtureCalendar::START) {
+        throw new LogicException('First signup did not persist the expected readable attendance row');
+    }
+    $update = $writer->update_status(42, 17, 2, 2, 9, 17);
+    $cache->setValue($reader, [42 => [17 => $query->row]]);
+    $visible = $reader->get_myattendees(42, 31);
+    if ($update !== false || $visible['signup_status'] !== 2 || $visible['note'] !== FixtureCalendar::NOTE ||
+        count($writer->audit) !== 2 || $writer->audit[1][1]['{L_MEMBER}'] !== 'Fixture member' ||
+        $writer->pdh->hooks !== array_fill(0, 2, ['calendar_raid_attendees_update', [42]])) {
+        throw new LogicException('Updating the existing signup changed its readback, audit or refresh behavior');
+    }
+    echo 'Production attendee writer preserved first signup and existing-row update';
+    exit;
+}
 if (str_starts_with($mode, 'signup-')) {
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
@@ -307,6 +399,7 @@ if (str_starts_with($mode, 'signup-')) {
             };
         }
         public function put($module, $action, $values): bool {
+            if (str_ends_with($this->mode, '-private')) throw new LogicException('Denied signup reached the write seam');
             $this->writes[] = [$module, $action, $values];
             return false;
         }
