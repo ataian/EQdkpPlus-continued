@@ -374,6 +374,7 @@ if (str_starts_with($mode, 'signup-')) {
         public int $id = 31;
         public array $writes = [];
         public array $notifications = [];
+        public array $messages = [];
         public function __construct(private string $mode) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
@@ -423,10 +424,11 @@ if (str_starts_with($mode, 'signup-')) {
         public function put($module, $action, $values): int|false {
             if (str_ends_with($this->mode, '-private')) throw new LogicException('Denied signup reached the write seam');
             $this->writes[] = [$module, $action, $values];
-            return $this->mode === 'signup-single-failed' ? false : 0;
+            return str_ends_with($this->mode, '-failed') ? false : 0;
         }
         public function exists($key): bool { return false; }
         public function process_hook_queue(): void {}
+        public function message($text, $title, $style): void { $this->messages[] = $style; }
         public function add($type, $key, $name, $link, $recipients, $title): void {
             $this->notifications[] = [$type, $key, array_values($recipients)];
         }
@@ -448,10 +450,10 @@ if (str_starts_with($mode, 'signup-')) {
         $page->update_status();
     } else {
         $page = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
-        $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
+        $page->in = $page->pdh = $page->config = $page->time = $page->user = $page->core = $fixture;
         $page->mass_signin();
     }
-    $expected = in_array($mode, ['signup-single', 'signup-single-group', 'signup-single-failed', 'signup-bulk', 'signup-bulk-mixed'], true)
+    $expected = in_array($mode, ['signup-single', 'signup-single-group', 'signup-single-failed', 'signup-bulk', 'signup-bulk-mixed', 'signup-bulk-failed'], true)
         ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
     if ($fixture->writes !== $expected) {
         throw new LogicException('Unexpected signup writes');
@@ -466,6 +468,9 @@ if (str_starts_with($mode, 'signup-')) {
     }
     if ($mode === 'signup-single-failed' && ($page->result['style'] ?? null) !== 'error') {
         throw new LogicException('Rejected signup must be reported as a save error');
+    }
+    if ($fixture->messages !== ($mode === 'signup-bulk-failed' ? ['error'] : [])) {
+        throw new LogicException('Bulk signup must report a rejected write');
     }
     echo 'Signup policy preserved';
     exit;

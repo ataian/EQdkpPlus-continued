@@ -336,7 +336,7 @@ $comments->hooks = new class {
     public function process($hook, $data, $return) { ++$this->calls; return $data; }
 };
 $comments->ntfy = new class extends notifications {
-    public $pdh, $user, $comments;
+    public $pdh, $user, $comments, $routing, $time;
     public function __construct() {}
 };
 $comments->ntfy->user = $viewer;
@@ -346,6 +346,15 @@ $comments->ntfy->pdh = new class($comments->pdh) {
     public function __construct(private object $policy) {}
     public function get($module, $field, $arguments) {
         if (in_array($module, ['comment', 'articles', 'calendar_events'], true)) return $this->policy->get($module, $field, $arguments);
+        if ($module === 'notifications' && in_array($arguments[0], [60, 61], true)) {
+            return match ($field) {
+                'data' => ['user_id' => 4, 'type' => $arguments[0] === 60 ? 'comment_new_article' : 'calendarevent_new',
+                    'dataset_id' => $arguments[0] === 60 ? 55 : 42],
+                'type' => $arguments[0] === 60 ? 'comment_new_article' : 'calendarevent_new',
+                'username' => 'Fixture notice author', 'additional_data' => 'Fixture event title',
+                'time' => 1, 'link' => '/fixture-event', 'read' => 0,
+            };
+        }
         return match ([$module, $field, $arguments]) {
             ['user', 'notification_articlecategory_abos', [1, 34]] => [4],
             ['user', 'notification_articlecategory_abos', [1, 55]] => [4, 5],
@@ -353,8 +362,9 @@ $comments->ntfy->pdh = new class($comments->pdh) {
             ['user', 'notification_abo', ['comment_new_userwall', 2]],
             ['user', 'notification_abo', ['calendarevent_new', 4]], ['user', 'notification_abo', ['calendarevent_new', 5]] => true,
             ['notifications', 'all_notifications_for_user', [4]], ['notifications', 'notifications_for_user', [4]] => [60, 61],
-            ['notifications', 'data', [60]] => ['user_id' => 4, 'type' => 'comment_new_article', 'dataset_id' => 55],
-            ['notifications', 'data', [61]] => ['user_id' => 4, 'type' => 'calendarevent_new', 'dataset_id' => 42],
+            ['notification_types', 'data', ['comment_new_article']], ['notification_types', 'data', ['calendarevent_new']] => [
+                'prio' => 0, 'category' => 'calendar', 'name' => '{PRIMARY} {ADDITIONAL}', 'icon' => '', 'group' => 0, 'group_at' => 0,
+            ],
             default => throw new LogicException('Article notification tried to resolve an unconfigured delivery method'),
         };
     }
@@ -397,9 +407,13 @@ $comments->ntfy->pdh->calls = [];
 $comments->ntfy->add('comment_new_article', 55, 'Fixture author', '/event', false, 'Fixture title', 1);
 $comments->ntfy->add('calendarevent_new', 42, 'Fixture author', '/event', [4, 5], 'Fixture title');
 $viewer->id = 4;
+$comments->ntfy->routing = new class { public function build($page): string { return '/'.$page; } };
+$comments->ntfy->time = new class { public function nice_date($time): string { return 'Fixture time'; } };
 if ($comments->ntfy->pdh->calls !== [
     ['notifications', 'add', 'comment_new_article', 4], ['notifications', 'add', 'calendarevent_new', 4],
-] || !$comments->ntfy->canViewStored(60) || !$comments->ntfy->canViewStored(61)) {
+] || !$comments->ntfy->canViewStored(60) || !$comments->ntfy->canViewStored(61) ||
+    array_column($comments->ntfy->getAllUserNotifications(), 'name') !== array_fill(0, 2, 'Fixture notice author Fixture event title') ||
+    $comments->ntfy->createNotifications()['count'] !== 2) {
     throw new LogicException('Eligible recipient lost the existing private event delivery');
 }
 $comments->pdh->eventVisible = false;
@@ -450,5 +464,11 @@ $wallReader->privacy = ['priv_wall_posts_read' => 2, 'priv_wall_posts_write' => 
 $viewer->id = $comments->UserID = 2;
 if (!str_contains($comments->Content('2', 'userwall', true), 'reply-trigger')) {
     throw new LogicException('The owner lost access to an owner-only wall');
+}
+ob_start();
+$comments->Save();
+if (!str_contains(ob_get_clean(), 'Synthetic wall note') || count($comments->pdh->writes) !== 2 ||
+    count($comments->ntfy->pdh->calls) !== 1) {
+    throw new LogicException('Owner-only wall refused its owner or notified the posting owner');
 }
 echo "Wall comments preserve profile access and independent read/write privacy\n";

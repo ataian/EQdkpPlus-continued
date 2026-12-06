@@ -170,7 +170,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not raid_failures, raid_failures
     print("Calendar groups and production attendee writer preserved invitation and row semantics")
 
-    signup_modes = ("signup-single", "signup-single-group", "signup-single-failed", "signup-bulk", "signup-bulk-mixed",
+    signup_modes = ("signup-single", "signup-single-group", "signup-single-failed", "signup-bulk", "signup-bulk-mixed", "signup-bulk-failed",
                     "signup-single-private", "signup-bulk-private",
                     "signup-unlinked", "signup-outside-scope")
     signup_failures = {}
