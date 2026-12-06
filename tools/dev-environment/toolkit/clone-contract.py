@@ -172,7 +172,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
         "invited-raid-groups": "[false,true,false,false,true,true,true]",
         "attendee-writer": "Production attendee writer preserved status and native same-status edits with audited success and bounded rejection",
-        "raid-logs": "Authorized native raid log handler preserved scoped rows and title",
+        "raid-logs": "Native raid log handler preserved audit-scoped rows and gated the event title",
         "moderator-add-unsigned": "Native moderator batch notified only the accepted attendance write",
     }
     raid_failures = {}

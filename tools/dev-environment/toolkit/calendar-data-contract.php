@@ -695,9 +695,12 @@ if ($mode === 'attendee-writer') {
     exit;
 }
 if ($mode === 'raid-logs') {
+    error_reporting(E_ALL);
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
     $fixture = new class extends FixtureCalendar {
         public array $vars = [];
+        public int $eventReads = 0;
+        public function __construct() { $this->raidInvites = [9]; }
         public function check_auth($permission, $die, $viewer = 0): bool {
             if ($die) throw new LogicException('Authorized log viewer reached the denial path');
             return $permission === 'a_logs_view';
@@ -709,13 +712,17 @@ if ($mode === 'raid-logs') {
                 }
                 return [71, 72];
             }
+            if ($key === 'calendar_events' && $field === 'private_userperm') {
+                return parent::get($key, $field, [$args[0], $this->data['user_id']]);
+            }
+            if ($key === 'calendar_events' && $field === 'data') ++$this->eventReads;
             return match ($key) {
                 'event' => 'Fixture raid 100%', 'start' => 0,
                 default => parent::get($key, $field, $args),
             };
         }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
-        public function lang($key): string { return 'Calendar: %s'; }
+        public function lang($key): string { return $key === 'view_logs' ? 'View Logs' : 'Calendar: %s'; }
         public function assign_vars($values): void { $this->vars += $values; }
         public function set_vars($values): void { $this->assign_vars($values); }
     };
@@ -741,14 +748,22 @@ if ($mode === 'raid-logs') {
         }
     };
     $page->in = $page->user = $page->pdh = $page->time = $page->tpl = $page->core = $fixture;
-    $page->display_logs();
-    $vars = $fixture->vars;
-    if ($vars['LOGS_LIST'] !== '<tr><td>Fixture log 71</td></tr><tr><td>Fixture log 72</td></tr>' ||
-        $vars['LOGS_PAGINATION'] !== '' || $vars['HPTT_LOGS_COUNT'] !== 4 || $vars['S_COMMENTS'] ||
-        $vars['page_title'] !== 'Fixture raid 100%, 10:30 10:30' || $vars['template_file'] !== 'calendar/viewlogs.html') {
-        throw new LogicException('Authorized raid log dialog lost its table or title');
+    foreach ([31 => 'Fixture raid 100%, 10:30 10:30', 77 => 'View Logs'] as $viewer => $title) {
+        $fixture->data['user_id'] = $viewer;
+        $fixture->vars = [];
+        $fixture->eventReads = 0;
+        $page->display_logs();
+        $vars = $fixture->vars;
+        if ($vars['LOGS_LIST'] !== '<tr><td>Fixture log 71</td></tr><tr><td>Fixture log 72</td></tr>' ||
+            $vars['LOGS_PAGINATION'] !== '' || $vars['HPTT_LOGS_COUNT'] !== 4 || $vars['S_COMMENTS'] ||
+            $vars['template_file'] !== 'calendar/viewlogs.html') {
+            throw new LogicException('Raid log dialog lost its audit-scoped table');
+        }
+        if ($vars['page_title'] !== $title || $fixture->eventReads !== ($viewer === 31 ? 1 : 0)) {
+            throw new LogicException('Raid log title must follow existing private-event eligibility without changing audit access');
+        }
     }
-    echo 'Authorized native raid log handler preserved scoped rows and title';
+    echo 'Native raid log handler preserved audit-scoped rows and gated the event title';
     exit;
 }
 if ($mode === 'moderator-add-unsigned') {
