@@ -179,6 +179,75 @@ with TemporaryDirectory() as directory:
 print("Reference fresh-path control created, reused and refused drift without disturbing retained state")
 
 with TemporaryDirectory() as directory:
+    cache = Path(directory)
+    restore = cache / "restore"
+    restore.mkdir()
+    ready = cache / "ready"
+    portal_ops.write(cache / "canary-complete", revision)
+    db_id = "a" * 64
+    identity = f"{db_id}\n20:30"
+    observed = Mock(return_value=identity)
+    probe = Mock(side_effect=Rejected("synthetic enrollment failed"))
+    db = {"Id": db_id, "NetworkSettings": {"Networks": {"recorded_db": {"IPAddress": "192.0.2.10"}}}}
+    bound = Mock(sql=Mock(return_value=[db_id[:12]]), docker=Mock(return_value=b"20:29"),
+                 resources=Mock(return_value={"db": db}))
+    source = cache / "synthetic-archive"
+    portal_ops.write(source, "synthetic")
+    resolve = Mock(return_value=source)
+    worker = Mock(return_value=0)
+    with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore, READY=ready, REFERENCE=True, MODEL="recorded",
+                        database_identity=observed, stopped_storage_identity=probe, resolve_input=resolve):
+        rejects(lambda: portal_ops.arm(bound), "synthetic enrollment failed")
+        assert not (restore / "isolation-approved").exists(), "failed enrollment published restore approval"
+        assert not (cache / "retained-datadir").exists() and not ready.exists()
+        recorded = (cache / "retained-db").stat().st_ino
+
+        probe.side_effect = None
+        probe.return_value = "20:29", "20:30"
+        portal_ops.arm(bound)
+        assert (restore / "isolation-approved").read_text() == db_id[:12]
+        assert (cache / "retained-db").stat().st_ino == recorded
+
+        # Model a pre-fix partial arm in the disposable fixture.
+        (cache / "retained-datadir").unlink()
+        for verb in ("restore", "verify-restore"):
+            rejects(lambda: portal_ops.run_restore(bound, verb, worker, 3), "verified database identity is missing")
+        resolve.assert_not_called()
+        worker.assert_not_called()
+        observed.return_value = "b" * 64 + "\n20:30"
+        rejects(lambda: portal_ops.arm(bound), "verified enrollment checkpoint differs")
+        observed.return_value = identity
+
+        def verify_before_approval(_bound):
+            assert not (restore / "isolation-approved").exists()
+            return "20:29", "20:30"
+
+        probe.side_effect = verify_before_approval
+        portal_ops.arm(bound)
+        assert (cache / "retained-db").stat().st_ino == recorded
+        assert (cache / "retained-datadir").read_text() == "20:29"
+        assert (restore / "isolation-approved").read_text() == db_id[:12] and not ready.exists()
+        probe.side_effect = None
+        probe.return_value = "20:99", "20:30"
+        rejects(lambda: portal_ops.run_restore(bound, "restore", worker, 3), "verified database storage identity differs")
+        resolve.assert_not_called()
+        worker.assert_not_called()
+
+        def recorded_restore(stream, address, hostname, lock):
+            assert stream.read() == b"synthetic"
+            assert (address, hostname, lock) == ("192.0.2.10", db_id[:12], 3)
+            (restore / "restore-attempted").touch()
+            return 0
+
+        probe.return_value = "20:29", "20:30"
+        worker.side_effect = recorded_restore
+        portal_ops.run_restore(bound, "restore", worker, 3)
+        worker.assert_called_once()
+        assert (restore / "import-complete").is_file() and not ready.exists()
+        rejects(lambda: portal_ops.arm(bound), "closed unarmed state with canary evidence is required")
+print("Reference enrollment failure refused both restore verbs, rejected target drift, and retried on the same DB before worker admission")
+
+with TemporaryDirectory() as directory:
     project = Path(directory)
     state = project / ".local/portal-state"
     state.mkdir(mode=0o700, parents=True)

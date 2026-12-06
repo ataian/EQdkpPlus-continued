@@ -629,14 +629,31 @@ def database_checkpoint():
 
 
 def read_storage_checkpoint(name, pattern):
-    checkpoint = CACHE / name
+    identity = read_checkpoint(CACHE / name)
+    require(re.fullmatch(pattern, identity), "invalid database identity record")
+    return identity
+
+
+def read_checkpoint(checkpoint):
     require(os.path.lexists(checkpoint), "verified database identity is missing")
     info = checkpoint.lstat()
     require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
             and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "invalid database identity record")
-    identity = checkpoint.read_text()
-    require(re.fullmatch(pattern, identity), "invalid database identity record")
-    return identity
+    return checkpoint.read_text()
+
+
+def publish_checkpoint(path, text):
+    with NamedTemporaryFile(mode="w", dir=path.parent) as staged:
+        staged.write(text)
+        staged.flush()
+        os.link(staged.name, path)
+
+
+def keep_checkpoint(path, text):
+    if os.path.lexists(path):
+        require(read_checkpoint(path) == text, "verified enrollment checkpoint differs")
+    else:
+        publish_checkpoint(path, text)
 
 
 def verify_database(bound):
@@ -661,29 +678,48 @@ def stopped_storage_identity(bound):
     return tuple(observed)
 
 
-def record_reference_storage(bound):
-    require(REFERENCE, "storage enrollment requires the dedicated reference project")
-    bound.readback()
-    identity = verify_database(bound)
+def reference_storage_identity(bound, identity):
     container, schema = identity.splitlines()
     root = bound.docker("exec", container, "stat", "-c", "%d:%i", "/var/lib/mysql").decode().strip()
     require(stopped_storage_identity(bound) == (root, schema) and verify_database(bound) == identity,
             "verified database storage identity differs")
-    write(CACHE / "retained-datadir", root)
+    return root
+
+
+def record_reference_storage(bound):
+    require(REFERENCE, "storage enrollment requires the dedicated reference project")
+    bound.readback()
+    root = reference_storage_identity(bound, verify_database(bound))
+    publish_checkpoint(CACHE / "retained-datadir", root)
     print("Reference datadir recorded against the original live database and schema identity")
 
 
 def arm(bound):
     bound.readback()
+    approved = RESTORE / "isolation-approved"
+    datadir = CACHE / "retained-datadir"
+    legacy_partial = REFERENCE and os.path.lexists(approved) and not os.path.lexists(datadir)
     require((CACHE / "canary-complete").read_text() == CANDIDATE and not os.path.lexists(READY)
-            and not os.path.lexists(RESTORE / "isolation-approved"), "closed unarmed state with canary evidence is required")
+            and (legacy_partial or not os.path.lexists(approved))
+            and not any(os.path.lexists(RESTORE / name) for name in
+                        ("restore-attempted", "import-complete", "comparison-complete")),
+            "closed unarmed state with canary evidence is required")
     identity = database_identity(bound)
     hostname, = bound.sql("SELECT @@hostname;", container=identity.splitlines()[0])
     require(re.fullmatch(r"[a-f0-9]{12}", hostname) and database_identity(bound) == identity, "invalid DB identity")
-    write(CACHE / "retained-db", identity)
-    write(RESTORE / "isolation-approved", hostname)
+    database = CACHE / "retained-db"
     if REFERENCE:
-        record_reference_storage(bound)
+        if legacy_partial:
+            require(database_checkpoint() == identity and read_checkpoint(approved) == hostname,
+                    "verified enrollment checkpoint differs")
+            approved.unlink()
+        require(not os.path.lexists(datadir) or os.path.lexists(database), "database enrollment checkpoint is missing")
+        keep_checkpoint(database, identity)
+        keep_checkpoint(datadir, reference_storage_identity(bound, identity))
+    else:
+        publish_checkpoint(database, identity)
+    # Publish approval only after the reference storage records are in place.
+    publish_checkpoint(approved, hostname)
     print("Operator isolation checkpoint recorded")
 
 
@@ -742,11 +778,14 @@ def run_restore(bound, verb, worker, lock):
     identity = verify_database(bound)
     container = identity.splitlines()[0]
     bound.readback()
+    if REFERENCE:
+        root = read_storage_checkpoint("retained-datadir", r"[0-9]+:[0-9]+")
+        require(reference_storage_identity(bound, identity) == root, "verified database storage identity differs")
     db = bound.resources().get("db", {})
     require(db.get("Id") == container, "verified database identity differs")
     address = str(IPv4Address(db["NetworkSettings"]["Networks"][MODEL + "_db"]["IPAddress"]))
     hostname, = bound.sql("SELECT @@hostname;", container=container)
-    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and (RESTORE / "isolation-approved").read_text() == hostname,
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and read_checkpoint(RESTORE / "isolation-approved") == hostname,
             "approved restore server changed")
     if verb == "verify-restore":
         require(not os.path.lexists(CACHE / "archive-counts-complete"), "archive readback already recorded")
