@@ -37,6 +37,10 @@ if(!class_exists('wow')) {
 		protected $filters			= array();
 		protected $realmlist		= array();
 		protected $professions		= array();
+		public $talents;
+		public $classrole;
+		public $chartooltip;
+		public $strStaticIconUrl;
 		public $objects				= array('bnet_armory');												// eventually there are some objects (php-classes) in this game
 		public $no_reg_obj			= array('bnet_armory');												// a list with all objects, which dont need registry
 		public $langs				= array('english', 'german');										// in which languages do we have information?
