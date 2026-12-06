@@ -182,3 +182,55 @@ alternate_php = (
 for path in alternate_php:
     subprocess.run(["php", "-l", str(path)], check=True, stdout=subprocess.DEVNULL)
 print(f"Lint passed for {len(alternate_php)} PHP example and template sources outside the *.php inventory")
+
+subprocess.run(
+    ["php", "-r", r"""
+define('EQDKP_INC', true);
+abstract class gen_class {}
+require '/workspace/core/constants.php';
+require '/workspace/core/core.functions.php';
+require '/workspace/core/exchange/data.php';
+require '/workspace/core/data_export.class.php';
+
+$metadata = new class {
+    public bool $token = false;
+    public function getIsApiTokenRequest(): bool { return $this->token; }
+    public function get($name, $field = '') { return $field === 'id_list' ? [] : ''; }
+    public function get_page_settings(): array { return ['table_presets' => []]; }
+    public function get_eqdkp_base_layout(): string { return ''; }
+    public function sort($list): array { return $list; }
+};
+$info = new class($metadata) extends exchange_data {
+    public $pex, $config;
+    public function __construct($metadata) { $this->pex = $this->config = $metadata; }
+};
+$roster = new class($metadata) extends content_export {
+    public $pdh, $config;
+    public function __construct($metadata) { $this->pdh = $this->config = $metadata; }
+};
+
+if (VERSION_EXT !== '2.3.40' || VERSION_INT !== '2.3.40.0' ||
+    $info->get_data([], [])['eqdkp']['version'] !== '' ||
+    $roster->export()['eqdkp']['version'] !== '2.3') {
+    throw new LogicException('Portal version or public export format changed');
+}
+$metadata->token = true;
+if ($info->get_data([], [])['eqdkp']['version'] !== VERSION_EXT ||
+    $roster->export(blnIsAPITokenRequest: true)['eqdkp']['version'] !== VERSION_EXT) {
+    throw new LogicException('Token-authenticated version exports disagree');
+}
+foreach (glob('/workspace/plugins/*/*_plugin_class.php') as $plugin) {
+    preg_match_all("/'plus_version'\\s*=>\\s*'([^']+)'/", file_get_contents($plugin), $requirements);
+    if (!$requirements[1]) {
+        throw new LogicException('Missing plugin version declaration in the shipped inventory');
+    }
+    foreach ($requirements[1] as $required) {
+        if (compareVersion('2.3.39.0', $required) < 0 || compareVersion(VERSION_INT, $required) < 0) {
+            throw new LogicException('A shipped plugin minimum does not admit both versions');
+        }
+    }
+}
+echo "Portal version exports and shipped plugin version comparisons passed\n";
+"""],
+    check=True,
+)
