@@ -264,6 +264,7 @@ if (str_starts_with($mode, 'signup-')) {
                 'member_note', 'signupnote' => self::NOTE,
                 'member' => match ($field) {
                     'connection_id' => $this->mode === 'signup-unlinked' ? false : [17],
+                    'userid' => [],
                     'defaultrole' => $this->mode === 'signup-unlinked'
                         ? throw new LogicException('Unlinked character reached role lookup') : 2,
                 },

@@ -44,6 +44,11 @@ class calendar_pageobject extends pageobject {
 	// sign into multiple raids in the raid list
 	public function mass_signin(){
 		$eventids = $this->in->getArray('selected_ids', 'int');
+		$memberId = $this->in->get('member_id', 0);
+		$userChars = $this->pdh->get('member', 'connection_id', array($this->user->id));
+		if($memberId <= 0 || !is_array($userChars) || !in_array($memberId, $userChars)){
+			return;
+		}
 		if(is_array($eventids)){
 		    $signupstatus	= $this->in->get('member_signupstatus', 0);
 		    $arrConfirmRaidgroups	= $this->config->get('calendar_raid_confirm_raidgroupchars');
@@ -53,10 +58,13 @@ class calendar_pageobject extends pageobject {
 		        }
 		    }
 		   
-			$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($this->in->get('member_id', 0)));
+			$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($memberId));
 
 			foreach($eventids as $eventid){
 				$eventdata = $this->pdh->get('calendar_events', 'data', array($eventid));
+				if(!$eventdata || !$this->pdh->get('calendar_events', 'private_userperm', array($eventid, $this->user->id))){
+					continue;
+				}
 
 				if ($eventdata['extension']['raidmode'] == 'role' && (int)$myrole == 0){
 					continue;
@@ -65,10 +73,11 @@ class calendar_pageobject extends pageobject {
 				// Build the Deadline
 				$deadlinedate	= $eventdata['timestamp_start']-($eventdata['extension']['deadlinedate'] * 3600);
 				$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($eventid, $this->user->id));
-				$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($eventid, $mystatus['member_id']));
+				$oldMemberId = $mystatus['member_id'] ?? 0;
+				$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($eventid, $oldMemberId));
 
 				$deadlinepassed	= ($deadlinedate < $this->time->time) ? true : false;
-				if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $mystatus['member_id'] > 0){
+				if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $oldMemberId > 0){
 					if($mysignedstatus != 4 && $eventdata['timestamp_end'] > $this->time->time){
 						if($signupstatus > $mysignedstatus || ($signupstatus == 2 && $mysignedstatus == 3)){
 							$deadlinepassed	= false;
@@ -79,14 +88,13 @@ class calendar_pageobject extends pageobject {
 					continue;
 				}
 
-				$oldmemberdata = $this->pdh->get('calendar_raids_attendees', 'myattendees', array($eventid, $this->user->data['user_id']));
 				$this->pdh->put('calendar_raids_attendees', 'update_status', array(
 					$eventid,
-					$this->in->get('member_id', 0),
+					$memberId,
 					$myrole,
 					$signupstatus,
 					$this->in->get('raidgroup', 0),
-					(($oldmemberdata['member_id'] > 0) ? $oldmemberdata['member_id'] : 0),
+					$oldMemberId,
 					$this->in->get('member_note'),
 				));
 			}

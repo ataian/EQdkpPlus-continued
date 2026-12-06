@@ -217,6 +217,11 @@ class calendarevent_pageobject extends pageobject {
 
 	// user changes his status for that raid
 	public function update_status(){
+		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
+		if(!$eventdata || !$this->pdh->get('calendar_events', 'private_userperm', array($this->url_id, $this->user->id))){
+			message_die($this->user->lang('calendar_page_private'));
+		}
+
 		//Check Member-IDs
 		$intNewMemberID = $this->in->get('member_id', 0);
 		$intOldMemberID = $this->in->get('subscribed_member_id', 0);
@@ -224,13 +229,12 @@ class calendarevent_pageobject extends pageobject {
 		$intSignupStatus = $this->in->get('signup_status', 4);
 
 		$arrUserChars = $this->pdh->get('member', 'connection_id', array($this->user->id));
-		if(!in_array($intNewMemberID, $arrUserChars)) message_die('Member-ID not valid');
+		if(!is_array($arrUserChars) || !in_array($intNewMemberID, $arrUserChars)) message_die('Member-ID not valid');
 		if($intOldMemberID !== 0 && !in_array($intOldMemberID, $arrUserChars)) message_die('Member-ID not valid');
 
 		//Get the Old Member from the Database
 		$mystatus = $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->id));
-		if(!$mystatus || !isset($mystatus['member_id'])) $mystatus['member_id'] = 0;
-		$intOldMemberID = $mystatus['member_id'];
+		$intOldMemberID = $mystatus['member_id'] ?? 0;
 
 
 		// check if the user is already in the database for that event and skip if already existing (avoid reload-cheating)
@@ -274,19 +278,17 @@ class calendarevent_pageobject extends pageobject {
 		}
 
 		$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($intNewMemberID));
-		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
 		if ($eventdata['extension']['raidmode'] == 'role' && (int)$myrole == 0){
 			return false;
 		}
 
 		// Build the Deadline
 		$deadlinedate	= $eventdata['timestamp_start']-($eventdata['extension']['deadlinedate'] * 3600);
-		$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->id));
-		$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $mystatus['member_id']));
+		$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $intOldMemberID));
 
 		// check the deadline
 		$deadlinepassed	= ($deadlinedate < $this->time->time) ? true : false;
-		if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $mystatus['member_id'] > 0){
+		if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $intOldMemberID > 0){
 			if($mysignedstatus != 4 && $eventdata['timestamp_end'] > $this->time->time){
 				if($intSignupStatus > $mysignedstatus || ($intSignupStatus == 2 && $mysignedstatus == 3)){
 					$deadlinepassed	= false;
