@@ -124,6 +124,21 @@ class config extends gen_class {
 		}
 	}
 
+	public function advanceCoreVersion($version) {
+		$pdh = $this->pdh;
+		if($this->db->fieldInformation('__config')['engine'] === 'InnoDB'
+			&& $this->db->fieldInformation('__repository')['engine'] === 'InnoDB'){
+			$persistedVersion = $pdh->put('repository', 'resetForCoreVersion', array($version));
+			if($persistedVersion === false) return false;
+			$this->config['plus_version'] = $persistedVersion;
+		}else{
+			// Keep the existing reset on legacy engines that cannot roll back DELETE.
+			if(!$pdh->put('repository', 'reset', array())) return false;
+			$this->set('plus_version', $version);
+		}
+		return true;
+	}
+
 	public function del($config_name, $plugin=''){
 		if(is_array($config_name)) {
 			foreach($config_name as $d_name) {

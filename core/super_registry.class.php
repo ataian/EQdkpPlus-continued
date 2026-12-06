@@ -189,10 +189,11 @@ abstract class super_registry {
 
 				//check if version in config needs update (no db update existing, since no task necessary at this point)
 				if(!defined('NO_MMODE_REDIRECT') && !registry::register('config')->get('pk_maintenance_mode')){
-					if(version_compare(registry::register('config')->get('plus_version'), VERSION_INT, '<')) {
-						registry::register('config')->set('plus_version', VERSION_INT);
-						//Reset Repo
-						register('pdh')->put('repository', 'reset', array());
+					$config = registry::register('config');
+					if(version_compare($config->get('plus_version'), VERSION_INT, '<')) {
+						if(!$config->advanceCoreVersion(VERSION_INT)){
+							throw new RuntimeException('Portal could not persist core version and repository reset');
+						}
 						register('pdh')->process_hook_queue();
 					}
 				}

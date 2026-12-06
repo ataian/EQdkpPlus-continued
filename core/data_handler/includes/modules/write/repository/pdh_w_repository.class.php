@@ -32,8 +32,38 @@ if(!class_exists('pdh_w_repository')) {
 		}
 
 		public function reset() {
-			$this->db->query("TRUNCATE TABLE __repository;");
+			if(!$this->db->query("TRUNCATE TABLE __repository;")) return false;
 			$this->pdh->enqueue_hook('repository_update');
+			return true;
+		}
+
+		public function resetForCoreVersion($version) {
+			$db = $this->db;
+			if(!$db->query('START TRANSACTION')) return false;
+
+			$committed = false;
+			try {
+				// Recheck under the row lock so concurrent startup requests cannot reset twice.
+				$result = $db->query("SELECT config_value FROM __config WHERE config_name='plus_version' AND config_plugin='core' FOR UPDATE");
+				if(!$result) return false;
+
+				$row = $result->fetchAssoc();
+				$storedVersion = (string) ($row['config_value'] ?? '');
+				$advance = version_compare($storedVersion, $version, '<');
+				if($advance){
+					$write = $row ? 'REPLACE' : 'INSERT';
+					$statement = $db->prepare("$write INTO __config (config_name, config_plugin, config_value) VALUES ('plus_version', 'core', ?)");
+					if(!$statement->execute($version) || !$db->query('DELETE FROM __repository')) return false;
+				}
+
+				$committed = (bool) $db->query('COMMIT');
+				if(!$committed) return false;
+			} finally {
+				if(!$committed) $db->query('ROLLBACK');
+			}
+
+			if($advance) $this->pdh->enqueue_hook('repository_update');
+			return $advance ? $version : $storedVersion;
 		}
 
 		public function setUpdateTime($time){

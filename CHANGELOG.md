@@ -9,3 +9,4 @@
 - Apply event visibility checks to single-event and attendance exports and use the exchange key owner for feed selection.
 - Declare template cache fields and preserve literal article text in RSS XML.
 - Use the existing UTF-8 route for native calendar event links.
+- Advance the stored core version with its repository reset under the existing database rights.

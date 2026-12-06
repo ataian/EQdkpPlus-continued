@@ -186,7 +186,7 @@ print(f"Lint passed for {len(alternate_php)} PHP example and template sources ou
 subprocess.run(
     ["php", "-r", r"""
 define('EQDKP_INC', true);
-abstract class gen_class {}
+abstract class gen_class { public function __destruct() {} }
 require '/workspace/core/constants.php';
 require '/workspace/core/core.functions.php';
 require '/workspace/core/exchange/data.php';
@@ -231,6 +231,110 @@ foreach (glob('/workspace/plugins/*/*_plugin_class.php') as $plugin) {
     }
 }
 echo "Portal version exports and shipped plugin version comparisons passed\n";
+
+define('NO_CONFIG_CACHE', true);
+abstract class pdh_w_generic extends gen_class { public $db, $pdh; }
+require '/workspace/core/config.class.php';
+require '/workspace/core/data_handler/includes/modules/write/repository/pdh_w_repository.class.php';
+
+$db = new class {
+    public $stored = '2.3.39.0';
+    public $entries = ['synthetic repository entry'];
+    public $deletes = 0;
+    public $failure = '';
+    public $lastQuery = '';
+    private $snapshot;
+
+    public function fieldInformation($table) { return ['engine' => 'InnoDB']; }
+    public function fetchAssoc() { return $this->stored === null ? null : ['config_value' => $this->stored]; }
+    public function prepare($sql) {
+        $this->lastQuery = $sql;
+        return $this;
+    }
+    public function execute(...$args) {
+        if (str_starts_with($this->lastQuery, 'REPLACE INTO __config') ||
+            str_starts_with($this->lastQuery, 'INSERT INTO __config')) {
+            if ($this->failure === 'version') return false;
+            $this->stored = $args[0];
+            return true;
+        }
+        throw new LogicException('Unexpected version write in fixture');
+    }
+    public function query($sql) {
+        if (str_starts_with($sql, 'SELECT config_value FROM __config')) {
+            if (!str_ends_with($sql, 'FOR UPDATE') || $this->snapshot === null) {
+                throw new LogicException('Version read did not lock the row');
+            }
+            return $this;
+        }
+        if (str_starts_with($sql, 'TRUNCATE TABLE __repository')) return false;
+        switch ($sql) {
+            case 'START TRANSACTION':
+                $this->snapshot = [$this->stored, $this->entries, $this->deletes];
+                return true;
+            case 'DELETE FROM __repository':
+                if ($this->failure === 'delete') return false;
+                if ($this->snapshot === null) throw new LogicException('Reset ran outside the transaction');
+                $this->entries = [];
+                ++$this->deletes;
+                return true;
+            case 'COMMIT':
+                if ($this->failure === 'commit') return false;
+                $this->snapshot = null;
+                return true;
+            case 'ROLLBACK':
+                [$this->stored, $this->entries, $this->deletes] = $this->snapshot;
+                $this->snapshot = null;
+                return true;
+        }
+        throw new LogicException('Unexpected repository command in fixture');
+    }
+};
+$writer = new pdh_w_repository();
+$pdh = new class($writer) {
+    public $events = [];
+    public function __construct(private $writer) {}
+    public function put($module, $method, $args = []) {
+        if ($module !== 'repository') throw new LogicException('Unexpected fixture write module');
+        return $this->writer->$method(...$args);
+    }
+    public function enqueue_hook($hook) { $this->events[] = $hook; }
+};
+$writer->db = $db;
+$writer->pdh = $pdh;
+$config = new class($db, $pdh) extends config {
+    public $db, $pdh;
+    public function __construct($db, $pdh) {
+        $this->db = $db;
+        $this->pdh = $pdh;
+        $this->config = ['plus_version' => '2.3.39.0', 'server_path' => '/', 'cookie_name' => 'fixture'];
+    }
+};
+foreach (['delete', 'version', 'commit'] as $failure) {
+    $db->failure = $failure;
+    if ($config->advanceCoreVersion(VERSION_INT) || $db->stored !== '2.3.39.0' ||
+        $db->entries !== ['synthetic repository entry'] || $db->deletes !== 0 ||
+        $pdh->events || $config->get_cached('plus_version') !== '2.3.39.0') {
+        throw new LogicException("Failed $failure did not preserve the old version and repository");
+    }
+}
+$db->failure = '';
+if (!$config->advanceCoreVersion(VERSION_INT) || $db->stored !== VERSION_INT || $db->entries ||
+    $db->deletes !== 1 || $pdh->events !== ['repository_update'] ||
+    $config->get_cached('plus_version') !== VERSION_INT ||
+    !$config->advanceCoreVersion(VERSION_INT) || $db->deletes !== 1 ||
+    $pdh->events !== ['repository_update']) {
+    throw new LogicException('Version and repository did not advance once together');
+}
+$db->stored = null;
+$db->entries = ['synthetic repository entry'];
+if (!$config->advanceCoreVersion(VERSION_INT) || $db->stored !== VERSION_INT || $db->entries ||
+    $db->deletes !== 2 || $pdh->events !== ['repository_update', 'repository_update']) {
+    throw new LogicException('Missing core version row failed to initialize');
+}
+echo "Repository reset and core version transaction passed with synthetic restricted SQL rights
+";
+
 """],
     check=True,
 )
