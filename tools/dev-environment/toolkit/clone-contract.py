@@ -147,6 +147,17 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert received["version"] == "iCalcreator 2.40.10"
     assert not incoming.stderr, incoming.stderr
 
+    mixed = calendar("incoming-custom-zone")
+    mixed_events = {event["title"]: (event["start"], event["end"], event["allDay"])
+                    for event in json.loads(mixed.stdout)["events"]}
+    note = received["events"][0]["note"]
+    assert (note == "One<br />\nTwo &amp; three<br />\n&lt;four&gt;" and mixed_events == {
+        "Feed-defined timezone": ("2026-10-02 09:00", "2026-10-02 10:00", False),
+        "Málaga & a folded summary": ("2026-10-03 12:30", "2026-10-03 14:15", False),
+        "All-day synthetic": ("2026-10-30", "2026-11-01", True),
+    }), (note, mixed_events)
+    assert not mixed.stderr, mixed.stderr
+
     native = calendar("native")
     events = json.loads(native.stdout)["events"]
     assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]

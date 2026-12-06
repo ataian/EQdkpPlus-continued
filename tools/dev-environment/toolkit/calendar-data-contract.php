@@ -24,7 +24,7 @@ final class FixtureCalendarStream {
             'DTEND;TZID=Europe/Berlin:20261003T141500',
             'SUMMARY:Málaga & a folded',
             '  summary',
-            'DESCRIPTION:One\\nTwo & three',
+            'DESCRIPTION:One\\nTwo & three\\N<four>',
             'END:VEVENT',
             'BEGIN:VEVENT',
             'UID:all-day-synthetic',
@@ -33,6 +33,23 @@ final class FixtureCalendarStream {
             'DTEND;VALUE=DATE:20261101',
             'SUMMARY:All-day synthetic',
             'END:VEVENT',
+            ...($GLOBALS['mode'] === 'incoming-custom-zone' ? [
+                'BEGIN:VEVENT',
+                'UID:custom-zone-synthetic',
+                'DTSTAMP:20261001T120000Z',
+                'DTSTART;TZID="Portal Fixture Time":20261002T090000',
+                'DTEND;TZID="Portal Fixture Time":20261002T100000',
+                'SUMMARY:Feed-defined timezone',
+                'END:VEVENT',
+                'BEGIN:VTIMEZONE',
+                'TZID:Portal Fixture Time',
+                'BEGIN:STANDARD',
+                'DTSTART:20200101T000000',
+                'TZOFFSETFROM:+0530',
+                'TZOFFSETTO:+0530',
+                'END:STANDARD',
+                'END:VTIMEZONE',
+            ] : []),
             'END:VCALENDAR',
             '',
         ]));
@@ -393,8 +410,8 @@ if ($mode === 'offline-tooltip') {
     echo "Offline raid tooltip used local data";
     exit;
 }
-if ($mode === 'incoming' || $mode === 'native') {
-    if ($mode === 'incoming') {
+if (str_starts_with($mode, 'incoming') || $mode === 'native') {
+    if ($mode !== 'native') {
         stream_wrapper_unregister('http');
         stream_wrapper_register('http', FixtureCalendarStream::class);
     }
