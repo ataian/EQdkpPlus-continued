@@ -14,6 +14,8 @@ import portal_ops
 import restore
 from restore import Rejected, scan
 
+assert portal_ops.PRIVATE.name == "portal-state-php83", "development would reuse the retained Portal state"
+
 schema = b"CREATE TABLE `eqdkp10_example` (`id` INT) ENGINE=InnoDB;\n"
 directive = b"/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n"
 emitted = BytesIO()

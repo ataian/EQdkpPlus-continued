@@ -46,6 +46,54 @@ An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Direct `dev.sh s
 
 Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped lifecycle results against the exact candidate. Keep isolated portless and recorded fixture evidence distinct from a live restore. The normal start binds a fixed port. While a retained clone owns it, only run separately staged checks whose binding, mounts, and resources are isolated from that clone. A staged preflight verifies model configuration without starting services.
 
+## PHP 8.3 comparison
+
+The development launcher uses the `-php83` Compose project and `.local/portal-state-php83`. Preserve the legacy project, `.local/portal-state` and its checkpoints in place. Use the existing owner session where the bound Docker Context resolves. A launcher preflight verifies the model. The installed guide revision and publication readback establish the matching installation.
+
+Stage a dedicated main reference once, using the installed setup commit for environment assets. Choose a free loopback port other than 18083. The example uses 18084. Its runtime source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`.
+
+```sh
+(
+set -e
+project=@PROJECT@
+checkout=@CHECKOUT@
+reference="$project/.local/php83-main/runtime"
+setup_commit=$(git -C "$checkout" rev-parse --verify HEAD)
+mkdir -m 700 "$project/.local/php83-main"
+python3 -B -E "$checkout/tools/dev-environment/render.py" \
+    "$project" "$checkout" "$setup_commit" "$reference" --reference-port 18084
+ref_ops="$reference/helpers/stressfrei/portal_ops.py"
+for action in prepare start-reference isolation arm restore verify-restore activate smoke; do
+    python3 -B -E "$ref_ops" "$action"
+done
+)
+```
+
+`start-reference` uses direct Compose on the verified rootless binding with `--env-file /dev/null -p stressfrei-php83-main -f @PROJECT@/.local/php83-main/runtime/compose.yaml up -d --no-build -- portal`. The operator supplies the acquired image and the exact read-only projection through the manifest's interpolation variables. It checks project ownership, mounts and effective ports and streams restore through that project's portless worker. The reference has no launcher installation. Use the reference operator for its guarded Compose lifecycle.
+
+On each released comparison instance, run `provision-member` and `provision-importer` once through its operator. The private credentials directory for each state root holds `member.json` and `browser.json` with mode 0600. The clone setup disables inherited sign-in material before release. Sign in with the generated local accounts in separate on-host browser contexts. Keep session IDs, credentials, response bodies and source data out of evidence. Use the member's date or time-zone settings for a reversible synthetic comparison. Reopen the changed value on that side, verify the other side still has its original settings and session, then restore the original settings through the same form.
+
+### Reciprocal restart
+
+Shaw runs this from the exact installed development checkout with both instances released and provisioned. Save each `gate-readback` result privately before and after the opposite restart. Compare the peer listener, source, image, database and synthetic member settings and verify the peer browser session remains usable. Stop after a failed command or any peer drift. Ordinary restarts reuse the verified database and use no restore command.
+
+```sh
+(
+set -e
+launcher=@PROJECT@/dev/dev.sh
+dev_ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
+ref_ops=@PROJECT@/.local/php83-main/runtime/helpers/stressfrei/portal_ops.py
+python3 -B -E "$ref_ops" gate-readback
+python3 -B -E "$dev_ops" stop
+"$launcher" start
+python3 -B -E "$dev_ops" reopen
+python3 -B -E "$ref_ops" gate-readback
+python3 -B -E "$dev_ops" gate-readback
+python3 -B -E "$ref_ops" restart-reference
+python3 -B -E "$dev_ops" gate-readback
+)
+```
+
 ## Retained release for the logging correction
 
 This procedure applies to the logging-only release from `f85beacecbbd1cddf30cc926c7321069dc053f64` to `76f5ded1858c1a999e785b058eaa0c1919e4267b` and its rollback. It requires the same installed runtime model. Run the transition script from this procedure's clean checkout in the owner session on the existing binding. Stage both exact historical renders and toolkits using each revision's committed staging scripts, with the old assets in `rollback-render` and `rollback-toolkit`, the target assets in `render` and `toolkit`, and the owner-only bundle directly in `@PROJECT@/.local`. The dedicated capture validates the original installation, both historical renders and their common pinned toolkit. Use the captured bundle and approved engine binding for both directions.

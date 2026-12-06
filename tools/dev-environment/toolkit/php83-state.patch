@@ -1,0 +1,86 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -337,5 +337,5 @@
+         require(not tools.get("secrets") and str(CACHE) in tools.get("tmpfs", []),
+                 "ordinary Stressfrei tools require a credential-free ephemeral cache")
+-        state = mounts[HELPERS][0].parent.parent / ".local/portal-state"
++        state = mounts[HELPERS][0].parent.parent / ".local/portal-state-php83"
+         restore_state = state / "restore"
+         require(restore_state.resolve() == restore_state, "restore checkpoint path changed")
+@@ -761,5 +761,5 @@
+         mounts = service.get("volumes", [])
+         workspace = [mount for mount in mounts if mount["target"] == "/workspace"]
+-        if name in {"tools", "portal-tools", "portal"}:
++        if name in {"tools", "portal-tools", "app"}:
+             require(len(workspace) == 1 and workspace[0].get("type") == "bind"
+                     and workspace[0].get("source") == str(source) and workspace[0].get("read_only") is True
+@@ -775,8 +775,8 @@
+
+
+-def verify_stressfrei_start(project_root, model_name, source, model):
++def verify_stressfrei_start(project_root, model_name, source, model, *, state=None):
+     candidate = model["services"]["portal"].get("labels", {}).get("org.stressfrei.candidate")
+     require(candidate == source.name, "Stressfrei source commit differs from the installed Portal candidate")
+-    state = project_root / ".local/portal-state"
++    state = state or project_root / ".local/portal-state"
+     require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
+             and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private Stressfrei Portal state")
+@@ -791,6 +791,6 @@
+
+ @contextmanager
+-def stressfrei_lifecycle(project):
+-    state = project / ".local/portal-state"
++def stressfrei_lifecycle(project, *, state=None):
++    state = state or project / ".local/portal-state"
+     require(state.resolve() == state, "expected canonical Stressfrei Portal state")
+     lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+@@ -808,9 +808,10 @@
+
+
+-def start_stressfrei(project, model_name, source, model, command, env):
+-    with stressfrei_lifecycle(project) as lock:
+-        verify_stressfrei_start(project, model_name, source, model)
+-        web = project / ".local/portal-state/web"
+-        roots = [mount for mount in model["services"]["portal"]["volumes"] if mount["target"] == "/var/www/html"]
++def start_stressfrei(project, model_name, source, model, command, env, *, state=None):
++    state = state or project / ".local/portal-state"
++    with stressfrei_lifecycle(project, state=state) as lock:
++        verify_stressfrei_start(project, model_name, source, model, state=state)
++        web = state / "web"
++        roots = [mount for mount in model["services"].get("app", model["services"]["portal"])["volumes"] if mount["target"] == "/var/www/html"]
+         require(web.is_dir() and web.resolve() == web and web.stat().st_uid == os.geteuid()
+                 and len(roots) == 1 and roots[0].get("type") == "bind" and roots[0].get("source") == str(web)
+@@ -1064,5 +1065,7 @@
+     project = "dev-" + hashlib.sha256(os.fsencode(target)).hexdigest()[:24]
+     manifest = install / "compose.yaml"
+-    compose = compose_command(engine, project, manifest, project_dir=target if target != install else None)
++    stressfrei = "DEV_STRESSFREI_SOURCE" in manifest.read_text()
++    model_name = project + "-php83" if stressfrei else project
++    compose = compose_command(engine, model_name, manifest, project_dir=target if target != install else None)
+     env = compose_env()
+     # Compose config interpolates tools even when only a development service is requested.
+@@ -1070,5 +1073,5 @@
+                DEV_TOOLS_USER="0:0" if engine.rootless else f"{os.getuid()}:{os.getgid()}")
+     source = None
+-    if "DEV_STRESSFREI_SOURCE" in manifest.read_text():
++    if stressfrei:
+         installed_file(install, "helpers/stressfrei/portal_ops.py")
+         require(set(checkouts) == {"portal"} and not test_services, "unexpected Stressfrei checkout or test model")
+@@ -1083,7 +1086,8 @@
+     if source is not None:
+         validate_stressfrei_source(model, checkout, source)
++        portal_state = target.parent / ".local/portal-state-php83"
+         if verb in {"restore", "verify-restore"}:
+-            verify_stressfrei_start(target.parent, project, source, model)
+-            state = target.parent / ".local/portal-state/restore"
++            verify_stressfrei_start(target.parent, model_name, source, model, state=portal_state)
++            state = portal_state / "restore"
+             require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
+                     and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private restore checkpoints")
+@@ -1102,5 +1106,5 @@
+         command = compose + ["up", "-d", "--no-build", "--", *services]
+         if source is not None:
+-            return start_stressfrei(target.parent, project, source, model, command, env)
++            return start_stressfrei(target.parent, model_name, source, model, command, env, state=portal_state)
+         return exit_status(subprocess.call(command, env=env))
+     spec = test_services.get(verb)

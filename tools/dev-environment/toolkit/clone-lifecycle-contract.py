@@ -223,7 +223,8 @@ with TemporaryDirectory() as directory:
     source = project / ".local/portal-source" / ("a" * 40)
     helpers = project / "dev/helpers"
     cache = project / ".local/dev-cache"
-    raw = (ASSETS / "compose.yaml").read_text().replace("@PROJECT@", str(project)).replace(
+    raw = (ASSETS / "compose.yaml").read_text().replace("@INSTALL@", str(project / "dev")).replace(
+        "@STATE@", str(project / ".local/portal-state-php83")).replace("@PORT@", "18083").replace(
         "${DEV_STRESSFREI_SOURCE:?launcher source projection required}", str(source))
     model = json.loads(raw)
     env = {"DEV_TOOLS_IMAGE": "test-tools", "DEV_TOOLS_USER": "0:0"}

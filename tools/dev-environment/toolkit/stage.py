@@ -32,6 +32,7 @@ FUNCTIONAL_RUNNER = "edcb399f3de57dbf6349bf18076398f982bc57bd3133bdda12c8f17a966
 CLONE_REVIEW_RUNNER = "de212a9fe53be19c0a943f8b43af2091c1457c37d14d202cba4ef2f63312dfaf"
 CLONE_READINESS_RUNNER = "f5f342f7ef0cfcccd8d8d1479053e798ef3bcad9610349b77095bf9482c55692"
 CLONE_RESTORE_RUNNER = "382f3606c60c1785896f3dbd8fc29324649eb7f8d61bde31bc764c6c8a0aa66c"
+PHP83_STATE_RUNNER = "be5a791fc6d20715d857885090e885dd7fca9b36165c02e826acdb07f9332e3e"
 ISOLATED_LAUNCHER = "700963a8e14517d31569a01dbbd1eb3bb861906e172a9ef0f6d8bcd4aef53e9f"
 
 
@@ -62,7 +63,7 @@ def manifest(root):
 
 def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_followup=False, v5_workload=False,
                    v5_canonical=False, v8=False, review1=False, review2=False, functional=False, clone_review=False,
-                   clone_readiness=False, clone_restore=False):
+                   clone_readiness=False, clone_restore=False, php83_state=False):
     expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
     if v4:
         expected[RUNNER] = (V4_RUNNER, 0o644)
@@ -88,6 +89,8 @@ def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_fol
         expected[RUNNER] = (CLONE_READINESS_RUNNER, 0o644)
     if clone_restore:
         expected[RUNNER] = (CLONE_RESTORE_RUNNER, 0o644)
+    if php83_state:
+        expected[RUNNER] = (PHP83_STATE_RUNNER, 0o644)
     if corrected and isolated:
         expected["scripts/dev.sh"] = (ISOLATED_LAUNCHER, 0o755)
     for name, (sha, mode) in expected.items():
@@ -109,11 +112,11 @@ def stage(source, destination):
     for name in ("buildx-context.patch", "buildx-v4.patch", "buildx-v5.patch", "buildx-v5-followup.patch",
                  "buildx-v5-workload-evidence.patch", "buildx-v5-canonical-tag.patch", "stressfrei-v8-tools.patch",
                  "python-helpers.patch", "stressfrei-review1-source.patch", "stressfrei-review2-source.patch",
-                 "stressfrei-functional-start.patch", "stressfrei-review-cache.patch"):
+                 "stressfrei-functional-start.patch", "stressfrei-review-cache.patch", "php83-state.patch"):
         patch = Path(__file__).with_name(name).resolve()
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
                        cwd=destination, check=True, stdout=subprocess.DEVNULL)
-    verify_toolkit(destination, corrected=True, clone_restore=True)
+    verify_toolkit(destination, corrected=True, php83_state=True)
     require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
             == set(PINNED), "unexpected staged toolkit file")
     print(f"Toolkit {PIN} corrected manifest SHA-256 {manifest(destination)}")
