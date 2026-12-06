@@ -272,9 +272,6 @@ if (!class_exists("comments")){
 			if(!$article || !$this->pdh->get('article_categories', 'published', array($article['category']))){
 				return false;
 			}
-			if($posting && (!$article['comments'] || $this->config->get('enable_comments') != 1)){
-				return false;
-			}
 			$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
 			$permissions = $this->pdh->get('article_categories', 'user_permissions',
 				array($article['category'], $viewer > 0 ? $viewer : $this->user->id));
@@ -284,12 +281,20 @@ if (!class_exists("comments")){
 			if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
 				return false;
 			}
-			if(in_array('calendarevent', (array)$this->pdh->get('articles', 'page_objects', array($parent)), true)){
-				return $object !== null && ctype_digit($object) && (int)$object > 0
-					&& $this->pdh->get('calendar_events', 'data', array((int)$object))
-					&& $this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $this->user->id));
+			$pages = (array)$this->pdh->get('articles', 'page_objects', array($parent));
+			$character = $object !== null && in_array('character', $pages, true);
+			if($posting && ($this->config->get('enable_comments') != 1 || (!$article['comments'] && !$character))){
+				return false;
 			}
-			return true;
+			if(in_array('calendarevent', $pages, true)){
+				if($object === null || !ctype_digit($object) || (int)$object < 1
+					|| !$this->pdh->get('calendar_events', 'data', array((int)$object))
+					|| !$this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $this->user->id))){
+					return false;
+				}
+			}
+			// The character page shows its discussion independently of the article's comment flag.
+			return !$character || (ctype_digit($object) && (int)$object > 0 && $this->pdh->get('member', 'name', array((int)$object)) != '');
 		}
 
 		public function Content($attachid, $page, $blnShowReplies=false){

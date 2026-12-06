@@ -233,14 +233,15 @@ $comments->pdh = new class($viewer) {
     public function __construct(private object $viewer) {}
     public function get($module, $field, $arguments) {
         return match ([$module, $field]) {
-            ['articles', 'data'] => in_array((string)$arguments[0], ['1', '2'], true)
-                ? ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => '', 'comments' => 1]
+            ['articles', 'data'] => in_array((string)$arguments[0], ['1', '2', '3'], true)
+                ? ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => '', 'comments' => (int)$arguments[0] !== 3]
                 : false,
-            ['articles', 'page_objects'] => (int)$arguments[0] === 2 ? ['calendarevent'] : [],
+            ['articles', 'page_objects'] => match ((int)$arguments[0]) { 2 => ['calendarevent'], 3 => ['character'], default => [] },
             ['article_categories', 'user_permissions'] => ['read' => $arguments === [1, 2], 'update' => false, 'change_state' => false],
             ['article_categories', 'published'] => true,
             ['calendar_events', 'data'] => $arguments === [42] ? ['id' => 42] : false,
             ['calendar_events', 'private_userperm'] => $arguments === [42, 2] && $this->eventVisible,
+            ['member', 'name'] => $arguments === [17] ? 'Synthetic character' : '',
             ['comment', 'filtered_list'] => $this->discussion($arguments[1]),
             ['user', 'avatar_withtooltip'] => 'Synthetic avatar',
             ['user', 'name'] => 'Synthetic discussion author',
@@ -255,6 +256,7 @@ $comments->pdh = new class($viewer) {
         $text = match ($key) {
             1 => 'Synthetic discussion note',
             '2_42' => 'Synthetic attached event note',
+            '3_17' => 'Synthetic character note',
             default => throw new LogicException('Thread key did not reach the discussion reader intact'),
         };
         return [['userid' => 4, 'id' => 33, 'username' => 'Synthetic author', 'date' => 1, 'text' => $text, 'replies' => []]];
@@ -325,7 +327,7 @@ $comments->ntfy = new class {
     public array $calls = [];
     public function add(...$args): void { $this->calls[] = $args[0]; }
 };
-foreach ([1, '2_42'] as $thread) {
+foreach ([1, '2_42', '3_17'] as $thread) {
     $comments->in->thread = $thread;
     ob_start();
     $comments->Save();
@@ -343,7 +345,8 @@ $comments->Save();
 if ($comments->pdh->writes !== [
     ['comment', 'insert', [1, 2, 'Ordinary fixture post', 'articles', 0]],
     ['comment', 'insert', ['2_42', 2, 'Ordinary fixture post', 'articles', 0]],
-] || $comments->ntfy->calls !== ['comment_new_article', 'comment_new_article'] || $comments->hooks->calls !== 2) {
+    ['comment', 'insert', ['3_17', 2, 'Ordinary fixture post', 'articles', 0]],
+] || $comments->ntfy->calls !== array_fill(0, 3, 'comment_new_article') || $comments->hooks->calls !== 3) {
     throw new LogicException('Discussion write or notification differed from the allowed threads');
 }
-echo "Static and attached article posts preserved the thread and denied writes and notifications\n";
+echo "Static, attached event and character posts preserved their threads and denied writes and notifications\n";
