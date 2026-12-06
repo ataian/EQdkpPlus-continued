@@ -6,9 +6,16 @@ if (PHP_SAPI !== 'cli') {
 
 define('EQDKP_INC', true);
 abstract class pdh_r_generic {}
-abstract class gen_class {}
+abstract class gen_class {
+    public function __get($name) {
+        return $name === 'time' ? new class {
+            public function DateRSS($timestamp): string { return gmdate(DATE_RSS, $timestamp); }
+        } : null;
+    }
+}
 require '/workspace/core/core.functions.php';
 require '/workspace/core/input.class.php';
+require '/workspace/core/feed.class.php';
 require '/workspace/core/data_handler/includes/modules/read/articles/pdh_r_articles.class.php';
 require '/workspace/core/data_handler/includes/modules/read/article_categories/pdh_r_article_categories.class.php';
 
@@ -83,5 +90,24 @@ $articles->articles[1]['title'] = $input->get('synthetic:text:0');
 if ($articles->get_title(1, true) !== $title) {
     throw new LogicException('The article reader changed the synthetic stored title');
 }
+$feed = new feed();
+$feed->title = $title;
+$feed->description = 'Synthetic article feed';
+$feed->link = $feed->feedfile = 'https://fixture.invalid/feed';
+$description = 'Synthetic note with brackets ]]> and an ampersand &';
+$feed->addItem(new feeditems([
+    'title' => sanitize($articles->get_title(1, true)),
+    'description' => $description,
+    'link' => 'https://fixture.invalid/article?a=1&b=2',
+    'published' => 0,
+    'customitems' => [],
+]));
+$rss = simplexml_load_string($feed->show());
+if ((string)$rss->channel->item->description !== $description ||
+    (string)$rss->channel->item->title !== $title ||
+    (string)$rss->channel->item->link !== 'https://fixture.invalid/article?a=1&b=2') {
+    throw new LogicException('Article RSS values changed after XML decoding');
+}
+
 restore_error_handler();
 echo "Legacy shared text representations and synthetic article title passed\n";

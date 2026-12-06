@@ -11,6 +11,10 @@ abstract class gen_class {
 }
 require '/workspace/libraries/template/template.class.php';
 
+set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
 final class MissingMainLayout extends RuntimeException {}
 
 final class FixtureTemplate extends template {

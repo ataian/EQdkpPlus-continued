@@ -35,6 +35,8 @@ class template extends gen_class {
 	protected $caching				= false;
 	protected $root					= '';
 	protected $data_root			= '';
+	protected $base_template	= '';
+	protected $cachedir			= '';
 	protected $style_code			= '';
 	protected $root_dir				= '';
 	protected $template				= '';
