@@ -257,8 +257,9 @@ class calendar_pageobject extends pageobject {
 					if(!$dtstart) continue;
 
 					$start = $dtstart['value'];
-					$allday = ($dtstart['params']['VALUE'] ?? '') === 'DATE';
-					$end = $event->getDtend() ?: $event->getDuration(false, true);
+					// The legacy feed view needs an explicit end to present a timed slot.
+					$end = $event->getDtend();
+					$allday = !$end || ($dtstart['params']['VALUE'] ?? '') === 'DATE';
 					$startdate = $allday ? $start->format('Y-m-d 00:00') : $start->format('Y-m-d H:i');
 					$enddate = null;
 					if($end){
