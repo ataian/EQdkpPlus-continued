@@ -655,7 +655,10 @@ if ($mode === 'raid-logs') {
                 }
                 return [71, 72];
             }
-            return $key === 'event' ? 'Fixture raid 100%' : parent::get($key, $field, $args);
+            return match ($key) {
+                'event' => 'Fixture raid 100%', 'start' => 0,
+                default => parent::get($key, $field, $args),
+            };
         }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
         public function assign_vars($values): void { $this->vars += $values; }
@@ -673,7 +676,7 @@ if ($mode === 'raid-logs') {
                     if ($path !== '/raid') throw new LogicException('Unexpected raid log page reference');
                 }
                 public function get_html_table($sort, $suffix): string {
-                    if ($suffix !== '&amp;start=&logs&eventid=42&simple_head=true') {
+                    if ($suffix !== '&amp;start=0&logs&eventid=42&simple_head=true') {
                         throw new LogicException('Raid log links lost their dialog scope');
                     }
                     return '<tr><td>Fixture log 71</td></tr><tr><td>Fixture log 72</td></tr>';
