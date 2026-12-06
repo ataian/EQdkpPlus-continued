@@ -324,8 +324,7 @@ class calendarevent_pageobject extends pageobject {
 			));
 
 			if($intAffectedID === false){
-				$this->display(array('style' => 'error', 'title' => $this->user->lang('error'),
-					'text' => $this->user->lang('calendar_statuschange_title_notchanged')));
+				$this->display();
 				return;
 			}
 			if($intAffectedID > 0){

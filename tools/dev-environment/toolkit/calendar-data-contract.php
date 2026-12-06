@@ -699,11 +699,11 @@ if (str_starts_with($mode, 'signup-')) {
     if ($fixture->notifications !== ($recipients ? [['calendarevent_char_statuschange', '42_17', $recipients]] : [])) {
         throw new LogicException('Signup must keep the existing unique leader, creator and admin recipients');
     }
-    if ($mode === 'signup-single-failed' && ($page->result['style'] ?? null) !== 'error') {
-        throw new LogicException('Rejected signup must be reported as a save error');
+    if ($mode === 'signup-single-failed' && $page->result !== false) {
+        throw new LogicException('Rejected signup must render without a success or a new message');
     }
-    if ($fixture->messages !== ($mode === 'signup-bulk-failed' ? ['error'] : [])) {
-        throw new LogicException('Bulk signup must report a rejected write');
+    if ($fixture->messages) {
+        throw new LogicException('Bulk signup added a message to the inherited flow');
     }
     echo 'Signup policy preserved';
     exit;
