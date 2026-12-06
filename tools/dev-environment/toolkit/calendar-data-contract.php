@@ -219,9 +219,10 @@ class pageobject {
     public $strPath = '/raid', $SID = '?', $server_path = '/', $simple_head = '';
 
     public function __construct() {
-        $this->in = $this->time = $this->pdh = $this->config = $this->user = $this->routing = new FixtureCalendar();
+        $this->in = $this->time = $this->pdh = $this->config = $this->user = $this->routing = $this->user ?? new FixtureCalendar();
     }
 
+    protected function process(): void { $this->display(); }
     protected function CSRFGetToken($action): string { return 'synthetic'; }
     public function set_vars($values): void { $this->tpl->set_vars($values); }
 }
@@ -539,20 +540,34 @@ if (str_starts_with($mode, 'incoming') || $mode === 'native') {
 $pageClass = str_starts_with($mode, 'attendance-') ? 'calendareventexport_pageobject' : 'calendarevent_pageobject';
 require '/workspace/core/pageobjects/'.$pageClass.'.class.php';
 $page = (new ReflectionClass($pageClass))->newInstanceWithoutConstructor();
-(new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
-if ($mode === 'attendance-dialog') {
+if (str_starts_with($mode, 'attendance-')) {
     require '/workspace/core/html/hdropdown.class.php';
     $fixture = new class extends FixtureCalendar {
         public array $vars = [];
+        private bool $calendarReadable = false;
+
+        public function check_pageobject($page, $die = true, $viewer = 0): bool {
+            if ($page !== 'calendar' || !$die) {
+                throw new LogicException('Attendance must enforce Calendar read permission');
+            }
+            if ($GLOBALS['mode'] === 'attendance-calendar-denied') {
+                message_die('Permission denied');
+            }
+            return $this->calendarReadable = true;
+        }
 
         public function get($key, $field = '', $args = []) {
+            if (!$this->calendarReadable || ($GLOBALS['mode'] === 'attendance-denied' &&
+                !in_array([$key, $field], [['eventid', 0], ['calendar_events', 'data'], ['calendar_events', 'private_userperm']], true))) {
+                throw new LogicException('Attendance read data or reached dispatch past a denied guard');
+            }
             return match ($key) {
                 'output' => '',
                 'raid_groups' => [1],
                 default => parent::get($key, $field, $args),
             };
         }
-        public function lang($key): string { return $key; }
+        public function lang($key): string { return $key === 'calendar_page_private' ? parent::lang($key) : $key; }
         public function get_game(): string { return 'dummy'; }
         public function aget($module, $field, $default, $args): array { return [1 => 'Synthetic group']; }
         public function assign_var($key, $value): void { $this->vars[$key] = $value; }
@@ -560,8 +575,8 @@ if ($mode === 'attendance-dialog') {
         public function set_vars($values): void { $this->assign_vars($values); }
         public function add_js($script, $where): void {}
     };
-    $page->core = $page->game = $page->in = $page->pdh = $page->tpl = $page->user = $fixture;
-    $page->display();
+    $page->core = $page->game = $page->tpl = $page->user = $fixture;
+    $page->__construct();
     $vars = $fixture->vars;
     if ($vars['template_file'] !== 'calendar/raidevent_export.html' ||
         $vars['EXPORT_OUTPUT'] !== 'raidevent_raid_export_indx' ||
@@ -574,8 +589,7 @@ if ($mode === 'attendance-dialog') {
         }
     }
     echo 'Attendance dialog renders the shipped module choices without dispatch';
-} elseif ($mode === 'attendance-denied') {
-    $page->display();
 } else {
+    (new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
     $page->generate_ical();
 }

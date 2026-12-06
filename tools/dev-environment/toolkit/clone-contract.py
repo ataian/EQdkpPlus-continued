@@ -214,7 +214,8 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         assert not result.stderr, result.stderr
 
     for mode, expected in (("exchange-denied", "Permission denied"),
-                           ("single-denied", "Private event"), ("attendance-denied", "Private event")):
+                           ("single-denied", "Private event"),
+                           ("attendance-calendar-denied", "Permission denied"), ("attendance-denied", "Private event")):
         denied = calendar(mode)
         assert denied.stdout == expected and not denied.stderr, (mode, denied.stdout, denied.stderr)
 
@@ -222,6 +223,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert dialog.stdout == "Attendance dialog renders the shipped module choices without dispatch"
     assert not dialog.stderr, dialog.stderr
     print(dialog.stdout)
+    print("Attendance dialog denies unreadable Calendar and private events without export data")
 
     appointments = calendar("exchange-appointments")
     assert [line for line in appointments.stdout.splitlines() if line.startswith("SUMMARY:")] == [
