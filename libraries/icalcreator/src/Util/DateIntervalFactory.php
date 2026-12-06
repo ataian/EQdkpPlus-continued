@@ -388,8 +388,11 @@ class DateIntervalFactory
     {
         static $P0D = 'P0D';
         $dateInterval = new DateInterval( $P0D );
-        foreach( $dateIntervalArr as $key => $value ) {
-            $dateInterval->{$key} = $value;
+        // The serialized interval also contains read-only engine metadata.
+        foreach( ['y', 'm', 'd', 'h', 'i', 's', 'f', 'invert'] as $key ) {
+            if( isset( $dateIntervalArr[$key] )) {
+                $dateInterval->{$key} = $dateIntervalArr[$key];
+            }
         }
         return $dateInterval;
     }

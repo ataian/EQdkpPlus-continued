@@ -234,6 +234,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     cross_session = calendar("exchange-cross-session")
     assert cross_session.stdout.count("BEGIN:VEVENT") == 1
     assert "SUMMARY:Guild’s A & B" in cross_session.stdout and "Your status: Signed up" in cross_session.stdout
+    assert "TRIGGER:-PT1H" in cross_session.stdout
     assert "Other private" not in cross_session.stdout and not cross_session.stderr, cross_session.stderr
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 
