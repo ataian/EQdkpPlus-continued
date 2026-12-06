@@ -363,6 +363,7 @@ if (str_starts_with($mode, 'signup-')) {
     $fixture = new class($mode) extends FixtureCalendar {
         public int $id = 31;
         public array $writes = [];
+        public array $notifications = [];
         public function __construct(private string $mode) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
@@ -382,7 +383,8 @@ if (str_starts_with($mode, 'signup-')) {
                         'signup-outside-scope' => [18],
                         default => [17],
                     },
-                    'userid' => [],
+                    'userid' => $args === [[52]] ? [19] : false,
+                    'name' => 'Fixture member',
                     'defaultrole' => in_array($this->mode, ['signup-unlinked', 'signup-outside-scope'], true)
                         ? throw new LogicException('Character outside the account reached role lookup') : 2,
                 },
@@ -390,8 +392,9 @@ if (str_starts_with($mode, 'signup-')) {
                     'private_userperm' => $this->mode === 'signup-single-group'
                         ? parent::get($key, $field, $args) : !str_ends_with($this->mode, '-private') && $args[0] !== 43,
                     'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END, 'closed' => 0,
-                        'extension' => ['raidmode' => 'role', 'raid_eventid' => 12, 'deadlinedate' => 1, 'raidleader' => 0]],
-                    'creatorid' => $this->id,
+                        'extension' => ['raidmode' => 'role', 'raid_eventid' => 12, 'deadlinedate' => 1,
+                            'raidleader' => $this->mode === 'signup-single-group' ? [52] : []]],
+                    'creatorid' => 23,
                 },
                 'calendar_raids_attendees' => match ($field) {
                     'myattendees' => str_ends_with($this->mode, '-private') || $args[0] === 43
@@ -401,7 +404,7 @@ if (str_starts_with($mode, 'signup-')) {
                     'raidgroup' => 0,
                     'in_db' => false,
                 },
-                'user' => [],
+                'user' => [23, 29],
                 'event' => '',
                 'raid_groups_members' => parent::get($key, $field, $args),
                 default => 0,
@@ -414,6 +417,9 @@ if (str_starts_with($mode, 'signup-')) {
         }
         public function exists($key): bool { return false; }
         public function process_hook_queue(): void {}
+        public function add($type, $key, $name, $link, $recipients, $title): void {
+            $this->notifications[] = [$type, $key, array_values($recipients)];
+        }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
         public function lang($key): string {
             return $key === 'calendar_page_private' ? 'Private event' : $key;
@@ -422,10 +428,12 @@ if (str_starts_with($mode, 'signup-')) {
     registry::$raid = $fixture;
     if (str_starts_with($mode, 'signup-single')) {
         $page = new class extends calendarevent_pageobject {
+            public $ntfy, $controller_path_plain = '/', $page_path = 'raid';
             public function __construct() {}
             public function display($mssg = false) {}
         };
         $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
+        $page->ntfy = $fixture;
         $page->update_status();
     } else {
         $page = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
@@ -436,6 +444,14 @@ if (str_starts_with($mode, 'signup-')) {
         ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
     if ($fixture->writes !== $expected) {
         throw new LogicException('Unexpected signup writes');
+    }
+    $recipients = match ($mode) {
+        'signup-single' => [23, 29],
+        'signup-single-group' => [19, 23, 29],
+        default => [],
+    };
+    if ($fixture->notifications !== ($recipients ? [['calendarevent_char_statuschange', '42_17', $recipients]] : [])) {
+        throw new LogicException('Signup must keep the existing unique leader, creator and admin recipients');
     }
     echo 'Signup policy preserved';
     exit;
