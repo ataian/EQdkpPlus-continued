@@ -9,9 +9,14 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stage import RUNNER, digest, manifest, read_regular, require, verify_toolkit
+from stage import (
+    CLONE_READINESS_RUNNER, CLONE_RESTORE_RUNNER, CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, RUNNER,
+    digest, manifest, read_regular, require, verify_toolkit,
+)
 
 RETAINED = {"helpers/" + name for name in ("operator.py", "controls.py", "synthetic.py")}
+LOGGING_PRIOR = "f85beacecbbd1cddf30cc926c7321069dc053f64"
+LOGGING_TARGET = "76f5ded1858c1a999e785b058eaa0c1919e4267b"
 
 
 def expected_files(toolkit, render, target, settings):
@@ -47,7 +52,8 @@ def scope_hash(files, scope):
     return digest("".join(f"{digest(files[name][0])}  {name}\n" for name in sorted(scope)).encode())
 
 
-def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha):
+def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha,
+         *, historical_logging=False):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, previous, record = (bundle / name for name in ("render", "toolkit", "rollback-render", "before"))
@@ -55,9 +61,16 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
     require(manifest(render) == render_sha and manifest(toolkit) == toolkit_sha
             and manifest(previous) == rollback_sha and manifest(previous_toolkit) == rollback_toolkit_sha,
             "verified artifact digest differs")
-    verify_toolkit(toolkit, corrected=True, functional=True)
-    verify_toolkit(previous_toolkit, corrected=True, review2=True,
-                   functional=read_regular(previous_toolkit / RUNNER) == read_regular(toolkit / RUNNER))
+    if historical_logging:
+        require(commit == LOGGING_TARGET, "unexpected historical logging target")
+        verify_toolkit(toolkit, corrected=True, functional=True)
+        verify_toolkit(previous_toolkit, corrected=True, functional=True)
+    else:
+        verify_toolkit(toolkit, corrected=True, clone_restore=True)
+        prior_runner = digest(read_regular(previous_toolkit / RUNNER)[0])
+        verify_toolkit(previous_toolkit, corrected=True, review2=True, functional=prior_runner == FUNCTIONAL_RUNNER,
+                       clone_review=prior_runner == CLONE_REVIEW_RUNNER,
+                       clone_readiness=prior_runner == CLONE_READINESS_RUNNER, clone_restore=prior_runner == CLONE_RESTORE_RUNNER)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -65,16 +78,23 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
 
     require(project.resolve() == project and target.resolve() == target and target.is_dir()
             and git("rev-parse", "--show-toplevel") == str(checkout)
-            and git("rev-parse", "--verify", "HEAD^{commit}") == commit
-            and git("branch", "--show-current") in {"dev/portal-functional-testing", ""}
+            and git("branch", "--show-current") in {"dev/portal-functional-testing", "dev/portal-clone-testing", ""}
             and not git("status", "--porcelain", "--untracked-files=all"),
             "candidate checkout or install location differs")
+    if historical_logging:
+        git("merge-base", "--is-ancestor", LOGGING_TARGET, "HEAD")
+    else:
+        require(git("rev-parse", "--verify", "HEAD^{commit}") == commit, "candidate checkout differs")
     verify_pointer(checkout, target)
     with TemporaryDirectory(prefix="verify-render-", dir=bundle) as tmp:
         canonical = Path(tmp) / "render"
         renderer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "render.py"))
         renderer["render"](project, checkout, commit, canonical)
         require(manifest(canonical) == render_sha, "render differs from committed candidate")
+        if historical_logging:
+            canonical_prior = Path(tmp) / "rollback-render"
+            renderer["render"](project, checkout, LOGGING_PRIOR, canonical_prior)
+            require(manifest(canonical_prior) == rollback_sha, "render differs from committed logging prior")
     source_config, _ = read_regular(render / "dev.json")
     settings = json.loads(source_config)
     require("engine" not in settings, "render contains an engine binding")

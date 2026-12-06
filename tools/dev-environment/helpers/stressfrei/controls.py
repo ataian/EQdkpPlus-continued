@@ -4,6 +4,7 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import runpy
 import subprocess
 
 from restore import Rejected, archive, scan, statements
@@ -47,6 +48,7 @@ assert not matches(200, None, "text/html", good + b"<script>window.location.href
 assert not matches(200, "/install/", "text/html", good, marker)
 assert not matches(503, None, "text/html", good, marker)
 print("Synthetic parser and HTTP classification controls passed")
+runpy.run_path("/workspace/tools/dev-environment/toolkit/clone-contract.py")
 subprocess.run(
     ["php", "/workspace/tools/dev-environment/toolkit/game-class-contract.php", DUMMY_CLASSDATA_HASH],
     check=True,

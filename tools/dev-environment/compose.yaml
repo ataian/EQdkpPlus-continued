@@ -19,7 +19,8 @@
       ],
       "read_only": true,
       "tmpfs": [
-        "/tmp"
+        "/tmp",
+        "/opt/project-cache"
       ],
       "logging": {
         "driver": "none"
@@ -42,14 +43,6 @@
           "source": "@PROJECT@/dev/helpers",
           "target": "/opt/project-dev",
           "read_only": true,
-          "bind": {
-            "create_host_path": false
-          }
-        },
-        {
-          "type": "bind",
-          "source": "@PROJECT@/.local/dev-cache",
-          "target": "/opt/project-cache",
           "bind": {
             "create_host_path": false
           }
@@ -75,7 +68,8 @@
       ],
       "read_only": true,
       "tmpfs": [
-        "/tmp"
+        "/tmp",
+        "/opt/project-cache"
       ],
       "logging": {
         "driver": "none"
@@ -84,7 +78,6 @@
         "HOME": "/opt/project-cache"
       },
       "secrets": [
-        "portal_app",
         "portal_import"
       ],
       "volumes": [
@@ -108,8 +101,8 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/dev-cache",
-          "target": "/opt/project-cache",
+          "source": "@PROJECT@/.local/portal-state/restore",
+          "target": "/opt/portal-restore",
           "bind": {
             "create_host_path": false
           }

@@ -10,6 +10,8 @@ from pathlib import Path
 
 ASSET_ROOT = "tools/dev-environment"
 BASE = "a2dc5c1fcc5486c2a8d0871f58d1e48576cfce45"
+ITEMS_FIX = "plugins/raidlogimport/includes/rli_item.class.php"
+ITEMS_FIX_BLOB = b"fc5416e4a04e459803907e241c7cd6835df69068"
 
 
 def git(checkout, *args):
@@ -30,6 +32,9 @@ def render(project, checkout, revision, destination):
     assert destination.parent.stat().st_mode & 0o077 == 0
     assert not any(c in str(project) for c in '"\\$\n\r')
     changed = git(checkout, "diff", "--name-only", "-z", BASE, revision).split(b"\0")[:-1]
+    if os.fsencode(ITEMS_FIX) in changed:
+        assert git(checkout, "rev-parse", f"{revision}:{ITEMS_FIX}").strip() == ITEMS_FIX_BLOB
+        changed.remove(os.fsencode(ITEMS_FIX))
     assert changed and all(path.startswith(os.fsencode(ASSET_ROOT + "/")) for path in changed)
     install = project / "dev"
     definition = git(checkout, "show", f"{revision}:{ASSET_ROOT}/Dockerfile")

@@ -1,4 +1,4 @@
-# Stressfrei PHP tools and synthetic Portal
+# Stressfrei PHP tools and local Portal clone
 
 Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate checkout at `@CHECKOUT@` on the existing `devteam-stressfrei` binding. Shaw operates the local install and journey. Harrison reviews the commit and evidence independently.
 
@@ -10,69 +10,115 @@ Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate che
 @PROJECT@/dev/dev.sh check
 ```
 
-`update` builds and activates the PHP 8.3 tools image through the bound launcher. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. The launcher mounts a private read-only source projection for each commit. It verifies a cached projection against that commit's filtered archive and rejects drift. Local edits and untracked files stay on the host. The instance credential file `libraries/twitter/twitter.config.php` is excluded from all source projections and lint selection. The private source cache is separate from disposable Portal state. These commands have no Portal or DB dependency and require no synthetic credentials or Portal state. The tools container joins only the internal `api` bridge and publishes no port. There is no standalone PHP product build. Use the launcher for all project toolchain commands.
+`update` builds and activates the PHP 8.3 tools image through the bound launcher when a new tools image is needed. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. The launcher validates a private read-only source projection for each commit. Local edits, untracked files and the instance credential file `libraries/twitter/twitter.config.php` stay out of the tools container. Routine tools use an ephemeral writable cache and the internal `api` bridge, with no Portal dependencies, host cache, private checkpoint mounts or published ports. Use the launcher for all project toolchain commands.
 
-## Optional synthetic Portal
+## Default local Portal setup
 
-Use disposable synthetic state. Tools join the internal `api` bridge, MariaDB joins the internal `db` bridge, and Portal joins both plus the `default` ingress bridge. Portal alone publishes TCP `127.0.0.1:18083` to its port 80. The launcher checks the projected commit against the installed candidate and owned state before starting services. Apache checks the Host header, gates requests on fixture readiness and honors Portal-generated extension repository authorization files. Portal handles routing, sessions, forms and authorization. Source is read-only. App data and the synthetic database can be written by Portal. The app DB user has schema DML and table-specific DROP for the import cache and application logs. Real archives, operational records and real credentials are excluded.
+Use the approved snapshot and raid export on the owned local test installation. The operator resolves each input by its pinned SHA-256 and records the paths privately in `@PROJECT@/.local/portal-state/inputs.json`. Tools and MariaDB publish no ports. Portal alone publishes TCP `127.0.0.1:18083`. The launcher verifies candidate and state ownership. Apache gates requests on verified setup and protects private files. Portal handles sign-in and import permissions.
 
-After local installation and readback, run these steps from the candidate checkout.
+From the exact installed candidate checkout, run `@PROJECT@/dev/dev.sh preflight` and `@PROJECT@/dev/dev.sh test`. Run the following setup once on fresh owned state with the authorized listener free. Stop if the candidate, ownership, or port scope differs.
 
 ```sh
 (
 set -e
 ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
 launcher=@PROJECT@/dev/dev.sh
-cleanup_failed_journey() {
-    status=$?
-    [ "$status" -ne 0 ] || return 0
-    python3 -B -E "$ops" stop || :
-    python3 -B -E "$ops" teardown || :
-    exit "$status"
-}
-python3 -B -E "$ops" prepare synthetic || exit "$?"
-trap cleanup_failed_journey EXIT
-python3 -B -E "$ops" before-start || exit "$?"
+python3 -B -E "$ops" prepare
+python3 -B -E "$ops" before-start
 if "$launcher" start; then
-    python3 -B -E "$ops" isolation || exit "$?"
+    python3 -B -E "$ops" isolation
 else
     start_status=$?
-    python3 -B -E "$ops" synthetic-start-readback || :
+    python3 -B -E "$ops" start-readback || :
     exit "$start_status"
 fi
 python3 -B -E "$ops" arm
-python3 -B -E "$ops" fixture raid
-python3 -B -E "$ops" restore
-python3 -B -E "$ops" verify-restore
+"$launcher" restore
+"$launcher" verify-restore
 python3 -B -E "$ops" activate
 python3 -B -E "$ops" smoke
 )
 ```
 
-The operator checks live network membership, requested and effective ports, the host listener, mounts, DB health, protected-file responses, non-loopback negatives and bounded cross-network TCP/DNS controls. If `start` fails, run `synthetic-start-readback` once before scoped stop and teardown. Record requested and effective bindings or their unavailability. If `isolation` fails, retain the readback and clean up before arming. Activation verifies safe settings before releasing the Portal. The loopback smoke confirms the fixture article marker and unchanged cron state.
+The operator checks live network membership, mounts, DB health, requested and effective ports, protected files and cross-network TCP/DNS controls. Both launcher restore verbs resolve and stream the pinned snapshot through the same owner gate. The matching operator commands delegate to those verbs. The launcher holds the lifecycle lock across worker execution and owner readback. It requires closed readiness and the DB container and schema directory identity recorded during `arm`. The worker connects to that container's internal DB address and checks server identity and emptiness in the write session. A failed write attempt leaves setup closed. The comparison worker checks the target, table set and exact counts in one session. Full verification requires the owner's read-only archive predicate counts and final DB identity check before it records completion. Restore tools mount the importer credential and writable worker checkpoints alongside read-only code and helpers. The owner-side identity and archive readback records stay outside those mounts. Activation disables cron and removes visibility from the built-in WoW Progress and Latest Forum Posts widgets before opening Portal. The forum dependency stays excluded.
 
-Run the browser journey with one importer at a time. Use private browser contexts and keep login values, cookies and session URLs out of evidence.
+An ordinary restart uses `stop`, `dev.sh start`, then `reopen`. Direct `dev.sh start` also closes application readiness before Compose can change services. `reopen` checks the DB against the original owner-side identity record and verifies safe configuration before serving traffic. Restart does not run restore or replace the identity record. Leave readiness closed and inspect the owned state after a missing or changed identity, or a failed or interrupted restore.
 
-1. Read the generated synthetic sign-in values locally from `@PROJECT@/.local/portal-state/credentials/browser.json`. Open `http://127.0.0.1:18083/`, sign in as the importer, open Calendar, then use the administration menu's Raid-Log-Import entry. Confirm the session persists and the source form button reveals the log editor.
-2. Select `EQdkpPlus XML Format` and submit `@PROJECT@/.local/portal-state/raid.xml`. Review the matched raid and members, save, and reopen the saved raid link in Raid Management. Confirm `Phase1Aster` and `Phase1Birch` once each and no `Phase1Cedar`. Record the scoped persisted readback before import, after save, and after each negative check with `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance`.
-3. Submit malformed XML in a fresh import attempt. Confirm app rejection and unchanged readback. In a separate browser context sign in as the reader and open the ordinary import route. Confirm app permission denial and unchanged readback.
-4. As the importer, use the administration Logs page to clear the disposable application logs. Verify that prior rows disappear and the app records the log-clear action.
-5. In Extensions, use Manual Upload with a synthetic ZIP containing only a text file. Confirm Portal rejects the missing package manifest, creates `repository/tmp/.htaccess` in the disposable data directory, and returns HTTP 403 for the generated `repository/tmp/index.html`. Check that a shipped public asset still returns HTTP 200.
+Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped lifecycle results against the exact candidate. Keep isolated portless and recorded fixture evidence distinct from a live restore. The normal start binds a fixed port. While a retained clone owns it, only run separately staged checks whose binding, mounts, and resources are isolated from that clone. A staged preflight verifies model configuration without starting services.
 
-If the existing authorized SSH route is available, run the same synthetic journey with a local forward while the stack is live. Use the verified login target from the existing route. Using 18083 on the client preserves the application's approved Host header.
+## Retained release for the logging correction
+
+This procedure applies to the logging-only release from `f85beacecbbd1cddf30cc926c7321069dc053f64` to `76f5ded1858c1a999e785b058eaa0c1919e4267b` and its rollback. It requires the same installed runtime model. Run the transition script from this procedure's clean checkout in the owner session on the existing binding. Stage both exact historical renders and toolkits using each revision's committed staging scripts, with the old assets in `rollback-render` and `rollback-toolkit`, the target assets in `render` and `toolkit`, and the owner-only bundle directly in `@PROJECT@/.local`. The dedicated capture validates the original installation, both historical renders and their common pinned toolkit. Use the captured bundle and approved engine binding for both directions.
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18083:127.0.0.1:18083 <existing-ssh-target>
+transition=@CHECKOUT@/tools/dev-environment/toolkit/retained_release.py
+python3 -B -E "$transition" capture "$bundle" "$binding"
 ```
 
-On the authorized client, request `http://127.0.0.1:18083/index.php?a=1` through the forward and verify the synthetic article marker without recording response bodies. Close the SSH session. If the route is unavailable, record the client-to-SSH-to-development-host segment as untested.
+Reuse a verified capture for this pair if the bundle already has one. Before the window, confirm the owned exact source projections for both target revisions are already present from their documented setup. Each transition verifies its target projection before closing Portal. If a projection is absent or has drifted, stop and handle it separately before scheduling the release.
+
+Shaw schedules the window and coordinates exclusive use of the clone. Budget five minutes for Portal and readiness interruption and five additional minutes for rollback. These are estimates. MariaDB stays running. Wait for authorization to use the live clone before running the transition.
+
+```sh
+(
+set -e
+checkout=@CHECKOUT@
+ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
+test "$(git -C "$checkout" branch --show-current)" = dev/portal-clone-testing || exit 1
+procedure_commit=$(git -C "$checkout" rev-parse --verify HEAD) || exit 1
+python3 -B -E "$transition" apply "$bundle" "$binding" || exit 1
+postcheck_status=0
+if git -C "$checkout" switch --detach 76f5ded1858c1a999e785b058eaa0c1919e4267b &&
+    python3 -B -E "$ops" smoke &&
+    attendance=$(python3 -B -E "$ops" attendance-delta); then
+    case "$attendance" in
+        'Raid and attendance baseline unchanged') ;;
+        'Raid or attendance state differs from baseline') postcheck_status=3 ;;
+        *) postcheck_status=1 ;;
+    esac
+else
+    postcheck_status=1
+fi
+git -C "$checkout" switch dev/portal-clone-testing || exit 1
+test "$(git -C "$checkout" rev-parse --verify HEAD)" = "$procedure_commit" || exit 1
+case "$postcheck_status" in
+    0) printf '%s\n' 'Raid and attendance baseline unchanged' ;;
+    3) printf '%s\n' 'Raid or attendance state differs from baseline' >&2 ;;
+    *) printf '%s\n' 'Retained release postchecks could not confirm an unchanged baseline' >&2 ;;
+esac
+exit "$postcheck_status"
+)
+```
+
+`bundle` and `binding` are the canonical absolute paths of the captured bundle and the private mode-0600 binding file. The installed historical operator requires the exact target checkout for its postchecks. The running Portal uses its verified projection during the temporary detached checkout. Keep exclusive use of the checkout until it returns to the procedure commit. The transition checks the DB against the existing retained identity from the prior restart. It records that identity, original restore checkpoints, private account-file metadata and pre-import attendance before closing Portal. It uses the staged installer, recreates Portal alone, checks mounted PHP config bytes and the closed and protected HTTP responses, and compares the recorded state before reopening. The original restore checkpoints stay in place.
+
+A successful postcheck requires the explicit unchanged-baseline result. Exit 3 means the attendance check observed drift. Preserve the observed state and the bundle for scoped recovery. The documented rollback requires the recorded pre-import state, so stop the transition on confirmed drift.
+
+If publication or release fails after the recovery record is created, or if a postcheck errors or yields no verified result, keep the same bundle. Confirm that `dev/portal-clone-testing` is back at the original clean procedure commit, including after any interruption during the detached postchecks, then run the guarded rollback:
+
+```sh
+python3 -B -E "$transition" rollback "$bundle" "$binding"
+```
+
+Rollback requires a complete verified old or new installation and the recorded clone identity and pre-import state. It restores the prior installed assets when needed and verifies the prior Portal and its protections before reopening. If either install readback fails to establish a complete known revision, or if retained identity has drifted, leave the state available for scoped recovery and report the failure. The old installation's ordinary launcher restart still requires its matching checkout revision. The procedure never calls prepare, restore, activate, provision or teardown.
+
+## Browser import and handover
+
+Use a fresh private browser, an authorized local account and one importer at a time. Keep credentials, cookies, session URLs, data values and response bodies out of evidence. The team and the Portal run on the same host: open `http://127.0.0.1:18083/` directly in the local browser.
+
+Verify a Portal response at that loopback endpoint.
+
+1. If setup needs a local test importer, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py provision-importer`. Read the private sign-in file in the owner session and enter the values directly in the approved browser. Confirm sign-in and open Raid-Log-Import from the administration menu. Open the source form and select `EQdkpPlus XML Format`.
+2. Before the authorized submission, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance-before` if no baseline exists. If it was already recorded, require `attendance-delta` to report an unchanged baseline and keep the original file. Immediately before loading the XML, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py raid-export`. It resolves a unique pinned export and verifies the exact bytes of the read-only private input copy. Paste only the checked contents of `@PROJECT@/.local/portal-state/approved-raid.xml` without editing them, then submit once. Stop if verification fails. Confirm the intended event and time and every character match in the preview. Stop before saving if any match is ambiguous. If Items returns HTTP 500 or save is ambiguous, use `attendance-delta` to check persisted state. Preserve the instance, report the failure and stop before any retry.
+3. Save once and reopen the saved raid in Raid Management. Privately record the reviewed event ID, Unix raid timestamp and matched member IDs from the preview, and the reopened raid ID, in `@PROJECT@/.local/portal-state/attendance-preview.json` with file mode 0600. The keys are `event_id`, `raid_date`, `members` and `raid_id`. Run the same helper with `attendance-after` to compare the preview with stored results and check unrelated raid and attendance rows. Report the comparison without source values.
+4. Keep this instance and the saved raid live through Max's test. Record the candidate, the verified access route and what the saved raid demonstrates. Wait for Max's explicit completion before scoped stop and teardown.
 
 ```sh
 python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py stop
 python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py teardown
 ```
 
-Run the scoped stop and teardown after any failed Portal step once the synthetic state is proven owned. An empty host-owned datadir needs no DB cleanup image. If a populated datadir needs mapped cleanup and the required image is unavailable, retain the stopped owned state and acquire the same approved image through the existing environment process before resuming teardown. Teardown verifies absence of the TCP 18083 listener, owned Compose resources, run-owned canary and private test state. Stop on ownership or binding drift.
+Teardown verifies absence of the TCP 18083 listener, owned Compose resources, the run-owned canary and private test state, then verifies both pinned input fingerprints. Stop on ownership or binding drift. The prior synthetic browser journey and its standalone `v7-contract.py` and `helper-contract.py` rehearsals belong to their original revisions. The current launcher test uses synthetic inputs only for focused controls. Its results cannot satisfy a clone restore or browser import.
 
 ## Installation
 

@@ -1,8 +1,8 @@
 """Operate only the published Phase 1 model and its current private state."""
 
-import gzip
 import hashlib
 import http.client
+from ipaddress import IPv4Address
 import json
 import os
 import re
@@ -15,22 +15,26 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from boundary import DNS_PORT, DNS_QUERY, TCP_PORT
-from restore import DATABASE, Rejected, require
-from smoke import verify_article
-from synthetic import ACCOUNTS, DUMMY_CLASSDATA_HASH, MEMBERS, PAGE_MARKER, make, raid_log
+from restore import ARCHIVE_HASH, DATABASE, Rejected, require
+from smoke import matches, MAX_BODY
 
 INSTALL = Path(__file__).resolve().parents[2]
 PROJECT = INSTALL.parent
 CHECKOUT = PROJECT / "src/portal"
 PRIVATE = PROJECT / ".local/portal-state"
 CACHE = PROJECT / ".local/dev-cache/stressfrei-phase1"
+RESTORE = PRIVATE / "restore"
 CANDIDATE = "@CANDIDATE@"
 MODEL = "@MODEL_ID@"
 PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
+RAID_HASH = "8c041dc55f3906206a32088529a20e2a9afd93655024d1b049f4a9f87ae92624"
+EXTERNAL_WIDGETS = "p.path IN ('wowprogress','latestposts') AND p.plugin=''"
+HIDDEN_WIDGET = "a:0:{}"
 READY = PRIVATE / "web/.phase1-ready"
 PROTECTED = f"/data/{DATA_FOLDER}/tmp/phase1-protected.txt"
 SENTINEL = "Phase 1 protected-file sentinel"
@@ -67,16 +71,31 @@ def write(path, text, mode=0o600):
     path.chmod(mode)
 
 
-def prepare(mode):
-    require(mode == "synthetic", "v7 only permits a synthetic fixture")
+def resolve_input(directory, digest):
+    require(directory.resolve() == directory and directory.is_dir(), "approved input directory is unavailable")
+    matches = []
+    for path in directory.rglob("*"):
+        if ".git" in path.relative_to(directory).parts or not path.is_file() or path.resolve() != path:
+            continue
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() == digest:
+                matches.append(path)
+    require(len(matches) == 1, "approved input did not resolve uniquely")
+    return matches[0]
+
+
+def prepare():
     require(not any(os.path.lexists(path) for path in (PRIVATE, CACHE)), "an owned state directory already exists")
+    snapshot = resolve_input(PROJECT / "database", ARCHIVE_HASH)
+    require(stat.S_IMODE(snapshot.stat().st_mode) == 0o600, "snapshot file mode changed")
+    raid = resolve_input(PROJECT / "docs", RAID_HASH)
     runner = runpy.run_path(str(INSTALL / "helpers/dev-runner.py"))
     runner["stressfrei_source"](PROJECT, CHECKOUT, revision=CANDIDATE, prepare=True)
     # These directories are private even when individual files need a mapped container reader.
     PRIVATE.mkdir(mode=0o700)
     CACHE.mkdir(mode=0o700)
     write(PRIVATE / "owner", CANDIDATE + "\n" + MODEL + "\n")
-    for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("web", 0o755)):
+    for name, mode_bits in (("credentials", 0o700), ("db", 0o700), ("restore", 0o700), ("web", 0o755)):
         (PRIVATE / name).mkdir(mode=mode_bits)
     web = PRIVATE / "web"
     target = web / PROTECTED.lstrip("/")
@@ -105,21 +124,20 @@ def prepare(mode):
             write(credentials / "root", password + "\n", 0o444)
     template = (INSTALL / "helpers/instance.php.in").read_text()
     write(web / "config.php", template.replace("@FRESH_KEY@", secrets.token_hex(16)), 0o444)
-    write(CACHE / "mode", mode + "\n")
+    write(PRIVATE / "inputs.json", json.dumps({"snapshot": str(snapshot), "raid export": str(raid)}))
     write(PRIVATE / "synthetic-runtime", CANDIDATE + "\n", 0o444)
     print("Private target prepared")
 
 
 def require_owned():
-    for path in (PRIVATE, CACHE):
+    for path in (PRIVATE, CACHE, RESTORE):
         info = path.stat()
         require(path.resolve() == path and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
                 "private state ownership changed")
     require((PRIVATE / "owner").read_text() == CANDIDATE + "\n" + MODEL + "\n", "wrong owned state")
     marker = PRIVATE / "synthetic-runtime"
-    require(marker.resolve() == marker and marker.is_file() and marker.read_text() == CANDIDATE + "\n"
-            and (CACHE / "mode").read_text() == "synthetic\n"
-            and not (CACHE / "archive-opened").exists(), "expected this candidate's synthetic state")
+    require(marker.resolve() == marker and marker.is_file() and marker.read_text() == CANDIDATE + "\n",
+            "expected this candidate's prepared state")
 
 
 def verify_resolved_networks(model):
@@ -188,6 +206,7 @@ class Bound:
         self.source = runner["stressfrei_source_path"](PROJECT, CANDIDATE)
         self.check_source = runner["stressfrei_source"]
         self.validate_source_mounts = runner["validate_stressfrei_source"]
+        self.lifecycle = runner["stressfrei_lifecycle"]
         self.env = runner["compose_env"]() | {"DEV_TOOLS_IMAGE": PORTAL_IMAGE, "DEV_TOOLS_USER": "0:0",
                                                "DEV_STRESSFREI_SOURCE": str(self.source)}
         require(self.engine.rootless, "expected the approved rootless binding")
@@ -203,10 +222,15 @@ class Bound:
         require(result.returncode == expected, "bound Compose command failed")
         return result.stdout
 
-    def sql(self, sql):
-        return self.dc("exec", "-T", "db", "mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
-                       "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
-                       "--raw", "--skip-reconnect", data=sql.encode(), timeout=40).decode().splitlines()
+    def sql(self, sql, *, container=None):
+        client = ("mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
+                  "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
+                  "--raw", "--skip-reconnect")
+        if container is None:
+            result = self.dc("exec", "-T", "db", *client, data=sql.encode(), timeout=40)
+        else:
+            result = self.docker("exec", "-i", container, *client, data=sql.encode(), timeout=40)
+        return result.decode().splitlines()
 
     def resources(self):
         names = self.docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={MODEL}").splitlines()
@@ -235,15 +259,23 @@ class Bound:
                 and set(portal.get("depends_on", {})) == {"db"} and not db.get("depends_on")
                 and not tools.get("depends_on") and not restore_tools.get("depends_on")
                 and not tools.get("secrets")
-                and {secret["source"] for secret in restore_tools["secrets"]} == {"portal_app", "portal_import"},
+                and {secret["source"] for secret in restore_tools["secrets"]} == {"portal_import"},
                 "unexpected service image, dependency or credential scope")
+        for service, extra in ((tools, {}), (restore_tools, {"/opt/portal-restore": (str(RESTORE), False)})):
+            expected = {"/workspace": (str(self.source), True),
+                        "/opt/project-dev": (str(INSTALL / "helpers"), True)} | extra
+            require(len(service["volumes"]) == len(expected)
+                    and {mount["target"]: (mount["source"], mount.get("read_only", False))
+                         for mount in service["volumes"]} == expected
+                    and "/opt/project-cache" in service.get("tmpfs", []),
+                    "tools mounts do not isolate Portal checkpoints")
         for service in (portal, db, tools, restore_tools):
             for mount in service.get("volumes", []):
                 source = Path(mount["source"])
                 require(mount["type"] == "bind" and mount.get("bind", {}).get("create_host_path", False) is False
                         and source.resolve(strict=True) == source
                         and (source == self.source or source.is_relative_to(INSTALL / "helpers")
-                             or source.is_relative_to(PRIVATE) or source == CACHE.parent),
+                             or source.is_relative_to(PRIVATE)),
                         "unexpected host mount source")
         for tag in {PORTAL_IMAGE, DB_IMAGE}:
             image, = json.loads(self.docker("image", "inspect", tag))
@@ -373,8 +405,7 @@ def build_images():
 
 
 def isolation(bound):
-    require((CACHE / "mode").read_text().strip() == "synthetic" and not READY.exists(),
-            "canary requires the closed synthetic target")
+    require(not READY.exists(), "canary requires a closed target")
     bound.readback()
     connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=3)
     try:
@@ -388,7 +419,6 @@ def isolation(bound):
     network = bound.docker("network", "create", "--internal", "--label", label,
                            "--label", CANARY_OWNER, name).decode().strip()
     canary = ""
-    probe_file = CACHE / "canary-ip"
     helper = ("--mount", f"type=bind,source={INSTALL / 'helpers'},target=/opt/project-dev,readonly")
     flags = ("--network", network, "--pull", "never", "--read-only", "--cap-drop", "ALL",
              "--security-opt", "no-new-privileges:true", "--log-driver", "none",
@@ -425,12 +455,10 @@ def isolation(bound):
         for probe, port in ((tcp, TCP_PORT), (dns, DNS_PORT)):
             bound.dc("exec", "-T", "db", "/bin/bash", "-c", "! ( " + probe + " )", "phase1",
                      address, str(port), dns_query)
-        write(probe_file, address)
-        run([INSTALL / "dev.sh", "isolation-probe"], timeout=45)
+        run([INSTALL / "dev.sh", "isolation-probe"], data=(address + "\n").encode(), timeout=45)
         require(json.loads(bound.docker(*canary_client, "counts", address)) == baseline,
                 "synthetic canary observed a connection or DNS probe")
     finally:
-        probe_file.unlink(missing_ok=True)
         try:
             if canary:
                 bound.docker("rm", "-f", canary)
@@ -439,22 +467,6 @@ def isolation(bound):
         require_no_canary(bound, label)
     write(CACHE / "canary-complete", CANDIDATE)
     print("Synthetic cross-network TCP and DNS controls verified; exact canary absent")
-
-
-def fixture(case):
-    require((CACHE / "mode").read_text().strip() == "synthetic", "fixture requires synthetic state")
-    passwords = [secrets.token_hex(16) for _ in ACCOUNTS] if case == "raid" else ()
-    compressed = gzip.compress(make(case, CHECKOUT, passwords).encode(), mtime=0)
-    with (PRIVATE / "synthetic.sql.gz").open("xb") as stream:
-        stream.write(compressed)
-    (PRIVATE / "synthetic.sql.gz").chmod(0o600)
-    digest = "0" * 64 if case == "bad-hash" else hashlib.sha256(compressed).hexdigest()
-    write(CACHE / "synthetic-sha256", digest)
-    write(CACHE / "synthetic-case", case)
-    if passwords:
-        write(PRIVATE / "credentials/browser.json", json.dumps(dict(zip(ACCOUNTS, passwords, strict=True))))
-        write(PRIVATE / "raid.xml", raid_log(int(time.time()) - 7200))
-    print("Synthetic fixture prepared")
 
 
 def settings():
@@ -469,26 +481,79 @@ def settings():
 
 
 def safe_state(bound):
-    config = settings() | {"default_game": "dummy", "game_classdata_hash": DUMMY_CLASSDATA_HASH}
+    config = settings()
     clauses = " OR ".join(f"(config_name='{key}' AND BINARY config_value='{value}')" for key, value in config.items())
     valid = bound.sql(
         f"SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND ({clauses}); "
         "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='pdc' AND config_name='mode' AND config_value='none'; "
-        "SELECT COUNT(*) FROM eqdkp10_member_profilefields WHERE name='class' AND type='dropdown' "
-        "AND category='character' AND options_language='classes' AND enabled=1 AND undeletable=1 AND custom=0; "
         "SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE active<>0 OR extern<>0 OR ajax<>0; "
         "SELECT COUNT(*) FROM mysql.user WHERE User='portal_import'; "
         "SELECT @@global.event_scheduler,@@global.general_log,@@global.slow_query_log,@@global.local_infile;"
     )
-    require(valid == [str(len(config)), "1", "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
+    verify_hidden_widgets(bound)
     verify_mounted_file(bound, "portal.ini", "/usr/local/etc/php/conf.d/zz-phase1.ini")
     bound.dc("exec", "-T", "portal", "/bin/sh", "-ec",
              "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
 
 
-def activate(bound):
-    require((CACHE / "comparison-complete").is_file() and not READY.exists(), "restore comparison is required")
+def hide_external_widgets(bound):
+    bound.sql(
+        "REPLACE INTO eqdkp10_config (config_name,config_plugin,config_value) "
+        f"SELECT 'visibility',CONCAT('pmod_',p.id),'{HIDDEN_WIDGET}' FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGETS + ";"
+    )
+
+
+def verify_hidden_widgets(bound):
+    require(bound.sql(
+        "SELECT COUNT(*) FROM eqdkp10_portal p WHERE " + EXTERNAL_WIDGETS +
+        " AND NOT EXISTS (SELECT 1 FROM eqdkp10_config c WHERE c.config_name='visibility' "
+        f"AND c.config_plugin=CONCAT('pmod_',p.id) AND HEX(c.config_value)=HEX('{HIDDEN_WIDGET}'));"
+    ) == ["0"], "an externally backed widget is visible")
+
+
+def database_identity(bound):
+    db = bound.resources().get("db", {})
+    state = db.get("State", {})
+    identity = db.get("Id", "")
+    require(state.get("Running") and state.get("Health", {}).get("Status") == "healthy"
+            and re.fullmatch(r"[a-f0-9]{64}", identity), "owned database identity is unavailable")
+    inode = bound.docker("exec", identity, "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).decode().strip()
+    require(re.fullmatch(r"[0-9]+:[0-9]+", inode), "database state identity is unavailable")
+    return f"{identity}\n{inode}"
+
+
+def verify_database(bound):
+    checkpoint = CACHE / "retained-db"
+    require(os.path.lexists(checkpoint), "verified database identity is missing")
+    info = checkpoint.lstat()
+    require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "invalid database identity record")
+    identity = checkpoint.read_text()
+    require(identity == database_identity(bound), "verified database identity differs")
+    return identity
+
+
+def arm(bound):
     bound.readback()
+    require((CACHE / "canary-complete").read_text() == CANDIDATE and not os.path.lexists(READY)
+            and not os.path.lexists(RESTORE / "isolation-approved"), "closed unarmed state with canary evidence is required")
+    identity = database_identity(bound)
+    hostname, = bound.sql("SELECT @@hostname;", container=identity.splitlines()[0])
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and database_identity(bound) == identity, "invalid DB identity")
+    write(CACHE / "retained-db", identity)
+    write(RESTORE / "isolation-approved", hostname)
+    print("Operator isolation checkpoint recorded")
+
+
+def activate(bound):
+    require((RESTORE / "comparison-complete").is_file()
+            and (CACHE / "archive-counts-complete").read_text() == CANDIDATE
+            and not os.path.lexists(READY), "restore comparison is required")
+    bound.readback()
+    verify_database(bound)
+    require(bound.sql("SELECT @@hostname;") == [(RESTORE / "isolation-approved").read_text()],
+            "approved restore server changed")
     require(bound.sql("SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
                       "config_name='plus_version' AND config_value='2.3.39.0'; "
                       "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
@@ -501,88 +566,204 @@ def activate(bound):
     require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE id IN ({selected});") == [str(len(cron))],
             "a system task could register itself during the first request")
     values = ", ".join(f"('{key}','core','{value}')" for key, value in settings().items()) + ",('mode','pdc','none')"
+    hide_external_widgets(bound)
     bound.sql(
         "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
         "DROP USER 'portal_import'@'%'; "
-        "GRANT DROP ON portaldev.eqdkp10_logs TO 'portal_app'@'%';"
+        "GRANT DROP ON portaldev.eqdkp10_logs TO 'portal_app'@'%'; "
+        "GRANT DROP ON portaldev.eqdkp10_raidlogimport_cache TO 'portal_app'@'%';"
     )
-    if (CACHE / "synthetic-case").read_text().strip() == "raid":
-        # MariaDB requires DROP for TRUNCATE. Scope it to the plugin's disposable cache.
-        bound.sql("GRANT DROP ON portaldev.eqdkp10_raidlogimport_cache TO 'portal_app'@'%';")
     safe_state(bound)
+    verify_database(bound)
     write(CACHE / "safe-settings-complete", CANDIDATE)
     write(READY, CANDIDATE, 0o444)
     print("Safe portal configuration verified")
 
 
-def source_path():
-    require((CACHE / "mode").read_text().strip() == "synthetic", "v7 only permits a synthetic fixture")
-    return PRIVATE / "synthetic.sql.gz"
+def reopen(bound):
+    require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
+            "closed state with verified safe configuration is required")
+    bound.readback()
+    verify_database(bound)
+    safe_state(bound)
+    verify_database(bound)
+    write(READY, CANDIDATE, 0o444)
 
 
-def launch_restore(verb):
-    source = source_path()
+def run_restore(bound, verb, worker, lock):
+    require(not os.path.lexists(READY), "restore requires closed Portal readiness")
+    identity = verify_database(bound)
+    container = identity.splitlines()[0]
+    bound.readback()
+    db = bound.resources().get("db", {})
+    require(db.get("Id") == container, "verified database identity differs")
+    address = str(IPv4Address(db["NetworkSettings"]["Networks"][MODEL + "_db"]["IPAddress"]))
+    hostname, = bound.sql("SELECT @@hostname;", container=container)
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname) and (RESTORE / "isolation-approved").read_text() == hostname,
+            "approved restore server changed")
+    if verb == "verify-restore":
+        require(not os.path.lexists(CACHE / "archive-counts-complete"), "archive readback already recorded")
+    source = resolve_input(PROJECT / "database", ARCHIVE_HASH)
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         observed = os.fstat(stream.fileno())
-        require(stat.S_ISREG(observed.st_mode) and stat.S_IMODE(observed.st_mode) == 0o600,
-                "archive file type or mode changed")
-        result = subprocess.run([INSTALL / "dev.sh", verb], cwd=CHECKOUT, stdin=stream, timeout=260)
-    require(result.returncode == 0, "launcher restore gate failed")
+        require(stat.S_ISREG(observed.st_mode) and observed.st_uid == os.geteuid()
+                and stat.S_IMODE(observed.st_mode) == 0o600, "archive file owner, type or mode changed")
+        require(verify_database(bound) == identity, "verified database identity differs before worker")
+        require(worker(stream, address, hostname, lock) == 0, "restore worker failed")
+    require(verify_database(bound) == identity, "verified database identity differs after worker")
+    require((RESTORE / "restore-attempted").is_file(), "restore attempt checkpoint is missing")
+    if verb == "restore":
+        write(RESTORE / "import-complete", "")
+        print("Restore stream completed on the verified database")
+    else:
+        verify_archived_counts(bound, container, hostname)
+        require(verify_database(bound) == identity, "verified database identity differs after archive readback")
+        write(CACHE / "archive-counts-complete", CANDIDATE)
+        write(RESTORE / "comparison-complete", "")
+        print("Restore verified: exact table set, row counts and read-only archive predicates matched")
+
+
+def restore_snapshot(verb, worker):
+    require(verb in {"restore", "verify-restore"}, "unsupported restore action")
+    require_candidate()
+    require_owned()
+    bound = Bound()
+    with bound.lifecycle(PROJECT) as lock:
+        try:
+            require_owned()
+            run_restore(bound, verb, worker, lock)
+        except Rejected:
+            raise
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError, http.client.HTTPException) as error:
+            raise Rejected("restore owner gate failed: state, bound command or readback error") from error
+
+
+def verified_raid_export():
+    require(READY.is_file() and READY.read_text() == CANDIDATE, "Portal must be released before staging the raid export")
+    source = resolve_input(PROJECT / "docs", RAID_HASH)
+    target = PRIVATE / "approved-raid.xml"
+    if not os.path.lexists(target):
+        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream, \
+                NamedTemporaryFile(dir=PRIVATE) as staged:
+            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "raid export type changed")
+            shutil.copyfileobj(stream, staged)
+            staged.flush()
+            staged.seek(0)
+            require(hashlib.file_digest(staged, "sha256").hexdigest() == RAID_HASH, "raid export checksum changed")
+            os.fchmod(staged.fileno(), 0o400)
+            os.link(staged.name, target)
+    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o400, "private raid export copy changed")
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == RAID_HASH, "private raid export checksum mismatch")
+    print("Unique approved raid export and exact private input bytes verified")
+
+
+def verify_archived_counts(bound, container, hostname):
+    cleanup = (PROJECT / "database/delete-archivierte.sql").read_text()
+    predicates = re.findall(r"^DELETE FROM (eqdkp10_\w+) WHERE (\w+) IN \(([0-9, ]+)\);$", cleanup, re.M)
+    require([(table, column) for table, column, _ in predicates]
+            == [("eqdkp10_styles", "style_id"), ("eqdkp10_portal", "id")],
+            "unexpected archive cleanup predicates")
+    sql = " ".join(f"SELECT COUNT(*) FROM {table} WHERE {column} IN ({ids});"
+                   for table, column, ids in predicates)
+    target = "SELECT CONCAT(DATABASE(),':',@@hostname); "
+    require(bound.sql(target + sql + target, container=container) == [f"{DATABASE}:{hostname}", "8", "4",
+                                                                     f"{DATABASE}:{hostname}"],
+            "verified archive database or row counts differ")
+
+
+def provision_importer(bound):
+    require(READY.is_file(), "Portal must be released before provisioning")
+    destination = PRIVATE / "credentials/browser.json"
+    require(not os.path.lexists(destination), "local importer already provisioned")
+    permissions = "'a_raidlogimport_dkp','a_raid_upd'"
+    require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_auth_options WHERE auth_value IN ({permissions});") == ["2"],
+            "required Portal permissions are unavailable")
+    username = "CloneImporter" + secrets.token_hex(4)
+    password = secrets.token_hex(16)
+    password_hash = hashlib.sha512((username + password).encode()).hexdigest() + ":" + username
+    grants = bound.sql(
+        "START TRANSACTION; "
+        "INSERT INTO eqdkp10_users (username,user_password,user_email,auth_account,rules) "
+        f"VALUES ('{username}','{password_hash}','','',1); "
+        "INSERT INTO eqdkp10_auth_users (user_id,auth_id,auth_setting) "
+        "SELECT LAST_INSERT_ID(),auth_id,'Y' FROM eqdkp10_auth_options "
+        f"WHERE auth_value IN ({permissions}); SELECT ROW_COUNT(); COMMIT;"
+    )
+    require(grants == ["2"], "local importer permissions did not verify")
+    write(destination, json.dumps({"username": username, "password": password}))
+    print("Local importer provisioned with Portal import and raid-management permissions")
+
+
+RAID_ROWS = (
+    "SELECT raid_id, SHA2(JSON_ARRAY(event_id,raid_date,raid_note,raid_value,raid_apa_value,"
+    "raid_added_by,raid_updated_by,raid_additional_data,raid_connected_attendance),256) "
+    "FROM eqdkp10_raids ORDER BY raid_id;"
+)
+ATTENDEE_ROWS = "SELECT raid_id,member_id FROM eqdkp10_raid_attendees ORDER BY raid_id,member_id;"
+
+
+def observe_attendance(bound, action):
+    require(READY.is_file(), "Portal must be released for attendance readback")
+    baseline = CACHE / "attendance-before.json"
+    raids, attendees = (bound.sql(sql) for sql in (RAID_ROWS, ATTENDEE_ROWS))
+    require(all(re.fullmatch(r"[0-9]+\t[a-f0-9]{64}", row) for row in raids)
+            and all(re.fullmatch(r"[0-9]+\t[0-9]+", row) for row in attendees),
+            "unexpected attendance readback")
+    if action == "attendance-before":
+        write(baseline, json.dumps([raids, attendees]))
+        print("Private pre-import raid and attendance baseline recorded")
+        return
+    before_raids, before_attendees = json.loads(baseline.read_text())
+    if action == "attendance-delta":
+        unchanged = [raids, attendees] == [before_raids, before_attendees]
+        print("Raid and attendance baseline unchanged" if unchanged else "Raid or attendance state differs from baseline")
+        return
+    preview = PRIVATE / "attendance-preview.json"
+    require(preview.is_file() and preview.resolve() == preview and preview.stat().st_uid == os.geteuid()
+            and stat.S_IMODE(preview.stat().st_mode) == 0o600, "private preview comparison input required")
+    expected = json.loads(preview.read_text())
+    raid_id, event_id, raid_date = (expected[key] for key in ("raid_id", "event_id", "raid_date"))
+    require(all(type(value) is int and value > 0 for value in (raid_id, event_id, raid_date)),
+            "invalid preview target")
+    members = expected["members"]
+    require(isinstance(members, list) and members and all(type(value) is int and value > 0 for value in members)
+            and len(members) == len(set(members)), "invalid preview members")
+    prefix = f"{raid_id}\t"
+    require(not any(row.startswith(prefix) for row in before_raids)
+            and [row for row in raids if not row.startswith(prefix)] == before_raids,
+            "unrelated raids changed or the target raid already existed")
+    require([row for row in attendees if not row.startswith(prefix)] == before_attendees,
+            "unrelated attendance changed")
+    target = bound.sql(f"SELECT event_id,raid_date FROM eqdkp10_raids WHERE raid_id={raid_id};")
+    require(target == [f"{event_id}\t{raid_date}"], "stored target disagrees with preview")
+    observed = [int(row.removeprefix(prefix)) for row in attendees if row.startswith(prefix)]
+    require(sorted(observed) == sorted(members), "stored attendee set differs or contains duplicates")
+    print("One new raid matched the selected event, time and preview attendees, with unrelated raids and attendance unchanged")
 
 
 def observe_smoke(bound):
     require(READY.is_file() and (CACHE / "safe-settings-complete").is_file(), "portal is not released")
-    require((CACHE / "synthetic-case").read_text().strip() in {"page", "raid"}, "expected a synthetic Portal fixture")
     bound.readback()
     safe_state(bound)
     probe = "SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) FROM eqdkp10_cronjobs ORDER BY id;"
     before = bound.sql(probe)
     require(before, "cron readback is empty")
-    verify_article("127.0.0.1", 18083, "1", PAGE_MARKER)
+    connection = http.client.HTTPConnection("127.0.0.1", 18083, timeout=5)
+    try:
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        body = response.read(MAX_BODY + 1)
+        require(matches(response.status, response.getheader("Location"), response.getheader("Content-Type", ""),
+                        body, "") and b"</html>" in body.lower(), "expected Portal HTML response did not match")
+    finally:
+        connection.close()
     require(bound.sql(probe) == before, "cron execution state changed")
-    require(bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE next_run=1 AND last_run=0;") ==
-            bound.sql("SELECT COUNT(*) FROM eqdkp10_cronjobs;"), "synthetic due job changed")
-    safe_state(bound)
-    print("Fixture-backed Portal page verified over host loopback; cron state unchanged")
-
-
-def observe_attendance(bound):
-    require(READY.is_file() and (CACHE / "synthetic-case").read_text().strip() == "raid",
-            "expected the active synthetic raid fixture")
-    raids = bound.sql(
-        "SELECT raid_id, event_id, SHA2(JSON_ARRAY(raid_id,event_id,raid_date,raid_note,raid_value,raid_apa_value,"
-        "raid_added_by,raid_updated_by,raid_additional_data,raid_connected_attendance),256) "
-        "FROM eqdkp10_raids ORDER BY raid_id;"
-    )
-    attendees = bound.sql(
-        "SELECT a.raid_id,a.member_id,COALESCE(m.member_name,'') FROM eqdkp10_raid_attendees a "
-        "LEFT JOIN eqdkp10_members m ON a.member_id=m.member_id ORDER BY a.raid_id,a.member_id;"
-    )
-    for row in raids:
-        require(re.fullmatch(r"\d+\t\d+\t[a-f0-9]{64}", row), "unexpected synthetic raid readback")
-    for row in attendees:
-        raid_id, member_id, name = row.split("\t")
-        require(raid_id.isdecimal() and member_id.isdecimal() and name in MEMBERS,
-                "unexpected synthetic attendee readback")
-    print(json.dumps({"candidate": CANDIDATE, "raids": raids, "attendees": attendees}, sort_keys=True))
-
-
-def observe_failed_import(bound):
-    case = (CACHE / "synthetic-case").read_text().strip()
-    require((CACHE / "mode").read_text().strip() == "synthetic" and case in {"partial", "wrong-target", "bad-hash"},
-            "expected one failed synthetic fixture")
-    require(not READY.exists() and not (CACHE / "import-complete").exists()
-            and not (CACHE / "comparison-complete").exists(), "failed target became available")
-    expected_attempt = case != "bad-hash"
-    require((CACHE / "restore-attempted").is_file() == expected_attempt, "unexpected failed import lifecycle")
-    count = bound.sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE();")
-    require(count == (["2"] if case == "partial" else ["0"]), "failed import mutated an unexpected target")
-    if case == "partial":
-        require(bound.sql("SELECT COUNT(*) FROM eqdkp10_example;") == ["2"], "expected partial write absent")
-    print("Synthetic failed import remained unavailable")
-
+    print("Portal HTML verified over host loopback; cron state unchanged")
 
 def require_no_listener():
     require(not listener_rows(), "a host TCP 18083 listener remains")
@@ -646,6 +827,9 @@ def teardown(bound):
     bound.dc("down", "--timeout", "10")
     require_no_owned_resources(bound)
     remove_owned_state()
+    resolve_input(PROJECT / "database", ARCHIVE_HASH)
+    resolve_input(PROJECT / "docs", RAID_HASH)
+    print("Both original input fingerprints verified after teardown")
 
 
 def teardown_synthetic_remainder(bound, identities):
@@ -673,8 +857,8 @@ def main(action, operands):
     if action not in {"stop", "teardown"}:
         require_candidate()
     if action == "prepare":
-        mode, = operands
-        prepare(mode)
+        require(not operands, "unexpected operator arguments")
+        prepare()
         return
     if action == "binding-negative":
         require(not operands, "unexpected operator arguments")
@@ -698,20 +882,28 @@ def main(action, operands):
         teardown_synthetic_remainder(Bound(), operands)
         return
     require_owned()
-    if action == "fixture":
-        case, = operands
-        fixture(case)
-        return
     require(not operands, "unexpected operator arguments")
+    if action == "raid-export":
+        verified_raid_export()
+        return
     if action in {"restore", "verify-restore"}:
-        launch_restore(action)
+        result = subprocess.run([INSTALL / "dev.sh", action], cwd=CHECKOUT, timeout=300)
+        require(result.returncode == 0, "launcher restore gate failed")
         return
     bound = Bound()
+    if action in {"arm", "activate", "stop", "reopen", "teardown"}:
+        with bound.lifecycle(PROJECT):
+            require_owned()
+            operate(action, bound)
+    else:
+        operate(action, bound)
+
+
+def operate(action, bound):
     if action == "readback":
         bound.readback()
-    elif action == "synthetic-start-readback":
-        require((CACHE / "mode").read_text() == "synthetic\n" and not READY.exists()
-                and not (CACHE / "archive-opened").exists(), "startup readback requires closed synthetic state")
+    elif action == "start-readback":
+        require(not READY.exists(), "startup readback requires closed state")
         resources = bound.resources()
         for name, item in resources.items():
             report_live_ports(name, item)
@@ -734,41 +926,23 @@ def main(action, operands):
     elif action == "isolation":
         isolation(bound)
     elif action == "arm":
-        bound.readback()
-        if (CACHE / "mode").read_text().strip() == "synthetic":
-            require((CACHE / "canary-complete").read_text() == CANDIDATE, "synthetic canary evidence is required")
-        write(CACHE / "isolation-approved", CANDIDATE)
-        print("Operator isolation checkpoint recorded")
+        arm(bound)
     elif action == "activate":
         activate(bound)
     elif action == "smoke":
         observe_smoke(bound)
-    elif action == "attendance":
-        observe_attendance(bound)
-    elif action == "failed-import":
-        observe_failed_import(bound)
+    elif action == "provision-importer":
+        provision_importer(bound)
+    elif action in {"attendance-before", "attendance-after", "attendance-delta"}:
+        observe_attendance(bound, action)
     elif action == "stop":
         READY.unlink(missing_ok=True)
-        owned = bound.resources()
-        try:
-            if (CACHE / "safe-settings-complete").is_file() and owned.get("db", {}).get("State", {}).get("Running"):
-                identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
-                require(re.fullmatch(rb"[0-9]+:[0-9]+", identity), "database state identity is unavailable")
-                restart = CACHE / "retained-db"
-                restart.unlink(missing_ok=True)
-                write(restart, owned["db"]["Id"] + "\n" + identity.decode())
-        finally:
-            bound.dc("stop", "--timeout", "10", "portal", "db")
+        bound.resources()
+        bound.dc("stop", "--timeout", "10", "portal", "db")
         require(not any(item["State"]["Running"] for item in bound.resources().values()),
                 "an owned service is still running")
     elif action == "reopen":
-        require((CACHE / "safe-settings-complete").read_text() == CANDIDATE, "safe configuration is required")
-        bound.readback()
-        safe_state(bound)
-        identity = bound.dc("exec", "-T", "db", "stat", "-c", "%d:%i", "/var/lib/mysql/" + DATABASE).strip()
-        require((CACHE / "retained-db").read_text() == bound.resources()["db"]["Id"] + "\n" + identity.decode(),
-                "restart did not retain the same database")
-        write(READY, CANDIDATE, 0o444)
+        reopen(bound)
     elif action == "teardown":
         teardown(bound)
     else:

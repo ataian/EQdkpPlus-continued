@@ -512,6 +512,8 @@ def source_lint(assets):
 
 if __name__ == "__main__":
     assets = Path(sys.argv[1]).resolve()
+    if "## Optional synthetic Portal\n" not in (assets / "AGENTS.md").read_text():
+        sys.exit("Historical v7 contract requires the original optional-synthetic Portal assets")
     guide_journey(assets)
     model(assets)
     operator(assets)

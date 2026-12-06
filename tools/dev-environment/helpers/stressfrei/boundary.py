@@ -5,7 +5,6 @@ import json
 import selectors
 import socket
 import sys
-from pathlib import Path
 
 TCP_PORT = 18553
 DNS_PORT = 18554
@@ -70,7 +69,7 @@ if __name__ == "__main__":
     if action == "serve":
         serve()
     if action == "tools":
-        operands = [Path("/opt/project-cache/stressfrei-phase1/canary-ip").read_text().strip(), "blocked"]
+        operands = [sys.stdin.readline(32).strip(), "blocked"]
         action = "probe"
     address = str(ipaddress.IPv4Address(operands[0]))
     if action == "counts":

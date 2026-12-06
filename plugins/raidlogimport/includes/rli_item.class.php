@@ -193,10 +193,11 @@ class rli_item extends gen_class {
 				'S_IP_SAVE' => $this->config('itempool_save')
 			));
 			
-			$item_names = array_unique ($this->pdh->aget('item', 'name', 0, array($this->pdh->get('item', 'id_list'))));
-			$itemids = array_unique($this->pdh->aget('item', 'name', 0, array($this->pdh->get('game_itemid', 'id_list'))));
-			$strItemNames = $this->jquery->implode_wrapped('"','"', ",", $item_names);
-			$strItemIDs = $this->jquery->implode_wrapped('"','"', ",", $itemids);
+			$item_params = array($this->pdh->get('item', 'id_list'));
+			$item_names = array_filter(array_map('strval', $this->pdh->aget('item', 'name', 0, $item_params)), 'strlen');
+			$itemids = array_filter(array_map('strval', $this->pdh->aget('item', 'game_itemid', 0, $item_params)), 'strlen');
+			$strItemNames = json_encode(array_values(array_unique($item_names)), JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE);
+			$strItemIDs = json_encode(array_values(array_unique($itemids)), JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE);
 			
 			$this->tpl->add_js(
 "var rli_key = ".($key+1).";
@@ -216,8 +217,8 @@ $('#add_item_button').click(function() {
 	bindAutocomplete();
 });
 
-	var jquiac_items = [".$strItemNames."];
-	var jquiac_itemids = [".$strItemIDs."];
+	var jquiac_items = ".$strItemNames.";
+	var jquiac_itemids = ".$strItemIDs.";
 
 	function bindAutocomplete(){
 		$('.autocomplete_items').autocomplete({

@@ -1,0 +1,136 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -11,0 +12 @@
++import runpy
+@@ -324 +325 @@
+-def validate_compose(compose, env, mounts, start, *, resolve_env=True):
++def validate_compose(compose, env, mounts, start, *, resolve_env=True, stressfrei=False):
+@@ -329,18 +330,27 @@
+-    validate_tools(tools, env, mounts)
+-    require(not tools.get("secrets"), "ordinary tools must be credential-free")
+-    if "portal-tools" in services:
+-        restore_tools = services["portal-tools"]
+-        validate_tools(restore_tools, env, mounts)
+-        database = config["networks"]["db"]
+-        require(set(restore_tools["networks"]) == {"db"} and database.get("internal") is True
+-                and not database.get("external"), "Portal tools require only the owned internal DB bridge")
+-        grants = restore_tools.get("secrets", [])
+-        credentials = mounts[HELPERS][0].parent.parent / ".local/portal-state/credentials"
+-        expected = {"portal_app": credentials / "app.cnf", "portal_import": credentials / "import.cnf"}
+-        require(len(grants) == len(expected)
+-                and all({"source": key, "target": f"/run/secrets/{key}"} in grants for key in expected),
+-                "Portal tools require the exact synthetic secret mounts")
+-        for key, path in expected.items():
+-            secret = config["secrets"][key]
+-            require(set(secret) <= {"name", "file"} and secret.get("file") == str(path),
+-                    "Portal tools secret path differs from the synthetic target")
++    if stressfrei:
++        require("portal-tools" in services, "Stressfrei restore tools are required")
++        tools_mounts = {target: bind for target, bind in mounts.items() if target != CACHE}
++        api = config["networks"]["api"]
++        require(set(tools["networks"]) == {"api"} and api.get("internal") is True and not api.get("external"),
++                "ordinary Stressfrei tools require only the owned internal API bridge")
++        validate_tools(tools, env, tools_mounts)
++        require(not tools.get("secrets") and str(CACHE) in tools.get("tmpfs", []),
++                "ordinary Stressfrei tools require a credential-free ephemeral cache")
++        state = mounts[HELPERS][0].parent.parent / ".local/portal-state"
++        restore_state = state / "restore"
++        require(restore_state.resolve() == restore_state, "restore checkpoint path changed")
++        restore = services["portal-tools"]
++        validate_tools(restore, env, tools_mounts | {PurePosixPath("/opt/portal-restore"): (restore_state, False)})
++        db = config["networks"]["db"]
++        require(set(restore["networks"]) == {"db"} and db.get("internal") is True and not db.get("external"),
++                "Portal tools require only the owned internal DB bridge")
++        require(str(CACHE) in restore.get("tmpfs", [])
++                and restore.get("secrets") == [{"source": "portal_import", "target": "/run/secrets/portal_import"}],
++                "Portal tools require an ephemeral cache and the exact importer secret mount")
++        secret = config["secrets"]["portal_import"]
++        require(set(secret) <= {"name", "file"} and secret.get("file") == str(state / "credentials/import.cnf"),
++                "Portal tools secret path differs from the owned target")
++    else:
++        validate_tools(tools, env, mounts)
++        require(not tools.get("secrets") and "portal-tools" not in services,
++                "ordinary tools must be credential-free and cannot declare Portal restore tools")
+@@ -781,0 +792,33 @@
++@contextmanager
++def stressfrei_lifecycle(project):
++    state = project / ".local/portal-state"
++    require(state.resolve() == state, "expected canonical Stressfrei Portal state")
++    lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
++    try:
++        info = os.fstat(lock)
++        require(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
++                "expected private Stressfrei Portal state")
++        try:
++            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        except BlockingIOError as error:
++            raise Invalid("Portal lifecycle operation is already running") from error
++        yield lock
++    finally:
++        os.close(lock)
++
++
++def start_stressfrei(project, model_name, source, model, command, env):
++    with stressfrei_lifecycle(project) as lock:
++        verify_stressfrei_start(project, model_name, source, model)
++        web = project / ".local/portal-state/web"
++        roots = [mount for mount in model["services"]["portal"]["volumes"] if mount["target"] == "/var/www/html"]
++        require(web.is_dir() and web.resolve() == web and web.stat().st_uid == os.geteuid()
++                and len(roots) == 1 and roots[0].get("type") == "bind" and roots[0].get("source") == str(web)
++                and roots[0].get("read_only") is True
++                and roots[0].get("bind", {}).get("create_host_path", False) is False,
++                "expected the owned read-only Portal document root")
++        # A healthy DB can be a replacement. Only the operator can reopen readiness after readback.
++        (web / ".phase1-ready").unlink(missing_ok=True)
++        return exit_status(subprocess.call(command, env=env, pass_fds=(lock,)))
++
++
+@@ -960,0 +1004,27 @@
++def stressfrei_restore(install, engine, compose, env, verb, steps):
++    helper = installed_file(install, "helpers/stressfrei/portal_ops.py")
++    sys.path.insert(0, str(helper.parent))
++    try:
++        operator = runpy.run_path(str(helper))
++    finally:
++        sys.path.pop(0)
++    action = "import" if verb == "restore" else "compare"
++    command = ["timeout", "240", "python3", "-B", str(HELPERS / "restore.py"), action]
++    require(len(steps) == 1 and steps[0][1] == command, "unexpected Stressfrei restore worker")
++    workdir = steps[0][0]
++
++    def worker(stream, address, hostname, lock):
++        engine.verify()
++        image = inspect_image(engine, operator["PORTAL_IMAGE"])
++        restore_env = env | {"DEV_TOOLS_IMAGE": image}
++
++        def call(argv, *, env):
++            return subprocess.call(argv, env=env, stdin=stream, pass_fds=(lock,))
++
++        return native_steps(compose, restore_env, [(workdir, [*command, address, hostname])], [], call,
++                            service="portal-tools")
++
++    operator["restore_snapshot"](verb, worker)
++    return 0
++
++
+@@ -1011 +1081,2 @@
+-    model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [])
++    model = validate_compose(compose, env, mounts, services if verb in {"start", "preflight"} else [],
++                             stressfrei=source is not None)
+@@ -1013,0 +1085,7 @@
++        if verb in {"restore", "verify-restore"}:
++            verify_stressfrei_start(target.parent, project, source, model)
++            state = target.parent / ".local/portal-state/restore"
++            require(state.is_dir() and state.resolve() == state and state.stat().st_uid == os.geteuid()
++                    and stat.S_IMODE(state.stat().st_mode) == 0o700, "expected private restore checkpoints")
++            engine.check_owners({PurePosixPath("/opt/portal-restore"): (state, False)})
++            return stressfrei_restore(install, engine, compose, env, verb, dispatch[verb])
+@@ -1022,0 +1101,2 @@
++        engine.verify()
++        command = compose + ["up", "-d", "--no-build", "--", *services]
+@@ -1024,3 +1104,2 @@
+-            verify_stressfrei_start(target.parent, project, source, model)
+-        engine.verify()
+-        return exit_status(subprocess.call(compose + ["up", "-d", "--no-build", "--", *services], env=env))
++            return start_stressfrei(target.parent, project, source, model, command, env)
++        return exit_status(subprocess.call(command, env=env))

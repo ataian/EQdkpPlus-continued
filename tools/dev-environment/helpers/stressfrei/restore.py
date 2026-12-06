@@ -4,6 +4,7 @@ import fcntl
 import gzip
 import hashlib
 import io
+from ipaddress import IPv4Address
 import re
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 
 DATABASE = "portaldev"
 ARCHIVE_HASH = "5174d1705407bc580066af16c01f0b77dbecce7cecee0c14bd038bfbf03e0b58"
-STATE = Path("/opt/project-cache/stressfrei-phase1")
+STATE = Path("/opt/portal-restore")
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_SQL = 256 * 1024 * 1024
 MAX_STATEMENT = 32 * 1024 * 1024
@@ -49,7 +50,8 @@ SET_DIRECTIVE = re.compile(
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=@@(?:SESSION\.)?"
     rb"(?:CHARACTER_SET_CLIENT|CHARACTER_SET_RESULTS|COLLATION_CONNECTION|TIME_ZONE|"
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)"
-    rb"(?:,\s*(?:UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=[01])?|"
+    rb"(?:,\s*(?:(?:UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)=[01]|"
+    rb"SQL_MODE='NO_AUTO_VALUE_ON_ZERO'))?|"
     rb"@saved_cs_client\s*=\s*@@character_set_client|"
     rb"(?:CHARACTER_SET_CLIENT|CHARACTER_SET_RESULTS|COLLATION_CONNECTION|TIME_ZONE|"
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)"
@@ -89,7 +91,7 @@ def statements(compressed):
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
         while line := stream.readline(MAX_STATEMENT + 1):
             require(len(pending) + len(line) <= MAX_STATEMENT, "statement exceeds the input limit")
-            if not pending and (not line.strip() or line.startswith((b"-- ", b"#"))):
+            if not pending and (not line.strip() or line.rstrip() == b"--" or line.startswith((b"-- ", b"#"))):
                 continue
             if not pending and line.strip() == SANDBOX:
                 continue
@@ -152,38 +154,35 @@ def scan(compressed, emit=None):
     return counts
 
 
-def client(account="import"):
-    return ["mariadb", f"--defaults-extra-file=/run/secrets/portal_{account}",
-            "--protocol=TCP", "--host=db", "--database=" + DATABASE, "--connect-timeout=3",
+def client(address):
+    return ["mariadb", "--defaults-extra-file=/run/secrets/portal_import",
+            "--protocol=TCP", "--host=" + str(IPv4Address(address)), "--database=" + DATABASE, "--connect-timeout=3",
             "--default-character-set=utf8mb4", "--batch", "--skip-column-names", "--raw",
-            "--binary-mode", "--local-infile=0", "--skip-reconnect"]
+            "--binary-mode", "--local-infile=0", "--skip-reconnect", "--skip-force"]
 
 
-def query(sql, account="import"):
-    result = subprocess.run(client(account), input=sql.encode(), stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=35)
-    require(result.returncode == 0, "target query failed")
-    return result.stdout.decode().splitlines()
+TARGET_TABLES = "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
 
 
-def tables():
-    rows = query("SELECT DATABASE(), CURRENT_USER(), @@event_scheduler; "
-                 "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
-                 "WHERE TABLE_SCHEMA = DATABASE();")
-    require(rows and rows[0] == DATABASE + "\tportal_import@%\tOFF", "wrong database or importer")
-    names = []
-    for row in rows[1:]:
-        require(re.fullmatch(r"eqdkp10_[a-z][a-z0-9_]{0,53}\tBASE TABLE", row), "unexpected target object")
-        names.append(row.split("\t")[0])
-    return set(names)
+def session_gate(hostname, *, empty=False):
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid approved server identity")
+    target = (f"BINARY DATABASE()='{DATABASE}' AND BINARY CURRENT_USER()='portal_import@%' "
+              f"AND @@global.event_scheduler='OFF' AND BINARY @@hostname='{hostname}'")
+    if empty:
+        target += f" AND NOT EXISTS (SELECT 1 {TARGET_TABLES})"
+    # A failed PREPARE aborts this batch before it can execute any subsequent statement.
+    return (f"SET @phase1_gate=IF({target},'DO 0','invalid restore target'); "
+            "PREPARE phase1_gate FROM @phase1_gate; EXECUTE phase1_gate; DEALLOCATE PREPARE phase1_gate;\n")
 
 
-def stream_import(compressed):
-    with subprocess.Popen(client(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+def stream_import(compressed, address, hostname):
+    with subprocess.Popen(client(address), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL) as process:
         try:
+            process.stdin.write(session_gate(hostname, empty=True).encode())
             process.stdin.write(b"SET SESSION sql_mode='NO_AUTO_VALUE_ON_ZERO'; SET time_zone='+00:00';\n")
             scan(compressed, process.stdin.write)
+            process.stdin.write(session_gate(hostname).encode())
             process.stdin.close()
             require(process.wait(timeout=45) == 0, "SQL client failed")
         except BaseException:
@@ -192,22 +191,27 @@ def stream_import(compressed):
             raise
 
 
-def compare(compressed, mode):
-    expected = scan(compressed)
-    require(set(expected) == tables(), "restored table set differs")
-    if mode == "real":
-        require(len(expected) == 61 and all(expected.get(name) == count for name, count in EXPECTED.items()),
-                "source differs from the documented table or row totals")
-    sql = " ".join(f"SELECT COUNT(*) FROM `{table}`;" for table in sorted(expected))
-    require(query(sql) == [str(expected[table]) for table in sorted(expected)], "restored row counts differ")
+def compare(expected, address, hostname):
+    names = sorted(expected)
+    sql = (session_gate(hostname)
+           + f"SELECT TABLE_NAME,TABLE_TYPE {TARGET_TABLES} ORDER BY BINARY TABLE_NAME; "
+           + "SELECT 'phase1-counts'; "
+           + " ".join(f"SELECT COUNT(*) FROM `{table}`;" for table in names)
+           + session_gate(hostname))
+    result = subprocess.run(client(address), input=sql.encode(), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=35)
+    require(result.returncode == 0, "target comparison query failed")
+    rows = result.stdout.decode().splitlines()
+    require(rows[:len(names) + 1] == [f"{name}\tBASE TABLE" for name in names] + ["phase1-counts"],
+            "restored table set differs")
+    require(rows[len(names) + 1:] == [str(expected[name]) for name in names], "restored row counts differ")
 
 
-def main(action):
-    mode = (STATE / "mode").read_text().strip()
-    require(mode == "synthetic", "v7 only permits a synthetic fixture")
-    require((STATE / "isolation-approved").is_file(), "isolation checkpoint is required")
-    expected = (STATE / "synthetic-sha256").read_text().strip()
-    require(re.fullmatch(r"[a-f0-9]{64}", expected), "missing archive checksum")
+def main(action, address, hostname):
+    checkpoint = STATE / "isolation-approved"
+    require(checkpoint.is_file(), "isolation checkpoint is required")
+    require(checkpoint.read_text() == hostname and re.fullmatch(r"[a-f0-9]{12}", hostname),
+            "wrong approved server identity")
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         attempt = STATE / "restore-attempted"
@@ -215,28 +219,28 @@ def main(action):
         compared = STATE / "comparison-complete"
         if action == "import":
             require(not attempt.exists(), "restore already attempted for this target")
-            compressed = archive(sys.stdin.buffer, expected)
-            require(not tables(), "target is not empty")
-            # An interrupted or failed write remains quarantined, including DDL.
-            attempt.touch(exist_ok=False)
-            stream_import(compressed)
-            imported.touch(exist_ok=False)
-            print("Restore stream completed")
-        elif action == "compare":
-            require(imported.is_file() and not compared.exists(), "expected one completed import")
-            compare(archive(sys.stdin.buffer, expected), mode)
-            compared.touch(exist_ok=False)
-            print("Restore table and exact row counts matched")
         else:
-            raise Rejected("unsupported restore action")
+            require(action == "compare", "unsupported restore action")
+            require(attempt.is_file() and imported.is_file() and not compared.exists(),
+                    "expected one completed import")
+        compressed = archive(sys.stdin.buffer, ARCHIVE_HASH)
+        expected = scan(compressed)
+        require(len(expected) == 61 and all(expected.get(name) == count for name, count in EXPECTED.items()),
+                "source differs from the documented table or row totals")
+        if action == "import":
+            # The write session checks the target before DDL. Keep failed attempts quarantined.
+            attempt.touch(exist_ok=False)
+            stream_import(compressed, address, hostname)
+        else:
+            compare(expected, address, hostname)
 
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        main(*sys.argv[1:])
     except Rejected as error:
         print(f"Restore gate failed: {error}", file=sys.stderr)
         sys.exit(1)
-    except (OSError, EOFError, zlib.error, UnicodeError, subprocess.SubprocessError):
+    except (OSError, EOFError, ValueError, TypeError, zlib.error, UnicodeError, subprocess.SubprocessError):
         print("Restore gate failed: archive, target or tool error", file=sys.stderr)
         sys.exit(1)
