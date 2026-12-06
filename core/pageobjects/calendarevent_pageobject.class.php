@@ -244,22 +244,22 @@ class calendarevent_pageobject extends pageobject {
 			if($this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $intNewMemberID)) == $intSignupStatus){
 				// check if the note changed
 				if($this->pdh->get('calendar_raids_attendees', 'note', array($this->url_id, $intNewMemberID)) != $strSignUpNote){
-					$this->pdh->put('calendar_raids_attendees', 'update_note', array(
+					$updated = $this->pdh->put('calendar_raids_attendees', 'update_note', array(
 							$this->url_id,
 							$intNewMemberID,
 							$strSignUpNote
-							));
-							$this->pdh->process_hook_queue();
+					));
+					if($updated) $this->pdh->process_hook_queue();
 				}
 
 				// check if the role changed
 				if($this->pdh->get('calendar_raids_attendees', 'role', array($this->url_id, $intNewMemberID)) != $this->in->get('member_role', 0)){
-					$this->pdh->put('calendar_raids_attendees', 'update_role', array(
+					$updated = $this->pdh->put('calendar_raids_attendees', 'update_role', array(
 							$this->url_id,
 							$intNewMemberID,
 							$this->in->get('member_role', 0)
 					));
-					$this->pdh->process_hook_queue();
+					if($updated) $this->pdh->process_hook_queue();
 				}
 				return false;
 			}
@@ -434,12 +434,12 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator changes the note for an already signed in char
 	public function change_note(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$this->pdh->put('calendar_raids_attendees', 'update_note', array(
+			$updated = $this->pdh->put('calendar_raids_attendees', 'update_note', array(
 				$this->url_id,
 				$this->in->get('subscribed_member_id', 0),
 				$this->in->get('notechange_note', ''),
 			));
-			$this->pdh->process_hook_queue();
+			if($updated) $this->pdh->process_hook_queue();
 		}
 	}
 
