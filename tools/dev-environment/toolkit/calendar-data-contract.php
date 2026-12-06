@@ -168,7 +168,7 @@ class FixtureCalendar {
             'eventid' => 42,
             'event' => self::TITLE,
             'member' => $GLOBALS['mode'] === 'exchange-fold' && $field === 'name' && $args === [17]
-                ? 'Li' : match ($args[0] ?? 0) { 31 => [17], 77 => [18], default => [] },
+                ? 'Mara X' : match ($args[0] ?? 0) { 31 => [17], 77 => [18], default => [] },
             'raid_groups_members' => $this->raidGroups()->{'get_'.$field}(...$args),
             'calendar_events' => match ($field) {
                 'id_list' => $this->eventReader()->get_id_list(...$args),

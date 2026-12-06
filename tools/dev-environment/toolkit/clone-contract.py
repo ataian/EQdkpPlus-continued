@@ -286,10 +286,10 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
             description_at = next(index for index, line in enumerate(original) if line.startswith("DESCRIPTION:"))
             first, continuation = original[description_at:description_at + 2]
             assert 74 <= len(first.encode()) <= 75 and continuation == r" \n", (first, continuation)
-            escaped_break = chr(92) * 2 + "n"
+            escaped_break = r"\n"
             assert first + continuation[1:] == (
                 "DESCRIPTION:Synthetic note" + escaped_break + "Your status: Signed up" +
-                escaped_break * 2 + "Signed up (1): Li" + escaped_break
+                escaped_break * 2 + "Signed up (1): Mara X" + escaped_break
             )
             assert "\x00" not in result.stdout
     print("Permitted exchange feeds preserve the original event and its one-hour reminder variant")
