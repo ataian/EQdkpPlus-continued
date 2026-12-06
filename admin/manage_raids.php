@@ -470,7 +470,7 @@ class ManageRaids extends page_generic {
 			'EVENT_DROPDOWN'	=> (new hdropdown('adjs[KEY][event]', array('options' => $events, 'value' => $adj['event'] ?? null, 'id' => 'event_KEY', 'class' => 'input adj_event')))->output(),
 			'ADJ_REASON_AUTOCOMPLETE' => $this->jquery->Autocomplete('adjs_KEY', array_unique($adjustment_reasons)),
 			'ITEM_KEY'			=> $intItemKey+1,
-			'ITEMPOOL_DROPDOWN' => (new hdropdown('items[KEY][itempool_id]', array('options' => $itempools, 'value' => $item['itempool_id'], 'id' => 'itempool_id_KEY', 'class' => 'input item_itempool')))->output(),
+			'ITEMPOOL_DROPDOWN' => (new hdropdown('items[KEY][itempool_id]', array('options' => $itempools, 'value' => $item['itempool_id'] ?? null, 'id' => 'itempool_id_KEY', 'class' => 'input item_itempool')))->output(),
 			'ITEM_AUTOCOMPLETE' => $this->jquery->Autocomplete('item_KEY', array_unique($item_names)),
 			'EVENT_ITEMPOOL_MAPPING' => json_encode($arrEventItempoolMapping),
 			'FIRST_EVENT_ID'	=> (isset($arrEventKeys[0]) && strlen($arrEventKeys[0])) ? $arrEventKeys[0] : 0,

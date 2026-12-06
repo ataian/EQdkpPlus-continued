@@ -556,8 +556,14 @@ if(!class_exists('rli_member')) {
 		}
 	
 		private function create_memberraids() {
+			$startsAtZero = ($this->raid->get_attendance_raids(true)['begin'] ?? null) === 0;
+			$hasStartRaid = $startsAtZero && array_key_exists(0, $this->raid->get_data());
 			foreach($this->members as &$member) {
 				$member['raid_list'] = $this->raid->get_memberraids($member['times']);
+				// The legacy null selection matched this separate start row in the form.
+				if($hasStartRaid && !in_array(0, $member['raid_list'], true)) {
+					$member['raid_list'][] = 0;
+				}
 			}
 		}
 

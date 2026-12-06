@@ -123,7 +123,7 @@ if(!class_exists('rli_raid')) {
 				}
 				// one raid per hour
 				if( $this->config('raidcount') & 1 ) {
-					for($i = $zone['enter']; $i<=$zone['leave']; $i+=3600)
+					for($i = $zone['enter']; $i<$zone['leave']; $i+=3600)
 					{
 						$this->raids[$key]['begin'] = $i;
 						$this->raids[$key]['end'] = (($i+3600) > $zone['leave']) ? $zone['leave'] : $i+3600;

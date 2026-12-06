@@ -104,7 +104,7 @@ class rli_import extends page_generic {
 			$parser = ($this->in->exists('parser')) ? $this->in->get('parser') : $this->rli->config('parser');
 			$this->rli->flush_cache();
 			if($this->in->exists('log') && $parser != 'empty') {
-				$log = trim(str_replace("&", "and", stripslashes(html_entity_decode($_POST['log']))));
+				$log = trim(str_replace("&", "and", stripslashes(html_entity_decode($_POST['log'] ?? ''))));
 				$log = (is_utf8($log)) ? $log : mb_convert_encoding($log, 'UTF-8', 'ISO-8859-1');
 				$this->parser->parse_string($log, $parser);
 			}

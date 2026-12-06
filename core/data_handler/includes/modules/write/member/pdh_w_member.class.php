@@ -177,7 +177,7 @@ if ( !class_exists( "pdh_w_member" ) ) {
 							'name'			=> $querystr['member_name'],
 							'rank'			=> $this->pdh->get('rank', 'name', array($querystr['member_rank_id'])),
 							'main'			=> $this->pdh->get('member', 'name', array($querystr['member_main_id'])),
-							'status'		=> $querystr['member_status'],
+							'status'		=> null, // The creation audit has historically recorded a null status.
 							'notes'			=> $querystr['notes'],
 							'picture'		=> $querystr['picture'],
 					);
