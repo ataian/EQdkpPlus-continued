@@ -661,6 +661,7 @@ if ($mode === 'raid-logs') {
             };
         }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function lang($key): string { return 'Calendar: %s'; }
         public function assign_vars($values): void { $this->vars += $values; }
         public function set_vars($values): void { $this->assign_vars($values); }
     };
