@@ -222,7 +222,10 @@ $comments = new class extends comments {
 $viewer = new class {
     public int $id = 2;
     public array $data = [];
+    public bool $profileAccess = true;
     public function is_signedin(): bool { return true; }
+    public function check_auth($right, $die): bool { return $right === 'u_userlist' && $this->profileAccess; }
+    public function check_group($group, $die): bool { return false; }
     public function lang($key): string { return $key; }
 };
 $comments->user = $viewer;
@@ -231,6 +234,7 @@ $comments->pdh = new class($viewer) {
     public bool $eventVisible = true;
     public int $discussionReads = 0, $authorReads = 0;
     public array $writes = [];
+    public $wallReader;
     public function __construct(private object $viewer) {}
     public function get($module, $field, $arguments) {
         return match ([$module, $field]) {
@@ -238,23 +242,29 @@ $comments->pdh = new class($viewer) {
                 ? ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => '', 'comments' => (int)$arguments[0] !== 3]
                 : false,
             ['articles', 'page_objects'] => match ((int)$arguments[0]) { 2 => ['calendarevent'], 3 => ['character'], default => [] },
-            ['article_categories', 'user_permissions'] => ['read' => $arguments === [1, 2], 'update' => false, 'change_state' => false],
+            ['article_categories', 'user_permissions'] => ['read' => in_array($arguments[1], [2, 4, 5], true), 'update' => false, 'change_state' => false],
             ['article_categories', 'published'] => true,
-            ['calendar_events', 'data'] => $arguments === [42] ? ['id' => 42] : false,
-            ['calendar_events', 'private_userperm'] => $arguments === [42, 2] && $this->eventVisible,
+            ['calendar_events', 'data'] => $arguments === [42] ? ['id' => 42, 'private' => 1] : false,
+            ['calendar_events', 'private_userperm'] => $arguments[0] === 42 && in_array($arguments[1], [2, 4], true) && $this->eventVisible,
+            ['articles', 'check_pageobject_permission'] => $arguments[0] === 'calendarevent',
             ['member', 'name'] => $arguments === [17] ? 'Synthetic character' : '',
-            ['comment', 'filtered_list'] => $this->discussion($arguments[1]),
+            ['comment', 'filtered_list'] => $this->discussion($arguments[0], $arguments[1]),
+            ['comment', 'data'] => $arguments === [55] ? ['page' => 'articles', 'attach_id' => '2_42'] : [
+                'page' => end($this->writes)[2][3], 'attach_id' => end($this->writes)[2][0],
+            ],
+            ['user', 'data'] => $arguments === [2] ? ['id' => 2] : false,
+            ['user', 'check_privacy'] => $this->wallReader->get_check_privacy(...$arguments),
             ['user', 'avatar_withtooltip'] => 'Synthetic avatar',
             ['user', 'name'] => 'Synthetic discussion author',
             default => throw new LogicException('Unexpected discussion data read'),
         };
     }
-    private function discussion($key): array {
-        if ($this->viewer->id !== 2 || !$this->published) {
+    private function discussion($page, $key): array {
+        if ($page === 'articles' && ($this->viewer->id !== 2 || !$this->published)) {
             throw new LogicException('Unreadable parent reached the discussion data seam');
         }
         ++$this->discussionReads;
-        $text = match ($key) {
+        $text = $page === 'userwall' ? 'Synthetic wall note' : match ($key) {
             2 => 'Synthetic discussion note',
             '2_42' => 'Synthetic attached event note',
             '3_17' => 'Synthetic character note',
@@ -309,14 +319,15 @@ echo "Article discussion preserved permitted content and author fields behind pa
 $comments->pdh->published = true;
 $comments->UserID = 2;
 $comments->config = new class {
-    public function get($key): int { return 1; }
+    public function get($key) { return $key === 'enable_comments' ? 1 : []; }
 };
 $comments->in = new class {
     public $thread = '2_42';
+    public string $page = 'articles';
     public function get($key, $default = '', $filter = '') {
         return match ($key) {
-            'attach_id' => $this->thread, 'page' => 'articles', 'comment' => 'Ordinary fixture post',
-            'ntfy_type' => 'comment_new_article', 'ntfy_category' => 1, default => $default,
+            'attach_id' => $this->thread, 'page' => $this->page, 'comment' => 'Ordinary fixture post',
+            'ntfy_type' => $this->page === 'articles' ? 'comment_new_article' : '', 'ntfy_category' => 1, default => $default,
         };
     }
 };
@@ -325,16 +336,25 @@ $comments->hooks = new class {
     public function process($hook, $data, $return) { ++$this->calls; return $data; }
 };
 $comments->ntfy = new class extends notifications {
-    public $pdh, $user;
+    public $pdh, $user, $comments;
     public function __construct() {}
 };
 $comments->ntfy->user = $viewer;
-$comments->ntfy->pdh = new class {
+$comments->ntfy->comments = $comments;
+$comments->ntfy->pdh = new class($comments->pdh) {
     public array $calls = [];
-    public function get($module, $field, $arguments): array {
+    public function __construct(private object $policy) {}
+    public function get($module, $field, $arguments) {
+        if (in_array($module, ['comment', 'articles', 'calendar_events'], true)) return $this->policy->get($module, $field, $arguments);
         return match ([$module, $field, $arguments]) {
             ['user', 'notification_articlecategory_abos', [1, 34]] => [4],
-            ['user', 'notification_settings', [4]] => [],
+            ['user', 'notification_articlecategory_abos', [1, 55]] => [4, 5],
+            ['user', 'notification_settings', [4]], ['user', 'notification_settings', [2]] => [],
+            ['user', 'notification_abo', ['comment_new_userwall', 2]],
+            ['user', 'notification_abo', ['calendarevent_new', 4]], ['user', 'notification_abo', ['calendarevent_new', 5]] => true,
+            ['notifications', 'all_notifications_for_user', [4]], ['notifications', 'notifications_for_user', [4]] => [60, 61],
+            ['notifications', 'data', [60]] => ['user_id' => 4, 'type' => 'comment_new_article', 'dataset_id' => 55],
+            ['notifications', 'data', [61]] => ['user_id' => 4, 'type' => 'calendarevent_new', 'dataset_id' => 42],
             default => throw new LogicException('Article notification tried to resolve an unconfigured delivery method'),
         };
     }
@@ -371,3 +391,64 @@ if ($comments->pdh->writes !== [
     throw new LogicException('Discussion write or notification differed from the allowed threads');
 }
 echo "Static, attached event and character posts preserved their threads and denied writes and notifications\n";
+
+$comments->pdh->eventVisible = true;
+$comments->ntfy->pdh->calls = [];
+$comments->ntfy->add('comment_new_article', 55, 'Fixture author', '/event', false, 'Fixture title', 1);
+$comments->ntfy->add('calendarevent_new', 42, 'Fixture author', '/event', [4, 5], 'Fixture title');
+$viewer->id = 4;
+if ($comments->ntfy->pdh->calls !== [
+    ['notifications', 'add', 'comment_new_article', 4], ['notifications', 'add', 'calendarevent_new', 4],
+] || !$comments->ntfy->canViewStored(60) || !$comments->ntfy->canViewStored(61)) {
+    throw new LogicException('Eligible recipient lost the existing private event delivery');
+}
+$comments->pdh->eventVisible = false;
+if ($comments->ntfy->canViewStored(60) || $comments->ntfy->canViewStored(61) ||
+    $comments->ntfy->getAllUserNotifications() !== [] || $comments->ntfy->createNotifications()['count'] !== 0) {
+    throw new LogicException('Stored notification returned private content after loss of access');
+}
+echo "Private event comment and announcement notifications respect recipient and stored read access\n";
+
+$wallReader = new class extends pdh_r_user {
+    public $user;
+    public array $privacy = ['priv_wall_posts_read' => 2, 'priv_wall_posts_write' => 2];
+    public function get_privacy_settings($id) { return $this->privacy; }
+};
+$wallReader->user = $viewer;
+$comments->pdh->wallReader = $wallReader;
+$comments->in->thread = '2';
+$comments->in->page = 'userwall';
+$comments->pdh->writes = $comments->ntfy->pdh->calls = [];
+$viewer->id = $comments->UserID = 3;
+$reads = $comments->pdh->discussionReads;
+$authors = $comments->pdh->authorReads;
+if ($comments->Content('2', 'userwall', true) !== '') throw new LogicException('Owner-only wall returned protected discussion');
+$comments->Save();
+$wallReader->privacy['priv_wall_posts_read'] = 1;
+$readOnly = $comments->Content('2', 'userwall', true);
+if (!str_contains($readOnly, 'Synthetic wall note') || str_contains($readOnly, 'reply-trigger')) {
+    throw new LogicException('Wall read-only privacy lost content or exposed the reply control');
+}
+$comments->Save();
+$viewer->profileAccess = false;
+if ($comments->Content('2', 'userwall') !== '') throw new LogicException('Denied profile returned wall data');
+$comments->Save();
+if ($comments->pdh->writes || $comments->ntfy->pdh->calls ||
+    $comments->pdh->discussionReads !== $reads + 1 || $comments->pdh->authorReads !== $authors + 1) {
+    throw new LogicException('Denied wall access reached protected read, write or notification');
+}
+$viewer->profileAccess = true;
+$wallReader->privacy['priv_wall_posts_write'] = 1;
+ob_start();
+$comments->Save();
+if (!str_contains(ob_get_clean(), 'Synthetic wall note') ||
+    $comments->pdh->writes !== [['comment', 'insert', ['2', 3, 'Ordinary fixture post', 'userwall', 0]]] ||
+    $comments->ntfy->pdh->calls !== [['notifications', 'add', 'comment_new_userwall', 2]]) {
+    throw new LogicException('Permitted wall post lost its write, refresh or existing notification');
+}
+$wallReader->privacy = ['priv_wall_posts_read' => 2, 'priv_wall_posts_write' => 2];
+$viewer->id = $comments->UserID = 2;
+if (!str_contains($comments->Content('2', 'userwall', true), 'reply-trigger')) {
+    throw new LogicException('The owner lost access to an owner-only wall');
+}
+echo "Wall comments preserve profile access and independent read/write privacy\n";

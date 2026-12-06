@@ -127,6 +127,8 @@ if (!class_exists("comments")){
 
 			if($data['permission']){
 				$intCommentId = $this->pdh->put('comment', 'insert', array($data['attach_id'], $data['user_id'], $data['comment'], $data['page'], $data['reply_to']));
+				if(!$intCommentId) return;
+				$this->pdh->process_hook_queue();
 
 				$intToUserID = (int)$data['attach_id'];
 				$intFromUserId = (int)$data['user_id'];
@@ -267,7 +269,7 @@ if (!class_exists("comments")){
 		// ---------------------------------------------------------
 		// Generate the Content
 		// ---------------------------------------------------------
-		private function canAccessArticleDiscussion($attachid, $posting = false){
+		public function canAccessArticleDiscussion($attachid, $posting = false, $recipient = null){
 			// The article reader needs the parent ID; comment storage keeps the full route key.
 			[$parent, $object] = array_pad(explode('_', (string)$attachid, 2), 2, null);
 			if(!ctype_digit($parent) || (int)$parent < 1){
@@ -280,7 +282,7 @@ if (!class_exists("comments")){
 			}
 			$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
 			$permissions = $this->pdh->get('article_categories', 'user_permissions',
-				array($article['category'], $viewer > 0 ? $viewer : $this->user->id));
+				array($article['category'], $recipient ?? ($viewer > 0 ? $viewer : $this->user->id)));
 			$published = $article['published']
 				&& ($article['show_from'] == '' || $article['show_from'] <= $this->time->time)
 				&& ($article['show_to'] == '' || $article['show_to'] >= $this->time->time);
@@ -295,7 +297,7 @@ if (!class_exists("comments")){
 			if($object !== null && in_array('calendarevent', $pages, true)){
 				if(!ctype_digit($object) || (int)$object < 1
 					|| !$this->pdh->get('calendar_events', 'data', array((int)$object))
-					|| !$this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $this->user->id))){
+					|| !$this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $recipient ?? $this->user->id))){
 					return false;
 				}
 			}

@@ -56,6 +56,11 @@ class notifications extends gen_class {
 
 	public function add($strType, $strDatasetID, $strFromUsername, $strLink, $intUserID=false, $strAdditionalData="", $intCategoryID=false, $mixPermission=false){
 
+		$canNotify = function ($recipient) use ($mixPermission, $strType, $strDatasetID){
+			return $this->check_permission($mixPermission, $recipient)
+				&& $this->canSeeNotification($strType, $strDatasetID, (int)$recipient);
+		};
+
 		if ($intUserID === false){
 			if ($strType === 'comment_new_article'){
 				if ($intCategoryID === false) return false;
@@ -66,7 +71,7 @@ class notifications extends gen_class {
 
 			foreach($arrUsers as $intUserID){
 				if ((int)$intUserID === $this->user->id) continue;
-				if(!$this->check_permission($mixPermission, $intUserID)) continue;
+				if(!$canNotify($intUserID)) continue;
 
 				# Create EQdkp Plus Notification
 				$intNotificationID = $this->pdh->put('notifications', 'add', array($strType, $intUserID, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData));
@@ -82,7 +87,7 @@ class notifications extends gen_class {
 				if (is_array($intUserID)){
 					foreach($intUserID as $intUID){
 						if ((int)$intUID === $this->user->id) continue;
-						if(!$this->check_permission($mixPermission, (int)$intUID)) continue;
+						if(!$canNotify((int)$intUID)) continue;
 						$blnHasAbo = $this->pdh->get('user', 'notification_articlecategory_abo', array($intCategoryID, $strDatasetID, $intUID));
 
 						if ($blnHasAbo){
@@ -95,7 +100,7 @@ class notifications extends gen_class {
 
 				} else {
 					$blnHasAbo = $this->pdh->get('user', 'notification_articlecategory_abo', array($intCategoryID, $strDatasetID, $intUserID));
-					if ($blnHasAbo && intval($intUserID) !== $this->user->id && $this->check_permission($mixPermission, (int)$intUserID)){
+					if ($blnHasAbo && intval($intUserID) !== $this->user->id && $canNotify((int)$intUserID)){
 						$intNotificationID = $this->pdh->put('notifications', 'add', array($strType, $intUserID, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData));
 						$this->sendNofiticationByMethod($intUserID, $intNotificationID, $strType, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData);
 						$this->pdh->process_hook_queue();
@@ -107,7 +112,7 @@ class notifications extends gen_class {
 				if (is_array($intUserID)){
 					foreach($intUserID as $intUID){
 						if ((int)$intUID === $this->user->id) continue;
-						if(!$this->check_permission($mixPermission, (int)$intUID)) continue;
+						if(!$canNotify((int)$intUID)) continue;
 
 						$blnHasAbo = $this->pdh->get('user', 'notification_abo', array($strType, $intUID));
 						if ($blnHasAbo){
@@ -120,7 +125,7 @@ class notifications extends gen_class {
 				} else {
 
 					$blnHasAbo = $this->pdh->get('user', 'notification_abo', array($strType, $intUserID));
-					if ($blnHasAbo && intval($intUserID) !== $this->user->id && $this->check_permission($mixPermission, $intUserID)){
+					if ($blnHasAbo && intval($intUserID) !== $this->user->id && $canNotify($intUserID)){
 						$intNotificationID = $this->pdh->put('notifications', 'add', array($strType, $intUserID, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData));
 						$this->sendNofiticationByMethod($intUserID, $intNotificationID, $strType, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData);
 						$this->pdh->process_hook_queue();
@@ -134,11 +139,33 @@ class notifications extends gen_class {
 		return $this->arrPersistentNotifications;
 	}
 
+	private function canSeeNotification($type, $dataset, $recipient){
+		if(in_array($type, array('comment_new_article', 'comment_new_response', 'comment_new_mentioned'), true)){
+			$comment = $this->pdh->get('comment', 'data', array($dataset));
+			return $comment && ($comment['page'] !== 'articles'
+				|| $this->comments->canAccessArticleDiscussion($comment['attach_id'], false, $recipient));
+		}
+		if(in_array($type, array('calendarevent_new', 'calendarevent_invitation'), true)){
+			$event = $this->pdh->get('calendar_events', 'data', array((int)$dataset));
+			return $event && (empty($event['private']) || (
+				$this->pdh->get('articles', 'check_pageobject_permission', array('calendarevent', $recipient))
+				&& $this->pdh->get('calendar_events', 'private_userperm', array((int)$dataset, $recipient))));
+		}
+		return true;
+	}
+
+	public function canViewStored($id){
+		$notice = $this->pdh->get('notifications', 'data', array($id));
+		return $notice && (int)$notice['user_id'] === (int)$this->user->id
+			&& $this->canSeeNotification($notice['type'], $notice['dataset_id'], (int)$this->user->id);
+	}
+
 	public function getAllUserNotifications(){
 		$arrNotifications = $arrTypes = array();
 		$arrUserNotifications = $this->pdh->get('notifications', 'all_notifications_for_user', array($this->user->id));
 
 		foreach($arrUserNotifications as $intNotificationID){
+			if(!$this->canViewStored($intNotificationID)) continue;
 			$strType = $this->pdh->get('notifications', 'type', array($intNotificationID));
 			$arrNotificationType = $this->pdh->get('notification_types', 'data', array($strType));
 			if (!$arrNotificationType) $this->pdh->put('notifications', 'delete', array($intNotificationID));
@@ -167,6 +194,7 @@ class notifications extends gen_class {
 	public function createNotifications(){
 		$arrNotifications = $arrTypes = array();
 		$arrUserNotifications = $this->pdh->get('notifications', 'notifications_for_user', array($this->user->id));
+		$arrUserNotifications = array_filter($arrUserNotifications, array($this, 'canViewStored'));
 		foreach($arrUserNotifications as $intNotificationID){
 			$strType = $this->pdh->get('notifications', 'type', array($intNotificationID));
 			if (!isset($arrTypes[$strType])) $arrTypes[$strType] = array();

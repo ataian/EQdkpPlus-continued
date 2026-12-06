@@ -272,6 +272,7 @@ class editcalendarevent_pageobject extends pageobject {
 				$this->in->get('private', 0),
 			));
 
+			$this->pdh->process_hook_queue();
 			// send the notification for a event invitiation
 			if($invited_users > 0 && $raidid > 0){
 				$this->notify_invitations($raidid, $invited_users);

@@ -93,8 +93,7 @@ class notifications_pageobject extends pageobject {
 			$intID = intval($intID);
 
 			//Check User
-			$intUser = $this->pdh->get('notifications', 'user_id', array($intID));
-			if($intUser != $this->user->id) {
+			if(!$this->ntfy->canViewStored($intID)) {
 				$this->display();
 				return;
 			}
