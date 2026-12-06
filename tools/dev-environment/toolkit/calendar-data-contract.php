@@ -618,7 +618,12 @@ if ($mode === 'attendee-writer') {
 
     $writer->db = $query;
     $query->reject = false;
-    if ($page->update_status() !== false || $query->row !== (['note' => 'Updated synthetic note', 'member_role' => 3] + $prior) ||
+    $result = $page->update_status();
+    $expectedRow = array_replace($prior, ['note' => 'Updated synthetic note', 'member_role' => 3]);
+    $savedRow = $query->row;
+    ksort($expectedRow);
+    ksort($savedRow);
+    if ($result !== false || $savedRow !== $expectedRow ||
         array_column(array_slice($writer->audit, 3), 0) !== ['calendar_log_updatednote', 'calendar_log_updatedrole'] ||
         $writer->pdh->hooks !== array_fill(0, 5, ['calendar_raid_attendees_update', [42]]) || $fixture->flushes !== 2) {
         throw new LogicException('Successful same-status note and role changes must keep their audits and refreshes');
