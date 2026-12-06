@@ -103,9 +103,10 @@ if ($saved !== 1 || $diagnostics || $writer->db->stored['title'] !== $savedTitle
 }
 echo "Article update preserved Unicode title and filtered markup without script permission\n";
 
-set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
+$previewErrorHandler = static function (int $severity, string $message, string $file, int $line): never {
     throw new ErrorException($message, 0, $severity, $file, $line);
-});
+};
+set_error_handler($previewErrorHandler);
 
 if (unserialize_noclasses(null) !== false ||
     unserialize_noclasses(serialize(['title' => 'Guild’s A & B'])) !== ['title' => 'Guild’s A & B']) {
@@ -133,6 +134,10 @@ foreach (['<p>Text</unmatched-preview>', '<font-face><p>Text</p></font-face>'] a
         }
     }
 }
+if (set_error_handler($previewErrorHandler) !== $previewErrorHandler) {
+    throw new LogicException('Article preview did not restore the caller error handler');
+}
+restore_error_handler();
 echo "Article preview accepts custom element wrappers and reports other parser warnings\n";
 
 $input = new input();

@@ -1033,7 +1033,20 @@ function get_first_image($strHTML, $blnGetFullImage = false){
 		$dom = new DOMDocument();
 		// Article text may contain literal ampersands after entity decoding.
 		$fragment = preg_replace('/&(?![#a-z])/i', '&amp;', $strHTML);
-		$dom->loadHTML('<html><body>'.$fragment.'</body></html>');
+		// The HTML4 parser reports well-formed custom element names as invalid tags.
+		$previousHandler = set_error_handler(static function ($level, $message, $file, $line) use (&$previousHandler) {
+			$customElement = preg_match('/^DOMDocument::loadHTML\(\): Tag ([a-z][a-z0-9._]*-[a-z0-9._-]*) invalid in Entity, line: [0-9]+$/D', $message, $match);
+			if ($customElement && !in_array($match[1], [
+				'annotation-xml', 'color-profile', 'font-face', 'font-face-src',
+				'font-face-uri', 'font-face-format', 'font-face-name', 'missing-glyph',
+			], true)) return true;
+			return $previousHandler === null ? false : $previousHandler($level, $message, $file, $line);
+		}, E_WARNING);
+		try {
+			$dom->loadHTML('<html><body>'.$fragment.'</body></html>');
+		} finally {
+			restore_error_handler();
+		}
 		$images = $dom->getElementsByTagName('img');
 		 foreach ($images as $image) {
 			$src = $image->getAttribute('src');
