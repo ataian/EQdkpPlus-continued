@@ -236,7 +236,7 @@ class calendar_pageobject extends pageobject {
 				require_once($this->root_path.'libraries/icalcreator/autoload.php');
 				$vcalendar = new \Kigkonsult\Icalcreator\Vcalendar();
 				try {
-					$vcalendar->parse($content)->sort();
+					$vcalendar->parse($content, preserveCustomTimezoneWallTime: true)->sort();
 				} catch (Exception) {
 					return $event_json;
 				}
@@ -261,7 +261,7 @@ class calendar_pageobject extends pageobject {
 						'start'			=> $start->format($format),
 						'end'			=> $end ? $end->format($format) : null,
 						'allDay'		=> $allday,
-						'note'			=> nl2br(htmlspecialchars((string)$event->getDescription(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
+						'note'			=> nl2br(htmlspecialchars(str_ireplace('\n', "\n", (string)$event->getDescription()), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
 						'color'			=> $eventcolor.' !important',
 						'textColor'		=> $eventcolor_txt.' !important',
 						'className'		=> 'calendarevent_'.$calender_id,

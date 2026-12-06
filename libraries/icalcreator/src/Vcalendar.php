@@ -34,6 +34,7 @@ use DateTimeInterface;
 use Exception;
 use InvalidArgumentException;
 use Kigkonsult\Icalcreator\Util\DateTimeFactory;
+use Kigkonsult\Icalcreator\Util\DateTimeZoneFactory;
 use Kigkonsult\Icalcreator\Util\HttpFactory;
 use Kigkonsult\Icalcreator\Util\SelectFactory;
 use Kigkonsult\Icalcreator\Util\SortFactory;
@@ -711,14 +712,14 @@ final class Vcalendar extends IcalBase
      * @throws UnexpectedValueException
      * @since  2.29.3  2019-08-29
      */
-    public function parse( string|array $unParsedText ) : self
+    public function parse( string|array $unParsedText, bool $preserveCustomTimezoneWallTime = false ) : self
     {
         $rows = StringFactory::conformParseInput( $unParsedText );
         $this->parse2intoComps( $rows );
         $this->parse3thisProperties();
         /* parse Components */
         if( ! empty( $this->countComponents())) {
-            $this->parse4subComps();
+            $this->parse4subComps( $preserveCustomTimezoneWallTime );
         }
         return $this;
     }
@@ -881,12 +882,30 @@ final class Vcalendar extends IcalBase
      * @return void
      * @since  2.29.3 - 2019-07-02
      */
-    private function parse4subComps() : void
+    private function parse4subComps( bool $preserveCustomTimezoneWallTime ) : void
     {
+        $wallTimezones = [];
+        if( $preserveCustomTimezoneWallTime ) {
+            foreach( $this->components as $component ) {
+                if( ! ($component instanceof Vtimezone) || empty( $component->unparsed )) {
+                    continue;
+                }
+                $component->parse();
+                $tzid = $component->getTzid();
+                if( is_string( $tzid ) && '' !== $tzid ) {
+                    try {
+                        DateTimeZoneFactory::assertDateTimeZone( $tzid );
+                    }
+                    catch( InvalidArgumentException $e ) {
+                        $wallTimezones[$tzid] = true;
+                    }
+                }
+            }
+        }
         foreach( array_keys( $this->components ) as $ckey ) {
             if( ! empty( $this->components[$ckey] ) &&
                 ! empty( $this->components[$ckey]->unparsed )) {
-                $this->components[$ckey]->parse();
+                $this->components[$ckey]->parse( null, $wallTimezones );
             }
         } // end foreach
     }

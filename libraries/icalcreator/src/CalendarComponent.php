@@ -212,12 +212,12 @@ abstract class CalendarComponent extends IcalBase
      * @since  2.29.3 - 2019-06-20
      * @// todo report invalid properties, Exception.. ??
      */
-    public function parse( null|string|array $unParsedText = null ) : static
+    public function parse( null|string|array $unParsedText = null, array $wallTimezones = [] ) : static
     {
         $rows = $this->parse1prepInput( $unParsedText );
         $this->parse2intoComps( $rows );
-        $this->parse3thisProperties();
-        $this->parse4subComps();
+        $this->parse3thisProperties( $wallTimezones );
+        $this->parse4subComps( $wallTimezones );
         return $this;
     }
 
@@ -336,7 +336,7 @@ abstract class CalendarComponent extends IcalBase
      * @since  2.30.3 - 2021-02-15
      * @todo report invalid properties ??
      */
-    private function parse3thisProperties() : void
+    private function parse3thisProperties( array $wallTimezones ) : void
     {
         /* concatenate property values spread over several lines */
         $this->unparsed = StringFactory::concatRows( $this->unparsed );
@@ -358,6 +358,10 @@ abstract class CalendarComponent extends IcalBase
             } // skip property names not in comp
             /* separate attributes from value */
             [ $value, $propAttr ] = StringFactory::splitContent( $row, $propName );
+            if( isset( $wallTimezones[$propAttr[self::TZID] ?? ''] )) {
+                // Use a neutral carrier for the displayed wall time, without an offset conversion.
+                $propAttr[self::TZID] = self::UTC;
+            }
             if( ! Util::isPropInList( $propName, self::$TEXTPROPS ) &&
                 ( ! StringFactory::isXprefixed( $propName )) &&
                 ( self::$NLCHARS === strtolower( substr( $value, -2 )))) {
@@ -446,7 +450,7 @@ abstract class CalendarComponent extends IcalBase
      * @return void
      * @since  2.29.3 - 2019-06-20
      */
-    private function parse4subComps() : void
+    private function parse4subComps( array $wallTimezones ) : void
     {
         if( empty( $this->countComponents())) {
             return;
@@ -454,7 +458,7 @@ abstract class CalendarComponent extends IcalBase
         foreach( array_keys( $this->components ) as $ckey ) {
             if( ! empty( $this->components[$ckey] ) &&
                 ! empty( $this->components[$ckey]->unparsed )) {
-                $this->components[$ckey]->parse();
+                $this->components[$ckey]->parse( null, $wallTimezones );
             }
         } // end foreach
     }
