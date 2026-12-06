@@ -255,7 +255,7 @@ $comments->pdh = new class($viewer) {
         }
         ++$this->discussionReads;
         $text = match ($key) {
-            1 => 'Synthetic discussion note',
+            2 => 'Synthetic discussion note',
             '2_42' => 'Synthetic attached event note',
             '3_17' => 'Synthetic character note',
             default => throw new LogicException('Thread key did not reach the discussion reader intact'),
@@ -286,7 +286,7 @@ $comments->time = new class {
     public function createTimeTag($time, $label): string { return $label; }
     public function user_date($time, $format): string { return 'Synthetic date'; }
 };
-$visible = $comments->Content(1, 'articles');
+$visible = $comments->Content(2, 'articles');
 if (!str_contains($visible, 'Synthetic discussion note') || !str_contains($visible, 'Synthetic discussion author')) {
     throw new LogicException('Readable parent lost its discussion or author');
 }
@@ -298,10 +298,10 @@ $comments->pdh->eventVisible = false;
 if ($comments->Content('2_42', 'articles') !== '') throw new LogicException('Denied event returned discussion HTML');
 $comments->pdh->eventVisible = true;
 $viewer->id = 3;
-if ($comments->Content(1, 'articles') !== '') throw new LogicException('Denied parent returned discussion HTML');
+if ($comments->Content(2, 'articles') !== '') throw new LogicException('Denied parent returned discussion HTML');
 $viewer->id = 2;
 $comments->pdh->published = false;
-if ($comments->Content(1, 'articles') !== '' || $comments->pdh->discussionReads !== 2 || $comments->pdh->authorReads !== 2) {
+if ($comments->Content(2, 'articles') !== '' || $comments->pdh->discussionReads !== 2 || $comments->pdh->authorReads !== 2) {
     throw new LogicException('Unreadable parent exposed discussion or author data');
 }
 echo "Article discussion preserved permitted content and author fields behind parent read rights\n";
@@ -347,7 +347,7 @@ $comments->ntfy->pdh = new class {
 set_error_handler(static function ($level, $message, $file, $line) {
     throw new ErrorException($message, 0, $level, $file, $line);
 });
-foreach ([1, '2_42', '3_17'] as $thread) {
+foreach ([2, '2_42', '3_17'] as $thread) {
     $comments->in->thread = $thread;
     ob_start();
     $comments->Save();
@@ -355,7 +355,7 @@ foreach ([1, '2_42', '3_17'] as $thread) {
 }
 $viewer->id = 3;
 $comments->UserID = 3;
-$comments->in->thread = 1;
+$comments->in->thread = 2;
 $comments->Save();
 $viewer->id = 2;
 $comments->UserID = 2;
@@ -364,7 +364,7 @@ $comments->pdh->eventVisible = false;
 $comments->Save();
 restore_error_handler();
 if ($comments->pdh->writes !== [
-    ['comment', 'insert', [1, 2, 'Ordinary fixture post', 'articles', 0]],
+    ['comment', 'insert', [2, 2, 'Ordinary fixture post', 'articles', 0]],
     ['comment', 'insert', ['2_42', 2, 'Ordinary fixture post', 'articles', 0]],
     ['comment', 'insert', ['3_17', 2, 'Ordinary fixture post', 'articles', 0]],
 ] || $comments->ntfy->pdh->calls !== array_fill(0, 3, ['notifications', 'add', 'comment_new_article', 4]) || $comments->hooks->calls !== 3) {
