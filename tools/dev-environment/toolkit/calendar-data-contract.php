@@ -94,6 +94,14 @@ class FixtureCalendar {
     public array $style = ['style_id' => 11];
     private static string $message;
 
+    public function __construct() {
+        $this->data['user_id'] = match ($GLOBALS['mode'] ?? '') {
+            'exchange-cross-session' => 77,
+            'exchange-uninvited', 'exchange-denied' => 31,
+            default => -1,
+        };
+    }
+
     public function assign_vars($values): void { self::$message = $values['MSG_TEXT']; }
     public function set_vars($values): void {}
     public function generate_page(): never { exit(self::$message); }
@@ -157,7 +165,9 @@ class FixtureCalendar {
             'server_name' => str_ends_with($GLOBALS['mode'], '-no-host') ? false : 'fixture.invalid',
             'timezone' => 'Europe/Berlin',
             'guildtag' => 'Synthetic',
-            'calendar_raids_attendees' => $field === 'html_status' ? '' : [],
+            'calendar_raids_attendees' => $field === 'html_status'
+                ? (($GLOBALS['mode'] === 'exchange-cross-session' && $args === [42, 31, false]) ? '1' : '')
+                : [],
             default => '',
         };
     }
@@ -181,11 +191,13 @@ class FixtureCalendar {
     public function fromformat($value, $format): int { return 0; }
     public function createRepeatableEvents($time, $days): int { return self::START - 86400; }
     public function lang($key): string {
+        if ($key === ['raidevent_raid_status', '1']) return 'Signed up';
         return match ($key) {
             'icalfeed_name' => 'Calendar at %s',
             'icalfeed_description' => 'Synthetic calendar',
             'calendar_page_private' => 'Private event',
             'message_title' => 'Message',
+            'calendar_export_statustext' => 'Your status:',
         };
     }
 }

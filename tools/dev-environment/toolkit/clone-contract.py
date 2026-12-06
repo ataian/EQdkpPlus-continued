@@ -231,6 +231,10 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     uninvited = calendar("exchange-uninvited")
     assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
     assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
+    cross_session = calendar("exchange-cross-session")
+    assert cross_session.stdout.count("BEGIN:VEVENT") == 1
+    assert "SUMMARY:Guild’s A & B" in cross_session.stdout and "Your status: Signed up" in cross_session.stdout
+    assert "Other private" not in cross_session.stdout and not cross_session.stderr
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 
 # The whole-tree launcher check selects *.php. These shipped examples and the

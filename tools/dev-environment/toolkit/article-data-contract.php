@@ -184,7 +184,7 @@ echo "Legacy shared text representations and synthetic article title passed\n";
 
 require '/workspace/core/comments.class.php';
 class registry {
-    public static function register($name, $params = []) {
+    public static function fetch($name, $params = []) {
         if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
         return new class { public function shortcodeToImage($text) { return $text; } };
     }
