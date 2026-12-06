@@ -226,6 +226,7 @@ function suggestions($names, $ids) {
 }
 
 $diagnosticSeen = false;
+error_reporting(E_ALL);
 set_error_handler(static function ($level, $message, $file, $line) use (&$diagnosticSeen) {
     if (!(error_reporting() & $level)) return false;
     echo basename($file) . ':' . $line . ' ' . $message . "\n";
