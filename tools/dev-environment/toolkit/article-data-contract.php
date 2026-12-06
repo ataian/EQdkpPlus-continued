@@ -214,7 +214,7 @@ class registry {
     }
 }
 $comments = new class extends comments {
-    public $pdh, $user, $bbcode, $routing, $time;
+    public $pdh, $user, $bbcode, $routing, $time, $in, $hooks, $ntfy, $config;
     public $server_path = '/', $SID = '';
     public function __construct() {}
 };
@@ -229,6 +229,7 @@ $comments->pdh = new class($viewer) {
     public bool $published = true;
     public bool $eventVisible = true;
     public int $discussionReads = 0, $authorReads = 0;
+    public array $writes = [];
     public function __construct(private object $viewer) {}
     public function get($module, $field, $arguments) {
         return match ([$module, $field]) {
@@ -242,6 +243,7 @@ $comments->pdh = new class($viewer) {
             ['calendar_events', 'private_userperm'] => $arguments === [42, 2] && $this->eventVisible,
             ['comment', 'filtered_list'] => $this->discussion($arguments[1]),
             ['user', 'avatar_withtooltip'] => 'Synthetic avatar',
+            ['user', 'name'] => 'Synthetic discussion author',
             default => throw new LogicException('Unexpected discussion data read'),
         };
     }
@@ -261,6 +263,11 @@ $comments->pdh = new class($viewer) {
         ++$this->authorReads;
         return 'Synthetic discussion author';
     }
+    public function put($module, $field, $arguments): int {
+        $this->writes[] = [$module, $field, $arguments];
+        return 34;
+    }
+    public function process_hook_queue(): void {}
 };
 $comments->bbcode = new class {
     public function SetSmiliePath($path): void {}
@@ -295,3 +302,48 @@ if ($comments->Content(1, 'articles') !== '' || $comments->pdh->discussionReads 
     throw new LogicException('Unreadable parent exposed discussion or author data');
 }
 echo "Article discussion preserved permitted content and author fields behind parent read rights\n";
+
+$comments->pdh->published = true;
+$comments->UserID = 2;
+$comments->config = new class {
+    public function get($key): int { return 1; }
+};
+$comments->in = new class {
+    public $thread = '2_42';
+    public function get($key, $default = '', $filter = '') {
+        return match ($key) {
+            'attach_id' => $this->thread, 'page' => 'articles', 'comment' => 'Ordinary fixture post',
+            'ntfy_type' => 'comment_new_article', default => $default,
+        };
+    }
+};
+$comments->hooks = new class {
+    public int $calls = 0;
+    public function process($hook, $data, $return) { ++$this->calls; return $data; }
+};
+$comments->ntfy = new class {
+    public array $calls = [];
+    public function add(...$args): void { $this->calls[] = $args[0]; }
+};
+foreach ([1, '2_42'] as $thread) {
+    $comments->in->thread = $thread;
+    ob_start();
+    $comments->Save();
+    if (!str_contains(ob_get_clean(), 'Synthetic discussion author')) throw new LogicException('Authorized post lost its refresh');
+}
+$viewer->id = 3;
+$comments->UserID = 3;
+$comments->in->thread = 1;
+$comments->Save();
+$viewer->id = 2;
+$comments->UserID = 2;
+$comments->in->thread = '2_42';
+$comments->pdh->eventVisible = false;
+$comments->Save();
+if ($comments->pdh->writes !== [
+    ['comment', 'insert', [1, 2, 'Ordinary fixture post', 'articles', 0]],
+    ['comment', 'insert', ['2_42', 2, 'Ordinary fixture post', 'articles', 0]],
+] || $comments->ntfy->calls !== ['comment_new_article', 'comment_new_article'] || $comments->hooks->calls !== 2) {
+    throw new LogicException('Discussion write or notification differed from the allowed threads');
+}
+echo "Static and attached article posts preserved the thread and denied writes and notifications\n";

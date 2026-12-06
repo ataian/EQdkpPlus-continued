@@ -115,6 +115,9 @@ if (!class_exists("comments")){
 				'reply_to'	=> $this->in->get('reply_to', 0),
 				'permission'=> ($this->UserID && $this->userPerm),
 			);
+			if($data['page'] === 'articles' && (!$data['permission'] || !$this->canAccessArticleDiscussion($data['attach_id'], true))){
+				return;
+			}
 
 			//Hooks
 			$data = $this->hooks->process('comments_save', $data, true);
@@ -258,21 +261,40 @@ if (!class_exists("comments")){
 		// ---------------------------------------------------------
 		// Generate the Content
 		// ---------------------------------------------------------
+		private function canAccessArticleDiscussion($attachid, $posting = false){
+			// The article reader needs the parent ID; comment storage keeps the full route key.
+			[$parent, $object] = array_pad(explode('_', (string)$attachid, 2), 2, null);
+			if(!ctype_digit($parent) || (int)$parent < 1){
+				return false;
+			}
+			$parent = (int)$parent;
+			$article = $this->pdh->get('articles', 'data', array($parent));
+			if(!$article || !$this->pdh->get('article_categories', 'published', array($article['category']))){
+				return false;
+			}
+			if($posting && (!$article['comments'] || $this->config->get('enable_comments') != 1)){
+				return false;
+			}
+			$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
+			$permissions = $this->pdh->get('article_categories', 'user_permissions',
+				array($article['category'], $viewer > 0 ? $viewer : $this->user->id));
+			$published = $article['published']
+				&& ($article['show_from'] == '' || $article['show_from'] <= $this->time->time)
+				&& ($article['show_to'] == '' || $article['show_to'] >= $this->time->time);
+			if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
+				return false;
+			}
+			if(in_array('calendarevent', (array)$this->pdh->get('articles', 'page_objects', array($parent)), true)){
+				return $object !== null && ctype_digit($object) && (int)$object > 0
+					&& $this->pdh->get('calendar_events', 'data', array((int)$object))
+					&& $this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $this->user->id));
+			}
+			return true;
+		}
+
 		public function Content($attachid, $page, $blnShowReplies=false){
-			if($page === 'articles'){
-				$article = $this->pdh->get('articles', 'data', array($attachid));
-				if(!$article || !$this->pdh->get('article_categories', 'published', array($article['category']))){
-					return '';
-				}
-				$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
-				$permissions = $this->pdh->get('article_categories', 'user_permissions',
-					array($article['category'], $viewer > 0 ? $viewer : $this->user->id));
-				$published = $article['published']
-					&& ($article['show_from'] == '' || $article['show_from'] <= $this->time->time)
-					&& ($article['show_to'] == '' || $article['show_to'] >= $this->time->time);
-				if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
-					return '';
-				}
+			if($page === 'articles' && !$this->canAccessArticleDiscussion($attachid)){
+				return '';
 			}
 			$i				= 0;
 			$comments		= $this->pdh->get('comment', 'filtered_list', array($page, $attachid));
