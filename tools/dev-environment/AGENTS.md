@@ -51,29 +51,38 @@ Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped 
 Use the existing owner session, the running released development Portal and exclusive use of the registered checkout. Check `dev.sh help` for `switch SELECTOR`. On a clean checkout at the intended commit, run:
 
 ```sh
-/home/mariko/projects/stressfrei/dev/dev.sh preflight
-/home/mariko/projects/stressfrei/dev/dev.sh switch "$(git rev-parse --verify HEAD)"
-python3 -B -E /home/mariko/projects/stressfrei/dev/helpers/stressfrei/portal_ops.py smoke
+(
+set -eu
+cd @CHECKOUT@
+revision=$(git rev-parse --verify HEAD)
+@INSTALL@/dev.sh preflight
+@INSTALL@/dev.sh switch "$revision"
+python3 -B -E @INSTALL@/helpers/stressfrei/portal_ops.py smoke
+)
 ```
 
 The full commit ID must match checkout HEAD, descend from the installed tooling revision and use the same rendered runtime inputs. `switch` verifies the old and new projections, the managed document links, the existing healthy database and the owner-side restore evidence. It closes readiness and recreates only the app and ingress when the revision changes. It verifies the effective mount, source label, loopback listener and retained evidence before recording the selection and reopening. Record both `Revision` lines and the smoke result. `start` and `reopen` require the selected clean checkout for an ordinary restart. The first Portal request can run the selected application's usual version handling on the retained development database.
 
-On a rejected input before the window, preserve it and verify the intended commit in a clean detached worktree. The live command requires the registered checkout to pass its own guards. On ownership or readback drift, stop. A private `revision-switch-pending` receipt in the development owner-checks directory preserves the old and target commits if the switch is interrupted after admission. Keep readiness closed and retain the receipt, both projections, the staged install bundle and the original DB evidence for owner recovery. Verify DB and restore evidence against the recorded before result, then reconcile only the managed document links and app/ingress in this project against one of the recorded projections. Require a complete live readback before releasing readiness. Use the staged rollback inputs for a verified installation rollback. Application-level changes already committed to the DB require separate review before reverting source.
+Fresh `prepare` records the initial selection. Retained `start`, `reopen` and `switch` require the persisted `selected-source` file, including at the enrollment commit with readiness closed. `reopen` verifies the complete managed document tree against the selected commit.
+
+On a rejected input before the window, preserve it and verify the intended commit in a clean detached worktree. The live command requires the registered checkout to pass its own guards. On ownership or readback drift, stop. The private development owner-checks directory holds the old and target commits in `revision-switch-pending` during mutation and verification. After verification, the launcher records the selection and moves the receipt to `revision-switch-last` before releasing readiness. Keep readiness closed after an incomplete switch. Retain the receipts, both projections, the staged install bundle and the original DB evidence. Acquire the existing lifecycle lock before recovery and stop if a mutation still holds it. Verify DB and restore evidence against the recorded before result, then reconcile only the managed document links and app/ingress in this project against the recorded projection. A finalized selection with closed readiness can use the guarded `reopen` after verifying the last receipt. Use the staged rollback inputs for a verified installation rollback. Application-level changes already committed to the DB require separate review before reverting source.
 
 ## PHP 8.3 comparison
 
 The development launcher uses the `-php83` Compose project and `@PROJECT@/.local/portal-state-php83`. The reference uses `stressfrei-php83-main` and `@PROJECT@/.local/portal-state-php83-main`. Use the selected root for its `inputs.json`, `approved-raid.xml`, `attendance-preview.json` and credentials. Preserve the legacy project, `.local/portal-state` and its checkpoints in place. Use the existing owner session where the bound Docker Context resolves. A launcher preflight verifies the model. The installed guide revision and publication readback establish the matching installation.
 
-Use the installed setup commit for the dedicated reference environment assets. The loopback port is 18084 and the product source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`. Run the following on fresh reference state and a free listener. After scoped teardown, `--reuse-reference` compares the existing render with a private committed render and reuses it on an exact match. If it differs, stop. The same renderer with `--reference-port 18084` and an unused destination under an owner-only staging directory can stage the new assets for inspection without replacing the existing installation or state.
+Use the original committed environment at `84058d85734d8b8d0df2ddb25b945d3e6218bc84` for the dedicated reference assets. The loopback port is 18084 and the product source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`. Run the following on fresh reference state and a free listener. After scoped teardown, `--reuse-reference` compares the existing render with a private committed render and reuses it on an exact match. If it differs, stop. The same committed renderer with `--reference-port 18084` and an unused destination under an owner-only staging directory can stage the assets for inspection.
 
 ```sh
 (
-set -e
+set -eu
 project=@PROJECT@
 checkout=@CHECKOUT@
 reference="$project/.local/php83-main/runtime"
-setup_commit=$(git -C "$checkout" rev-parse --verify HEAD)
-python3 -B -E "$checkout/tools/dev-environment/render.py" \
+setup_commit=84058d85734d8b8d0df2ddb25b945d3e6218bc84
+stage=$(mktemp -d "$project/.local/php83-reference-render.XXXXXXXX")
+git -C "$checkout" show "$setup_commit:tools/dev-environment/render.py" > "$stage/render.py"
+python3 -B -E "$stage/render.py" \
     "$project" "$checkout" "$setup_commit" "$reference" --reference-port 18084 --reuse-reference
 ref_ops="$reference/helpers/stressfrei/portal_ops.py"
 for action in prepare start-reference isolation arm restore verify-restore activate smoke; do
@@ -209,6 +218,6 @@ Teardown verifies absence of the TCP 18083 listener, owned Compose resources, th
 
 Use `render.py` on the exact Git commit, `toolkit/stage.py` with toolkit pin `889654e965d2848d9b3c025aed13b105387333e2`, and the staged installer. In the private bundle keep the new `render` and `toolkit`. Read the previous commit from the installed guide and use that revision's committed `render.py` and toolkit staging scripts to build `rollback-render` and `rollback-toolkit`. The previous install's verified staging artifacts can also supply both directories. Run `toolkit/publication.py capture` with the project root, candidate commit, bundle and the manifest digests in directory order `render`, `toolkit`, `rollback-render`, `rollback-toolkit`. Capture checks the prior bytes and modes against the current install. Use `before/approved-before.json` and the existing engine binding for the installer, then run `readback` with the same arguments on success.
 
-To enable `switch` for the retained development installation, pass `--enrollment FULL_COMMIT_ID` to `render.py` and to each `publication.py` invocation. Use the enrollment commit from the verified retained installation. Stage the new toolkit with `--revision-switch`. Preserve the verified prior render and toolkit for rollback. The enrollment remains the origin of the DB and restore records after the selected source changes. The reference render uses its original setup revision and dedicated guide procedure.
+For a switch-enabled installation, pass `--enrollment FULL_COMMIT_ID` to `render.py` and to each `publication.py` invocation. Use the enrollment commit from the verified installation. Stage the new toolkit with `--revision-switch`. A retained installation must already have a verified selector. If it is missing, stop for scoped ownership recovery. Preserve the verified prior render and toolkit for rollback. The enrollment remains the origin of the DB and restore records after the selected source changes. The reference render uses its original setup revision and dedicated guide procedure.
 
 If installation reports a failure, retain its output and run `rollback-readback` to check whether the prior install is intact. If that check fails and `readback` verifies the complete candidate replacement, run the installer from `rollback-toolkit` with `rollback-render`, `before/rollback-before.json` and the same binding, then run `rollback-readback` again. If neither readback verifies, retain the state for scoped recovery. Keep binding contents out of evidence.

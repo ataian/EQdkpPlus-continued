@@ -147,6 +147,8 @@ def prepare():
     write(web / "config.php", template.replace("@FRESH_KEY@", secrets.token_hex(16)), 0o444)
     write(PRIVATE / "inputs.json", json.dumps({"snapshot": str(snapshot), "raid export": str(raid)}))
     write(PRIVATE / "synthetic-runtime", CANDIDATE + "\n", 0o444)
+    if SWITCH_ENABLED:
+        publish_checkpoint(CACHE / "selected-source", CANDIDATE)
     print("Private target prepared")
 
 
@@ -240,10 +242,10 @@ class Bound:
         self.engine.verify()
         return run([*self.engine.command, *args], data=data, timeout=timeout, expected=expected)
 
-    def dc(self, *args, data=None, timeout=60, expected=0):
+    def dc(self, *args, data=None, timeout=60, expected=0, pass_fds=()):
         self.engine.verify()
         result = subprocess.run([*self.compose, *args], input=data, capture_output=True,
-                                env=self.env, timeout=timeout)
+                                env=self.env, timeout=timeout, pass_fds=pass_fds)
         require(result.returncode == expected, "bound Compose command failed")
         return result.stdout
 
@@ -438,7 +440,7 @@ def binding_negative():
 
 def build_images():
     require(not PRIVATE.exists() and not PRIVATE.is_symlink(), "E1 image readback requires absent Portal state")
-    bound = Bound()
+    bound = Bound(CANDIDATE)
     for tag in (PORTAL_IMAGE, DB_IMAGE):
         image_id, repositories = bound.docker(
             "image", "inspect", "--format", "{{.Id}}\t{{json .RepoDigests}}", tag
@@ -656,10 +658,14 @@ def read_checkpoint(checkpoint):
 
 
 def selected_source():
-    selection = CACHE / "selected-source"
-    if not SWITCH_ENABLED or not os.path.lexists(selection):
+    if not SWITCH_ENABLED:
         return CANDIDATE
-    return read_storage_checkpoint("selected-source", r"[a-f0-9]{40}")
+    require(os.path.lexists(CACHE / "selected-source"), "selected Portal revision is missing")
+    revision = read_storage_checkpoint("selected-source", r"[a-f0-9]{40}")
+    if os.path.lexists(CACHE / "revision-switch-last"):
+        receipt = read_storage_checkpoint("revision-switch-last", r"[a-f0-9]{40}\n[a-f0-9]{40}\n")
+        require(receipt.splitlines()[1] == revision, "selected Portal revision differs from the last switch receipt")
+    return revision
 
 
 def require_selection(revision):
@@ -732,7 +738,7 @@ def switch_revision(revision):
     target = Bound(revision)
     pending = CACHE / "revision-switch-pending"
     web = PRIVATE / "web"
-    with target.lifecycle(PROJECT):
+    with target.lifecycle(PROJECT) as lock:
         require_owned()
         require(not os.path.lexists(pending), "Portal revision switch requires scoped recovery")
         prior = Bound()
@@ -748,43 +754,42 @@ def switch_revision(revision):
         require(all((target.source / path).is_file() for path in new_files), "target document source is incomplete")
         target.inspect_model()
         require_candidate(revision)
-        if revision != prior.revision:
-            publish_checkpoint(pending, f"{prior.revision}\n{revision}\n")
-            READY.unlink()
-            target.dc("stop", "--timeout", "10", "portal", "app")
-            require({name for name, item in target.resources().items() if item["State"]["Running"]} == {"db"},
-                    "expected only the retained database to be running")
-            require(retained_evidence(target) == before, "database or restore evidence changed")
-            for path in old_files - new_files:
-                (web / path).unlink()
-            previous_dirs, next_dirs = link_directories(old_files), link_directories(new_files)
-            for path in sorted(previous_dirs - next_dirs, key=lambda path: len(path.parts), reverse=True):
-                (web / path).rmdir()
-            for path in sorted(next_dirs - previous_dirs, key=lambda path: len(path.parts)):
-                (web / path).mkdir(mode=0o755)
-            for path in new_files - old_files:
-                (web / path).symlink_to(Path("/workspace") / path)
-            verify_document_links(new_files)
-            target.dc("up", "-d", "--no-deps", "--no-build", "--", "app", "portal")
-            verify_reopen(target)
-            require(retained_evidence(target) == before, "database or restore evidence changed")
-            require_candidate(revision)
-            with NamedTemporaryFile(mode="w", dir=CACHE) as staged:
-                staged.write(revision)
-                staged.flush()
-                selection = CACHE / "selected-source"
-                replacement = CACHE / "revision-switch-selection"
-                os.link(staged.name, replacement)
-                replacement.replace(selection)
-            pending.unlink()
-            write(READY, revision, 0o444)
-        report_revision(target, retained_evidence(target))
+        if revision == prior.revision:
+            return
+        READY.unlink()
+        publish_checkpoint(pending, f"{prior.revision}\n{revision}\n")
+        target.dc("stop", "--timeout", "10", "portal", "app", timeout=None, pass_fds=(lock,))
+        require({name for name, item in target.resources().items() if item["State"]["Running"]} == {"db"},
+                "expected only the retained database to be running")
+        require(retained_evidence(target) == before, "database or restore evidence changed")
+        for path in old_files - new_files:
+            (web / path).unlink()
+        previous_dirs, next_dirs = link_directories(old_files), link_directories(new_files)
+        for path in sorted(previous_dirs - next_dirs, key=lambda path: len(path.parts), reverse=True):
+            (web / path).rmdir()
+        for path in sorted(next_dirs - previous_dirs, key=lambda path: len(path.parts)):
+            (web / path).mkdir(mode=0o755)
+        for path in new_files - old_files:
+            (web / path).symlink_to(Path("/workspace") / path)
+        verify_document_links(new_files)
+        target.dc("up", "-d", "--no-deps", "--no-build", "--", "app", "portal", timeout=None, pass_fds=(lock,))
+        verify_reopen(target)
+        after = retained_evidence(target)
+        require(after == before, "database or restore evidence changed")
+        require_candidate(revision)
+        report_revision(target, after)
+        replacement = CACHE / "revision-switch-selection"
+        publish_checkpoint(replacement, revision)
+        replacement.replace(CACHE / "selected-source")
+        pending.replace(CACHE / "revision-switch-last")
+        publish_checkpoint(READY, revision, 0o444)
 
 
-def publish_checkpoint(path, text):
+def publish_checkpoint(path, text, mode=0o600):
     with NamedTemporaryFile(mode="w", dir=path.parent) as staged:
         staged.write(text)
         staged.flush()
+        os.fchmod(staged.fileno(), mode)
         os.link(staged.name, path)
 
 
@@ -906,14 +911,19 @@ def verify_reopen(bound):
     require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
             "closed state with verified safe configuration is required")
     bound.readback()
+    if SWITCH_ENABLED:
+        verify_document_links(document_sources(bound.revision))
     verify_database(bound)
     safe_state(bound)
     verify_database(bound)
 
 
 def reopen(bound):
+    revision = selected_source()
+    if SWITCH_ENABLED:
+        require_selection(bound.revision)
     verify_reopen(bound)
-    write(READY, selected_source(), 0o444)
+    publish_checkpoint(READY, revision, 0o444)
 
 
 def run_restore(bound, verb, worker, lock):
@@ -1342,12 +1352,13 @@ def resume_reference(bound):
 
 
 def main(action, operands):
+    startup = action in {"prepare", "binding-negative", "tools-only", "e1-images"}
     if SWITCH_ENABLED and action not in {"stop", "teardown"}:
         require(not os.path.lexists(CACHE / "revision-switch-pending"), "Portal revision switch requires scoped recovery")
-        if action in {"prepare", "arm", "restore", "verify-restore", "activate", "isolation"}:
+        if action in {"arm", "restore", "verify-restore", "activate", "isolation"}:
             require(selected_source() == CANDIDATE, "setup requires the original enrolled revision")
     if action not in {"stop", "teardown"}:
-        require_candidate()
+        require_candidate(CANDIDATE if startup else None)
     if action == "prepare":
         require(not operands, "unexpected operator arguments")
         prepare()
@@ -1360,7 +1371,7 @@ def main(action, operands):
         require(not operands, "unexpected operator arguments")
         require(not any(path.exists() or path.is_symlink() for path in (PRIVATE, CACHE)),
                 "unexpected Portal state in the portless tools usage")
-        bound = Bound()
+        bound = Bound(CANDIDATE)
         require(not bound.resources(), "unexpected Portal project containers in the portless tools usage")
         require_no_canary(bound, CANARY_OWNER)
         require_no_listener()
@@ -1390,7 +1401,7 @@ def main(action, operands):
                   "record-reference-storage", "diagnostics", "provision-member", "provision-importer"}:
         with bound.lifecycle(PROJECT):
             require_owned()
-            if SWITCH_ENABLED and action not in {"stop", "teardown"}:
+            if SWITCH_ENABLED and action not in {"stop", "teardown", "reopen"}:
                 require_selection(bound.revision)
             operate(action, bound)
     else:

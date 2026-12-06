@@ -54,7 +54,7 @@ with TemporaryDirectory() as directory:
     bound = Mock(resources=Mock(return_value={"db": db}), docker=Mock(return_value=b"12:34"),
                  sql=Mock(return_value=[old_id[:12]]))
     safe = Mock()
-    with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore_state, READY=ready, safe_state=safe,
+    with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore_state, READY=ready, safe_state=safe, SWITCH_ENABLED=False,
                         restore_snapshot=Mock(side_effect=AssertionError("restart invoked restore"))):
         portal_ops.arm(bound)
         checkpoint = (cache / "retained-db").read_bytes()
@@ -190,7 +190,12 @@ class RetainedSwitchContract(unittest.TestCase):
         self.exercise_switch()
         self.assertFalse(self.pending.exists())
         self.assertEqual((self.cache / "revision-switch-last").read_text(), f"{self.previous}\n{self.target}\n")
+        self.assertEqual(portal_ops.selected_source(), self.target)
         self.assertEqual(self.ready.read_text(), self.target)
+        self.ready.unlink()
+        self.selection.write_text(self.previous)
+        with self.assertRaisesRegex(Rejected, "selected Portal revision differs from the last switch receipt"):
+            portal_ops.require_selection(self.previous)
 
 
 retained_switch = unittest.defaultTestLoader.loadTestsFromTestCase(RetainedSwitchContract)
@@ -441,7 +446,7 @@ with TemporaryDirectory() as directory:
     state.mkdir(mode=0o700)
     ready = state / "ready"
     ready.write_text(portal_ops.CANDIDATE)
-    with patch.multiple(portal_ops, PROJECT=project, PRIVATE=state, READY=ready,
+    with patch.multiple(portal_ops, PROJECT=project, PRIVATE=state, READY=ready, SWITCH_ENABLED=False,
                         RAID_HASH=hashlib.sha256(payload).hexdigest()):
         portal_ops.verified_raid_export()
         checked = state / "approved-raid.xml"
