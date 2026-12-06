@@ -26,7 +26,12 @@ class registry {
 
 class FixturePage extends RuntimeException {}
 class hdropdown {
-    public function __construct(private $name, $options) {}
+    public function __construct(private $name, $options) {
+        if ($name === 'loots[999][raid]') {
+            expect($options['options'] === [1 => 'Fixture raid'] && $options['value'] === '',
+                   'Blank loot row changed the draft raid choices or default');
+        }
+    }
     public function output() { return '<select name="' . $this->name . '"></select>'; }
 }
 
@@ -67,6 +72,7 @@ function bootstrapItemsFixture() {
         public function assign_vars($values) {}
         public function assign_var($key, $value) {}
         public function save_state($state) {}
+        public function load_state($state) {}
     };
     $acl = new acl();
     $acl->user_permissions = [10 => ['a_raidlogimport_dkp' => 'Y'], 11 => []];
@@ -96,6 +102,7 @@ function bootstrapItemsFixture() {
         },
         'core' => new class {
             public $header_format = '';
+            public $errors = [];
             private $page;
             public function set_vars($values) {
                 $this->page = $values['template_file'];
@@ -103,16 +110,19 @@ function bootstrapItemsFixture() {
             }
             public function generate_page() { throw new FixturePage($this->page); }
             public function message(...$args) {}
+            public function messages($messages) { $this->errors = array_merge($this->errors, $messages); }
         },
         'rli' => new class {
             public $queuedLoot = [];
+            public $reviewError = [];
             public function config($name) {
                 return ['ignore_dissed' => 'disenchanted,bank', 'no_del_warn' => true, 'itempool_save' => true,
                         'deactivate_adj' => true][$name] ?? 0;
             }
             public function get_cache_data($name) { return $name === 'item' ? [] : 'items'; }
             public function add_cache_data($name, $data) {}
-            public function error_check() { return false; }
+            public function error_check() { return !empty($this->reviewError); }
+            public function get_error() { return $this->reviewError; }
             public function nav($page) {}
             public function check_data() { return registry::fetch('item')->check([]); }
             public function pdh_queue($type, $key, $module, $operation, $params, $links) {
@@ -149,7 +159,7 @@ function bootstrapItemsFixture() {
             public function get_id_list() { return [3]; }
             public function get_name($id) { return 'Fixture pool'; }
         },
-        'pdh_r_calendars' => new class { public function get_type($id) { return 0; } },
+        'pdh_r_calendars' => new class { public function get_type($id) { return ''; } },
     ];
     catalog([]);
 }
@@ -199,6 +209,13 @@ function suggestions($names, $ids) {
     }
 }
 
+$diagnosticSeen = false;
+set_error_handler(static function ($level, $message, $file, $line) use (&$diagnosticSeen) {
+    echo basename($file) . ':' . $line . ' ' . $message . "\n";
+    $diagnosticSeen = true;
+    return true;
+}, E_WARNING | E_DEPRECATED);
+
 requestItems(['checkitem' => 'submit'], 'items.html');
 suggestions([], []);
 $quoted = 'Fixture "quoted" \\ name </script>';
@@ -223,10 +240,18 @@ expect(registry::fetch('tpl')->js === [] && registry::fetch('tpl')->loots[0]['LO
 
 $raid = registry::fetch('raid');
 $rli = registry::fetch('rli');
+$reviewError = ['title' => 'Fixture error', 'text' => 'Review the selected item', 'color' => 'red'];
+$rli->reviewError = ['process' => 'process_items', 'messages' => [$reviewError]];
+requestItems($post + ['viewall' => 'submit'], 'items.html');
+expect(registry::fetch('core')->errors === [$reviewError], 'Review did not report the item error once');
+$rli->reviewError = [];
+
 requestItems($post + ['insert' => 'submit'], 'message.html', false);
 expect($raid->rows === [] && $raid->attendance === [] && $rli->queuedLoot === [],
        'The denied route reached the raid, attendance or item writer');
 requestItems($post + ['insert' => 'submit'], 'finish.html');
 expect($raid->rows === [1] && $raid->attendance === [[1, 19]] && array_column($rli->queuedLoot, 4) === [12.5],
        'The authorized control did not reach the recorders with the original loot value');
-echo "Items form, itempool redisplay, summary, and authorized/denied controller controls passed\n";
+restore_error_handler();
+expect(!$diagnosticSeen, 'Raid-Log-Import emitted PHP diagnostics');
+echo "Items form, itempool redisplay, summary, review errors, and authorized/denied controller controls passed\n";
