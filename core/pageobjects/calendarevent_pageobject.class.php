@@ -921,7 +921,9 @@ class calendarevent_pageobject extends pageobject {
 							);
 						}
 						// put the data to the template engine
-						$sanitized_note	= str_replace('"', "'", $memberdata['note']);
+						$note			= $memberdata['note'] ?? '';
+						$has_note		= (bool) trim($note);
+						$show_note		= $has_note && $this->user->check_group($shownotes_ugroups, false);
 						$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $memberid));
 						$this->tpl->assign_block_vars('raidstatus.classes.status', array(
 							'MEMBERID'			=> $memberid,
@@ -935,9 +937,9 @@ class calendarevent_pageobject extends pageobject {
 							'GROUPS'			=> (new hdropdown('groupchange_group', array('options' => $this->raidgroup_dd, 'value' => $raidgroup)))->output(),
 							'TOOLTIP'			=> htmlentities(implode('<br />', $membertooltip), ENT_COMPAT | ENT_HTML401 | ENT_QUOTES, 'UTF-8'),
 							'ADMINNOTE'			=> ($memberdata['signedbyadmin']) ? true : false,
-							'NOTE'				=> (trim($memberdata['note'])) ? $memberdata['note'] : false,
-							'NOTE_PUBLIC'		=> ((trim($memberdata['note']) && $this->user->check_group($shownotes_ugroups, false)) ? $memberdata['note'] : false),
-							'NOTE_TT'			=> ((trim($memberdata['note']) && $this->user->check_group($shownotes_ugroups, false)) ? htmlspecialchars('<i class="fa fa-comment"></i> '.$sanitized_note) : false),
+							'NOTE'				=> $has_note ? $note : false,
+							'NOTE_PUBLIC'		=> $show_note ? $note : false,
+							'NOTE_TT'			=> $show_note ? htmlspecialchars('<i class="fa fa-comment"></i> '.str_replace('"', "'", $note)) : false,
 							'RAIDGROUP_TT'		=> ($raidgroup > 0) ? htmlspecialchars('<i class="fa fa-users"> '.$this->pdh->get('raid_groups', 'name', array($raidgroup))) : false,
 							'GROUPCOLOR'		=> $this->pdh->get('raid_groups', 'color', array($raidgroup)),
 							'DD_CHARS'			=> $charchangemenu['chars'],
