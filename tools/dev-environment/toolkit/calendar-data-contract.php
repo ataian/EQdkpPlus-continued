@@ -223,7 +223,16 @@ class FixtureCalendar {
 final class registry {
     public static ?FixtureCalendar $raid = null;
     public static function register($name): FixtureCalendar { return self::$raid ?? new FixtureCalendar(); }
-    public static function fetch($name): FixtureCalendar { return self::register($name); }
+    public static function fetch($name): FixtureCalendar|string|null {
+        if ($GLOBALS['mode'] === 'appointment-form') {
+            return match ($name) {
+                'config', 'jquery', 'pfh', 'tinyMCE', 'user' => self::$raid,
+                'root_path' => self::get_const('root_path'),
+                default => null,
+            };
+        }
+        return self::register($name);
+    }
     public static function get_const($name): string {
         return $name === 'root_path' ? '/workspace/' : '/';
     }
@@ -277,6 +286,91 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if ($mode === 'appointment-form') {
+    error_reporting(E_ALL);
+    require '/workspace/core/pageobjects/editcalendarevent_pageobject.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/calendar_raids_templates/pdh_r_calendar_raids_templates.class.php';
+    foreach (['hcheckbox', 'hdatepicker', 'hdropdown', 'hiconselect', 'hmultiselect', 'hradio', 'htext', 'hplacepicker',
+        'htextarea', 'hbbcodeeditor'] as $widget) {
+        require_once "/workspace/core/html/$widget.class.php";
+    }
+    $fixture = new class extends FixtureCalendar {
+        public array $vars = [], $page = [], $multiselects = [], $dates = [];
+        public int $templateQueries = 0;
+        public bool $templateRead = false;
+        private pdh_r_calendar_raids_templates $templates;
+
+        public function __construct() {
+            $this->data['user_id'] = 31;
+            $this->templates = new pdh_r_calendar_raids_templates();
+            $this->templates->pdc = $this->templates->db = $this->templates->pdh = $this;
+        }
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'calendar_events' => $field === 'data' ? [
+                    'name' => self::TITLE, 'notes' => self::NOTE, 'private' => 1, 'allday' => 0, 'calendar_id' => 5,
+                    'timestamp_start' => self::START, 'timestamp_end' => self::END, 'repeating' => 0,
+                    'extension' => ['invited' => [77], 'location' => 'Fixture hall'],
+                ] : [],
+                'calendar_raids_templates' => $this->templates->init() ? $this->templates->get_dropdowndata() : [],
+                'calendars' => $field === 'data' ? [5 => ['restricted' => 0, 'type' => 0, 'name' => 'Synthetic calendar']] : [5],
+                'member', 'event', 'roles', 'raid_groups', 'user_groups' => [],
+                'user' => [77, 78],
+                'debug', 'hookid' => 0,
+                'calendar_raid_status' => [0, 1],
+                'default_game' => 'synthetic-no-game',
+                default => null,
+            };
+        }
+        public function sort($values, $module, $field): array { return $values; }
+        public function aget($module, $field, $index, $values): array {
+            return $module === 'user' ? [77 => 'Fixture member', 78 => 'Other member'] : [];
+        }
+        public function get_primary_classes($options): array { return []; }
+        public function query($sql): self { ++$this->templateQueries; return $this; }
+        public function fetchAssoc(): array|false {
+            if ($this->templateRead) return false;
+            $this->templateRead = true;
+            return ['id' => 9, 'name' => 'Fixture raid template', 'tpldata' => '{}'];
+        }
+        public function put($key, $value, $ttl): void {}
+        public function lang($key): string { return is_array($key) ? 'Fixture status' : $key; }
+        public function user_date($stamp): string { return gmdate('Y-m-d H:i', $stamp); }
+        public function build($page, $title = '', $id = 0): string { return parent::build($page, $title, $id); }
+        public function FolderPath($folder, $type, $absolute = ''): string { return getcwd(); }
+        public function Dialog($id, $title, $options): void {}
+        public function MultiSelect($name, $rows, $values, $options): void { $this->multiselects[$name] = $options; }
+        public function Calendar($name, $value, $link, $options): void { $this->dates[$name] = [$value, $options]; }
+        public function editor_bbcode(): void {}
+        public function placepicker($id, $withmap, $returnJS): void {}
+        public function assign_block_vars($name, $values): void {}
+        public function assign_vars($values): void { $this->vars = $values; }
+        public function set_vars($values): void { $this->page = $values; }
+    };
+    registry::$raid = $fixture;
+    $page = (new ReflectionClass(editcalendarevent_pageobject::class))->newInstanceWithoutConstructor();
+    $page->in = $page->time = $page->pdh = $page->config = $page->user = $page->routing = $fixture;
+    $page->core = $page->game = $page->jquery = $page->tpl = $fixture;
+    $page->display();
+    $vars = $fixture->vars;
+    if ($fixture->page['template_file'] !== 'calendar/addevent.html' || !$vars['IS_EDIT'] ||
+        $vars['EVENT_ID'] !== 42 || $vars['EVENTNAME'] !== FixtureCalendar::TITLE ||
+        !str_contains($vars['CB_PRIVATE'], 'checked="checked"') || str_contains($vars['CB_ALLDAY'], 'checked="checked"') ||
+        !str_contains($vars['DR_SHARE_USERS'], "value='77' selected=\"selected\"") ||
+        str_contains($vars['DR_SHARE_USERS'], "value='78' selected=\"selected\"") ||
+        !str_contains($vars['DR_TEMPLATE'], 'Fixture raid template') || $fixture->templateQueries !== 1 ||
+        !str_contains($vars['BBCODE_NOTE'], 'class="mceEditor_bbcode"') || !str_contains($vars['BBCODE_NOTE'], FixtureCalendar::NOTE) ||
+        !str_contains($vars['LP_LOCATION'], 'value="Fixture hall"') || !str_contains($vars['DR_ICONSELECT'], 'data-image-src=') ||
+        $fixture->multiselects['invited']['filter'] !== true ||
+        !str_contains($fixture->multiselects['invited']['clickfunc'], 'invited_usergroup') ||
+        !str_contains($fixture->multiselects['invited_usergroup']['clickfunc'], '#invited') ||
+        $fixture->dates['startdate'][0] !== gmdate('Y-m-d H:i', FixtureCalendar::START) ||
+        !str_contains($fixture->dates['startdate'][1]['onselect'], 'cal_enddate')) {
+        throw new LogicException('Native appointment form lost its saved values or widget options');
+    }
+    echo 'Native appointment form preserved its private fields, widgets and raid templates';
+    exit;
+}
 if (str_starts_with($mode, 'appointment-edit-')) {
     abstract class gen_class {}
     require '/workspace/core/notifications.class.php';

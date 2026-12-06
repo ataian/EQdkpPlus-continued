@@ -159,6 +159,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not mixed.stderr, mixed.stderr
 
     raid_controls = {
+        "appointment-form": "Native appointment form preserved its private fields, widgets and raid templates",
         "appointment-edit-saved": "Appointment edit invitation policy preserved",
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
         "invited-raid-groups": "[true,true,false,false,true,true]",
