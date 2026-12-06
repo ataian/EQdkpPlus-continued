@@ -61,6 +61,14 @@ class calendarevent_pageobject extends pageobject {
 		return $this->pdh->get('calendar_events', 'check_operatorperm', array($this->url_id, $userid));
 	}
 
+	private function format_event_title($name){
+		try {
+			return sprintf($name, $this->user->lang('raidevent_raid_show_title'));
+		} catch (\ValueError | \ArgumentCountError $exception) {
+			return $name;
+		}
+	}
+
 	public function display_logs(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission() || 	$this->user->check_auth('a_logs_view', false)){
 		} else $this->user->check_auth('a_something');
@@ -101,8 +109,9 @@ class calendarevent_pageobject extends pageobject {
 			'S_COMMENTS'			=> false,
 		));
 
+		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
 		$this->core->set_vars(array(
-			'page_title'		=> sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true),
+			'page_title'		=> $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true),
 			'template_file'		=> 'calendar/viewlogs.html',
 			'header_format'		=> $this->simple_head,
 			'display'			=> true
@@ -343,7 +352,7 @@ class calendarevent_pageobject extends pageobject {
 			$arrAdmins 			= $this->pdh->get('user', 'users_with_permission', array('a_cal_revent_conf'));
 			$arrSendTo			= array_merge($arrSendTo, $arrAdmins);
 			$arrSendTo			= array_unique($arrSendTo);
-			$strEventTitle		= sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+			$strEventTitle		= $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
 			if (!in_array($this->user->id, $arrSendTo)) $this->ntfy->add('calendarevent_char_statuschange', $this->url_id.'_'.$intNewMemberID, $this->pdh->get('member', 'name', array($intNewMemberID)), $this->controller_path_plain.$this->page_path.$this->SID, $arrSendTo, $strEventTitle);
 
 			$message = array(
@@ -486,7 +495,7 @@ class calendarevent_pageobject extends pageobject {
 		$attendees = array_unique($attendees);
 		foreach($attendees as $attuserid){
 			if($attuserid == false) continue;
-			$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+			$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 			if ($status == 'open') {
 				$this->ntfy->add('calenderevent_opened', $eventID, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			} else {
@@ -503,7 +512,7 @@ class calendarevent_pageobject extends pageobject {
 			foreach($a_attendees as $attendeeid){
 				$attuserid		= $this->pdh->get('member', 'userid', array($attendeeid));
 				if($attuserid == false) continue;
-				$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+				$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 				$this->ntfy->add('calendarevent_mod_statuschange', $eventID.'_'.$attendeeid, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			}
 		}
@@ -518,7 +527,7 @@ class calendarevent_pageobject extends pageobject {
 			foreach($a_attendees as $attendeeid){
 				$attuserid		= $this->pdh->get('member', 'userid', array($attendeeid));
 				if($attuserid == false) continue;
-				$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+				$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 				$this->ntfy->add('calendarevent_mod_groupchange', $eventID.'_'.$attendeeid, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			}
 		}
@@ -1158,7 +1167,7 @@ class calendarevent_pageobject extends pageobject {
 		$intCategoryID = registry::get_const('categoryid');
 		$arrCategory = $this->pdh->get('article_categories', 'data', array($intCategoryID));
 
-		$strPageTitle = sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+		$strPageTitle = $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
 
 		// tooltip for transformed raid events with more details
 		$tooltip_transformedraid	 = '';
@@ -1289,7 +1298,7 @@ class calendarevent_pageobject extends pageobject {
 
 		$eventdata	= $this->pdh->get('calendar_events', 'data', array($this->url_id));
 		#d($eventdata);
-		$strPageTitle = sprintf($this->pdh->get('calendar_events', 'name', array($this->url_id)), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).(($eventdata['allday'] == 1) ? ', '.$this->user->lang('calendar_allday') : ' '.$this->time->user_date($eventdata['timestamp_start'], false, true));
+		$strPageTitle = $this->format_event_title($this->pdh->get('calendar_events', 'name', array($this->url_id))).', '.$this->time->user_date($eventdata['timestamp_start']).(($eventdata['allday'] == 1) ? ', '.$this->user->lang('calendar_allday') : ' '.$this->time->user_date($eventdata['timestamp_start'], false, true));
 
 		// set the userstatus to zero
 		$userstatus		= array();
