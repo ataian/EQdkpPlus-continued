@@ -49,6 +49,7 @@ class hdropdown extends html {
 	public $disabled = false;
 	public $tolang = false;
 	public $class = 'input';
+	public $js = '';
 	public $options_only = false;
 	public $no_key = false;
 	public $format = false;

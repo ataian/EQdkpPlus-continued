@@ -714,7 +714,7 @@ if (!class_exists("pdh_r_user")){
 
 		public function get_mainchar($user_id){
 			$members = $this->pdh->get('member', 'connection_id', array($user_id));
-			return $this->pdh->get('member', 'mainid', array($members[0]));
+			return $this->pdh->get('member', 'mainid', array($members[0] ?? null));
 		}
 
 		public function get_plugin_settings($user_id, $plugin = false){

@@ -308,7 +308,7 @@ class calendar_pageobject extends pageobject {
 								foreach($raidcal_status as $raidcalstat_id){
 									if($raidcalstat_id != 4){
 										$actcount  = ((isset($attendees[$raidcalstat_id])) ? count($attendees[$raidcalstat_id]) : 0);
-										$actcount += (is_array($guests[$raidcalstat_id]) ? count($guests[$raidcalstat_id]) : 0);
+										$actcount += count($guests[$raidcalstat_id] ?? array());
 										$rstatusdata .= '<div class="raid_status'.$raidcalstat_id.'">'.$this->user->lang(array('raidevent_raid_status', $raidcalstat_id)).': '.$actcount.'</div>';
 									}
 								}

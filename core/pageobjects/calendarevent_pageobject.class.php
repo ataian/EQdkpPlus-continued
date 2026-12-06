@@ -23,6 +23,11 @@ class calendarevent_pageobject extends pageobject {
 
 	public static $shortcuts = array('email'=>'MyMailer', 'social' => 'socialplugins');
 
+	public $members, $unsigned, $twinks;
+	public $attendees_raw, $attendees, $attendees_count, $guests;
+	public $raidcategories, $charswithdeletedroles;
+	public $mystatus, $raidgroup_dd, $raidstatus, $raidstatus_full;
+
 	public function __construct() {
 		$handler = array(
 			'closedstatus'	=> array(
@@ -671,7 +676,8 @@ class calendarevent_pageobject extends pageobject {
 			}
 		}
 
-		$this->mystatus			= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']));
+		$this->mystatus			= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']))
+			?? array('member_id' => null, 'signup_status' => null, 'note' => null);
 		$shownotes_ugroups		= $this->acl->get_groups_with_active_auth('u_calendar_raidnotes');
 		$this->raidgroup_dd		= $this->pdh->aget('raid_groups', 'name', false, array($this->pdh->get('raid_groups', 'id_list')));
 
