@@ -12,3 +12,16 @@ $table_prefix = 'eqdkp10_';
 $encryptionKey = '@FRESH_KEY@';
 define('EQDKP_INSTALLED', true);
 define('NO_CONFIG_CACHE', true);
+
+// The owner arms this only for an Apache request originating inside the app container.
+$phase1Probe = '/run/apache2/.stressfrei-diagnostics';
+if (PHP_SAPI === 'apache2handler' && ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
+    && is_file($phase1Probe) && !is_link($phase1Probe) && fileowner($phase1Probe) === 0) {
+    register_shutdown_function(static function (): void {
+        if (defined('DEBUG') && DEBUG === 0 && !defined('NO_PHP_LOGGING') && !ini_get('display_errors')) {
+            trigger_error('Stressfrei served bootstrap self-test', E_USER_WARNING);
+            trigger_error('Stressfrei served bootstrap self-test', E_USER_DEPRECATED);
+        }
+    });
+}
+unset($phase1Probe);

@@ -184,14 +184,14 @@ def report_live_ports(name, item):
     return requested or {}, {port: targets for port, targets in (effective or {}).items() if targets}
 
 
-def verify_live_ports(name, item):
+def verify_live_ports(name, item, *, running=True):
     expected = {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(PORT)}]} if name == "portal" else {}
     requested, effective = report_live_ports(name, item)
     require(not item["HostConfig"].get("PublishAllPorts") and requested == expected,
             "unexpected requested listener binding")
-    if expected:
+    if running and expected:
         require(effective, "Portal loopback publication requested; effective TCP mapping absent")
-    require(effective == expected, "unexpected live listener binding")
+    require(effective == (expected if running else {}), "unexpected effective listener binding")
 
 
 def verify_host_listener():
@@ -298,11 +298,43 @@ class Bound:
             require(re.fullmatch(r"sha256:[a-f0-9]{64}", image["Id"]), "image pre-acquisition did not verify")
         return model
 
+    def verify_service(self, name, item, model, *, running=True):
+        verify_live_ports(name, item, running=running)
+        networks = {key: layout["name"] for key, layout in model["networks"].items()}
+        service = model["services"][name]
+        host = item["HostConfig"]
+        require(item["State"]["Running"] is running and host["ReadonlyRootfs"] and not host["Privileged"]
+                and not host.get("CapAdd") and not host.get("PidMode") and host.get("IpcMode") != "host"
+                and host.get("Dns") == ["127.0.0.1"] and host["LogConfig"]["Type"] == "none"
+                and "no-new-privileges:true" in host.get("SecurityOpt", [])
+                and set(item["NetworkSettings"]["Networks"]) == {networks[key] for key in NETWORKS[name]},
+                "unexpected live process or isolation settings")
+        expected = {bind["target"]: ("bind", bind["source"], not bind.get("read_only", False), "rprivate")
+                    for bind in service["volumes"]}
+        for secret in service.get("secrets", ()):
+            key = secret["source"]
+            expected["/run/secrets/" + key] = ("bind", model["secrets"][key]["file"], False, "rprivate")
+        live = {mount["Destination"]: (mount["Type"], mount["Source"], mount["RW"], mount["Propagation"])
+                for mount in item["Mounts"] if mount["Type"] != "tmpfs"}
+        require(live == expected, "container mounts differ from the resolved model")
+        tmpfs = {}
+        for mount in service.get("tmpfs", []):
+            target, _, options = mount.partition(":")
+            tmpfs[target] = options
+        require((host.get("Tmpfs") or {}) == tmpfs, "container tmpfs differs from the resolved model")
+        labels = service.get("labels", {})
+        require(all(item["Config"]["Labels"].get(key) == value for key, value in labels.items()),
+                "container service labels differ from the resolved model")
+        tag = service["image"]
+        image, = json.loads(self.docker("image", "inspect", tag))
+        require(item["Image"] == image["Id"], "running image differs from the acquired image")
+        print(f"{name} image {image['Id']}")
+        for digest in image.get("RepoDigests") or ():
+            print(f"{name} registry digest {digest}")
+
     def readback(self):
         model = self.inspect_model()
         resources = self.resources()
-        for name, item in resources.items():
-            verify_live_ports(name, item)
         if "portal" not in resources:
             print("Portal container absent; requested and effective port bindings unavailable", flush=True)
         require(set(resources) == {"portal", "app", "db"}, "expected owned ingress, application and database")
@@ -315,28 +347,7 @@ class Bound:
                     and set(network_info["Containers"]) == members,
                     "unexpected live network membership")
         for name, item in resources.items():
-            service = model["services"][name]
-            host = item["HostConfig"]
-            require(item["State"]["Running"] and host["ReadonlyRootfs"] and not host["Privileged"]
-                    and not host.get("CapAdd") and not host.get("PidMode") and host.get("IpcMode") != "host"
-                    and host.get("Dns") == ["127.0.0.1"] and host["LogConfig"]["Type"] == "none"
-                    and "no-new-privileges:true" in host.get("SecurityOpt", [])
-                    and set(item["NetworkSettings"]["Networks"]) == {networks[key] for key in NETWORKS[name]},
-                    "unexpected live process or isolation settings")
-            expected = {bind["target"]: (bind["source"], not bind.get("read_only", False))
-                        for bind in service["volumes"]}
-            for secret in service.get("secrets", ()):
-                key = secret["source"]
-                expected["/run/secrets/" + key] = (model["secrets"][key]["file"], False)
-            live = {mount["Destination"]: (mount["Source"], mount["RW"])
-                    for mount in item["Mounts"] if mount["Type"] != "tmpfs"}
-            require(live == expected, "live mount differs from the resolved model")
-            tag = service["image"]
-            image, = json.loads(self.docker("image", "inspect", tag))
-            require(item["Image"] == image["Id"], "running image differs from the acquired image")
-            print(f"{name} image {image['Id']}")
-            for digest in image.get("RepoDigests") or ():
-                print(f"{name} registry digest {digest}")
+            self.verify_service(name, item, model)
         require(resources["db"]["State"]["Health"]["Status"] == "healthy", "database readiness failed")
         verify_mounted_file(self, "apache.conf", "/etc/apache2/sites-enabled/000-default.conf", service="portal")
         verify_mounted_file(self, "apache.conf", "/etc/apache2/sites-enabled/000-default.conf")
@@ -614,13 +625,17 @@ def database_identity(bound):
 
 
 def database_checkpoint():
-    checkpoint = CACHE / "retained-db"
+    return read_storage_checkpoint("retained-db", r"[a-f0-9]{64}\n[0-9]+:[0-9]+")
+
+
+def read_storage_checkpoint(name, pattern):
+    checkpoint = CACHE / name
     require(os.path.lexists(checkpoint), "verified database identity is missing")
     info = checkpoint.lstat()
     require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
             and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "invalid database identity record")
     identity = checkpoint.read_text()
-    require(re.fullmatch(r"[a-f0-9]{64}\n[0-9]+:[0-9]+", identity), "invalid database identity record")
+    require(re.fullmatch(pattern, identity), "invalid database identity record")
     return identity
 
 
@@ -628,6 +643,34 @@ def verify_database(bound):
     identity = database_checkpoint()
     require(identity == database_identity(bound), "verified database identity differs")
     return identity
+
+
+def stopped_storage_identity(bound):
+    data = PRIVATE / "db"
+    require(data.is_dir() and data.resolve(strict=True) == data, "retained database bind is missing or changed")
+    target = "/var/lib/mysql"
+    program = 'test -d "$1/$2" && test ! -L "$1/$2" && stat -c "%d:%i" "$1" "$1/$2"'
+    observed = bound.docker(
+        "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "NET_RAW",
+        "--security-opt", "no-new-privileges:true", "--log-driver", "none", "--user", "0:0",
+        "--mount", f"type=bind,source={data},target={target},readonly,bind-propagation=rprivate,bind-recursive=readonly",
+        "--entrypoint", "/bin/sh", DB_IMAGE, "-ec", program, "stat", target, DATABASE,
+    ).decode().splitlines()
+    require(len(observed) == 2 and all(re.fullmatch(r"[0-9]+:[0-9]+", item) for item in observed),
+            "retained database storage identity is unavailable")
+    return tuple(observed)
+
+
+def record_reference_storage(bound):
+    require(REFERENCE, "storage enrollment requires the dedicated reference project")
+    bound.readback()
+    identity = verify_database(bound)
+    container, schema = identity.splitlines()
+    root = bound.docker("exec", container, "stat", "-c", "%d:%i", "/var/lib/mysql").decode().strip()
+    require(stopped_storage_identity(bound) == (root, schema) and verify_database(bound) == identity,
+            "verified database storage identity differs")
+    write(CACHE / "retained-datadir", root)
+    print("Reference datadir recorded against the original live database and schema identity")
 
 
 def arm(bound):
@@ -639,6 +682,8 @@ def arm(bound):
     require(re.fullmatch(r"[a-f0-9]{12}", hostname) and database_identity(bound) == identity, "invalid DB identity")
     write(CACHE / "retained-db", identity)
     write(RESTORE / "isolation-approved", hostname)
+    if REFERENCE:
+        record_reference_storage(bound)
     print("Operator isolation checkpoint recorded")
 
 
@@ -907,30 +952,55 @@ def gate_readback(bound):
 
 
 def diagnostics(bound):
+    require(READY.is_file(), "Portal must be released for served diagnostics")
     bound.readback()
     safe_state(bound)
     verify_database(bound)
     log = PRIVATE / "web/data" / DATA_FOLDER / "tmp/phase1-php-errors.log"
-    offset = log.stat().st_size if log.exists() else 0
-    tag = "PHASE1-BOOTSTRAP-" + secrets.token_hex(8)
-    probe = (
-        f'$_SERVER["HTTP_HOST"]="127.0.0.1:{PORT}"; '
-        '$_SERVER["REMOTE_ADDR"]="127.0.0.1"; $_SERVER["REQUEST_URI"]="/"; '
-        '$_SERVER["SERVER_PORT"]="80"; $_SERVER["SERVER_NAME"]="localhost"; '
-        '$_SERVER["SCRIPT_NAME"]="/index.php"; $_SERVER["PHP_SELF"]="/index.php"; '
-        '$_SERVER["REQUEST_METHOD"]="GET"; '
-        'define("EQDKP_INC", true); require "./common.php"; '
-        'if (!defined("DEBUG") || DEBUG !== 0 || defined("NO_PHP_LOGGING") || ini_get("display_errors")) exit(2); '
-        f'trigger_error("{tag}", E_USER_WARNING); trigger_error("{tag}", E_USER_DEPRECATED); echo "bootstrap ok";'
-    )
-    output = bound.dc("exec", "-T", "--user", "www-data", "--workdir", "/var/www/html", "app", "php", "-r", probe)
-    require(output == b"bootstrap ok", "unexpected post-bootstrap control output")
+    before = log.stat() if log.exists() else None
+    if before:
+        require(log.resolve() == log and stat.S_ISREG(before.st_mode), "unexpected diagnostic log path")
+    probe = """
+import http.client
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, "/opt/project-dev/stressfrei")
+from smoke import matches, MAX_BODY
+
+flag = Path("/run/apache2/.stressfrei-diagnostics")
+owner = flag.parent.stat()
+assert owner.st_uid == 0 and not owner.st_mode & 0o022
+conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=5)
+with flag.open("x"):
+    pass
+try:
+    conn.request("GET", "/", headers={"Host": "127.0.0.1:" + sys.argv[1]})
+    response = conn.getresponse()
+    body = response.read(MAX_BODY + 1)
+    assert matches(response.status, response.getheader("Location"), response.getheader("Content-Type", ""),
+                   body, "") and b"</html>" in body.lower()
+    assert b"Stressfrei served bootstrap self-test" not in body
+    assert all("Stressfrei served bootstrap self-test" not in value for _, value in response.getheaders())
+finally:
+    conn.close()
+    flag.unlink()
+"""
+    bound.dc("exec", "-T", "app", "python3", "-BI", "-c", probe, str(PORT))
+    require(log.resolve() == log, "unexpected diagnostic log path")
     with log.open("rb") as stream:
-        stream.seek(offset)
-        recent = stream.read()
+        after = os.fstat(stream.fileno())
+        require(stat.S_ISREG(after.st_mode) and
+                (not before or (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)),
+                "diagnostic log replaced during readback")
+        stream.seek(before.st_size if before else 0)
+        recent = stream.read(MAX_BODY + 1)
+    require(len(recent) <= MAX_BODY, "diagnostic log readback exceeded its limit")
     for level in ("Warning", "Deprecated"):
-        require(f"PHP {level}:  {tag}".encode() in recent, "post-bootstrap diagnostic absent from private log")
-    print("Portal bootstrap logged warning and deprecation privately with display disabled")
+        require(recent.count(f"PHP {level}:  Stressfrei served bootstrap self-test".encode()) == 1,
+                "served post-bootstrap diagnostic did not match exactly once in the private log")
+    print("Apache/PHP homepage HTTP 200; post-bootstrap warning and deprecation logged privately and absent from the response")
+
 
 def require_no_listener():
     require(not listener_rows(), "an owned host TCP listener remains")
@@ -1062,15 +1132,29 @@ def resume_reference(bound):
     resources = bound.resources()
     require(set(resources) == {"portal", "app", "db"} and not any(item["State"]["Running"] for item in resources.values()),
             "expected the existing stopped reference services")
-    require(resources["db"]["Id"] == database_checkpoint().splitlines()[0], "verified database identity differs")
+    identity = database_checkpoint()
+    container, schema = identity.splitlines()
+    require(resources["db"]["Id"] == container, "verified database identity differs")
     require_no_listener()
+    for name, item in resources.items():
+        bound.verify_service(name, item, model, running=False)
+    root = read_storage_checkpoint("retained-datadir", r"[0-9]+:[0-9]+")
+    require(stopped_storage_identity(bound) == (root, schema), "verified database storage identity differs")
+    print("Stopped reference mounts, listeners and stored datadir/schema identity verified before MariaDB start")
     bound.dc("start", "db")
     deadline = time.monotonic() + 40
     while bound.resources()["db"]["State"]["Health"]["Status"] != "healthy":
         require(time.monotonic() < deadline, "stopped reference database did not become healthy")
         time.sleep(1)
-    verify_database(bound)
+    require(verify_database(bound) == identity, "verified database identity differs")
     verify_api_credentials(bound)
+    current = bound.resources()
+    require(current.keys() == resources.keys()
+            and all(current[name]["Id"] == item["Id"] for name, item in resources.items()),
+            "stopped reference services changed before application start")
+    require_no_listener()
+    for name in ("app", "portal"):
+        bound.verify_service(name, current[name], model, running=False)
     bound.dc("start", "app", "portal")
     reopen(bound)
 
@@ -1117,7 +1201,7 @@ def main(action, operands):
         return
     bound = Bound()
     if action in {"arm", "activate", "stop", "reopen", "teardown", "start-reference", "restart-reference", "resume-reference",
-                  "provision-member", "provision-importer"}:
+                  "record-reference-storage", "diagnostics", "provision-member", "provision-importer"}:
         with bound.lifecycle(PROJECT):
             require_owned()
             operate(action, bound)
@@ -1130,6 +1214,8 @@ def operate(action, bound):
         start_reference(bound, restart=action == "restart-reference")
     elif action == "resume-reference":
         resume_reference(bound)
+    elif action == "record-reference-storage":
+        record_reference_storage(bound)
     elif action == "readback":
         bound.readback()
     elif action == "start-readback":

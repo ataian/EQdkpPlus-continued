@@ -131,6 +131,54 @@ with TemporaryDirectory() as directory:
 print("Reference resume rejected a stopped replacement database before Compose start")
 
 with TemporaryDirectory() as directory:
+    cache = Path(directory)
+    ready = cache / "ready"
+    portal_ops.write(cache / "safe-settings-complete", revision)
+    portal_ops.write(cache / "retained-db", "a" * 64 + "\n12:34")
+    portal_ops.write(cache / "retained-datadir", "12:33")
+    resources = {name: {"Id": "a" * 64, "State": {"Running": False}} for name in ("app", "portal", "db")}
+    bound = Mock(resources=Mock(return_value=resources),
+                 dc=Mock(side_effect=AssertionError("Compose start reached before rejecting storage drift")))
+    with patch.multiple(portal_ops, CACHE=cache, READY=ready, REFERENCE=True), \
+            patch.object(portal_ops, "require_no_listener"), \
+            patch.object(portal_ops, "stopped_storage_identity", return_value=("12:33", "12:99"), create=True):
+        rejects(lambda: portal_ops.resume_reference(bound), "verified database storage identity differs")
+    assert not ready.exists()
+    bound.dc.assert_not_called()
+print("Reference resume rejected same-container schema drift before any Compose start")
+
+reference_render = runpy.run_path(str(ASSETS / "render.py"))["reference_render"]
+with TemporaryDirectory() as directory:
+    project = Path(directory)
+    (project / ".local").mkdir()
+    state = project / ".local/portal-state-php83-main"
+    state.mkdir()
+    sentinel = state / "owned-state"
+    sentinel.write_text("unchanged")
+    target = project / ".local/php83-main/runtime"
+
+    def fake_render(project, checkout, revision, staged, *, reference_port):
+        assert reference_port == 18084
+        staged.mkdir(mode=0o700)
+        (staged / "helpers").mkdir(mode=0o700)
+        (staged / "helpers").chmod(0o755)
+        (staged / "compose.yaml").write_text(revision)
+
+    with patch.dict(reference_render.__globals__, render=fake_render):
+        reference_render(project, project / "src/portal", revision, target, 18084)
+        inode = target.stat().st_ino
+        reference_render(project, project / "src/portal", revision, target, 18084)
+        assert target.stat().st_ino == inode
+        try:
+            reference_render(project, project / "src/portal", "different", target, 18084)
+        except AssertionError as error:
+            assert str(error) == "existing reference render differs from the committed render"
+        else:
+            raise AssertionError("mismatched render was accepted")
+    assert sentinel.read_text() == "unchanged" and (target / "compose.yaml").read_text() == revision
+print("Reference fresh-path control created, reused and refused drift without disturbing retained state")
+
+with TemporaryDirectory() as directory:
     project = Path(directory)
     state = project / ".local/portal-state"
     state.mkdir(mode=0o700, parents=True)

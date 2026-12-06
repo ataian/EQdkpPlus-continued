@@ -50,7 +50,7 @@ Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped 
 
 The development launcher uses the `-php83` Compose project and `@PROJECT@/.local/portal-state-php83`. The reference uses `stressfrei-php83-main` and `@PROJECT@/.local/portal-state-php83-main`. Use the selected root for its `inputs.json`, `approved-raid.xml`, `attendance-preview.json` and credentials. Preserve the legacy project, `.local/portal-state` and its checkpoints in place. Use the existing owner session where the bound Docker Context resolves. A launcher preflight verifies the model. The installed guide revision and publication readback establish the matching installation.
 
-Stage a dedicated main reference once, using the installed setup commit for environment assets. Choose a free loopback port other than 18083. The example uses 18084. Its runtime source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`.
+Use the installed setup commit for the dedicated reference environment assets. The loopback port is 18084 and the product source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`. Run the following on fresh reference state and a free listener. After scoped teardown, `--reuse-reference` compares the existing render with a private committed render and reuses it on an exact match. If it differs, stop. The same renderer with `--reference-port 18084` and an unused destination under an owner-only staging directory can stage the new assets for inspection without replacing the existing installation or state.
 
 ```sh
 (
@@ -59,9 +59,8 @@ project=@PROJECT@
 checkout=@CHECKOUT@
 reference="$project/.local/php83-main/runtime"
 setup_commit=$(git -C "$checkout" rev-parse --verify HEAD)
-mkdir -m 700 "$project/.local/php83-main"
 python3 -B -E "$checkout/tools/dev-environment/render.py" \
-    "$project" "$checkout" "$setup_commit" "$reference" --reference-port 18084
+    "$project" "$checkout" "$setup_commit" "$reference" --reference-port 18084 --reuse-reference
 ref_ops="$reference/helpers/stressfrei/portal_ops.py"
 for action in prepare start-reference isolation arm restore verify-restore activate smoke; do
     python3 -B -E "$ref_ops" "$action"
@@ -71,11 +70,11 @@ done
 
 `start-reference` uses direct Compose on the verified rootless binding with `--env-file /dev/null -p stressfrei-php83-main -f @PROJECT@/.local/php83-main/runtime/compose.yaml up -d --no-build -- portal`. The operator supplies the acquired image and the exact read-only projection through the manifest's interpolation variables. It checks project ownership, mounts and effective ports and streams restore through that project's portless worker. The reference has no launcher installation. Use the reference operator for its guarded Compose lifecycle.
 
-On each released comparison instance, run `provision-member` and `provision-importer` once through its operator. The selected state's private credentials directory holds `member.json` and `browser.json` with mode 0600. Before release, activation retires inherited API credentials and assigns distinct instance-local replacements. Activation and reopen check the retirement record and current credential invariants. Each operator's `diagnostics` action exercises a warning and a deprecation after Portal bootstrap and verifies that both reach the private PHP log. Keep diagnostic contents out of the browser and shared evidence.
+On each released comparison instance, run `provision-member` and `provision-importer` once through its operator. The selected state's private credentials directory holds `member.json` and `browser.json` with mode 0600. Before release, activation retires inherited API credentials and assigns distinct instance-local replacements. Activation and reopen check the retirement record and current credential invariants. Each operator's `diagnostics` action issues the existing homepage request over loopback inside its app container with a temporary owner-only control. It verifies that the served Apache/PHP response omits the fixed warning and deprecation and that both reach the instance's private PHP log. The action reports only the result.
 
 Open both Portals in separate contexts in the existing on-host browser. Sign in with each member's local account, open the calendar, then open that member's own profile. Before the gate, post one synthetic text marker to the reference member's own profile wall. Reload that profile and verify the marker once. Reload the development member's own profile and verify its original wall and signed-in session. Keep the marker until both restart comparisons finish. Remove it using the reference wall's delete control, reopen both profiles, and verify that both walls have returned to their starting conditions. Keep session IDs, credentials, response bodies and source data out of evidence.
 
-To resume a reference stopped by its operator, use the reference operator's `resume-reference` action. It checks the closed release, the existing stopped Compose containers and the original DB identity before reopening. It starts the existing containers in the dedicated reference project and uses neither a restore nor a new database. Run `smoke` after resume.
+To resume a reference stopped by its operator, use the reference operator's `resume-reference` action. It checks the stopped mounts and listener configuration and matches the datadir and schema using a read-only bind before starting MariaDB. It starts the existing containers in the dedicated reference project and uses neither a restore nor a new database. Run `smoke` after resume. Fresh reference setup records the datadir during `arm`. For an earlier setup with the original DB still running and verified, run `record-reference-storage` once before the first guarded stop to add the datadir record against that original schema identity.
 
 ### Reciprocal restart
 

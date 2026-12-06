@@ -1,12 +1,15 @@
 """Materialize a committed functional-testing candidate for the existing installer."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ASSET_ROOT = "tools/dev-environment"
 BASE = "a2dc5c1fcc5486c2a8d0871f58d1e48576cfce45"
@@ -85,9 +88,45 @@ def render(project, checkout, revision, destination, *, reference_port=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         target.chmod(0o755 if mode == b"100755" else 0o644)
+    for path in destination.rglob("*"):
+        if path.is_dir():
+            path.chmod(0o755)
     for name in (("compose.yaml",) if reference_port is not None else ("dev.json", "compose.yaml")):
         json.loads((destination / name).read_bytes())
     print("Installer render materialized")
+
+
+def reference_render(project, checkout, revision, destination, port):
+    parent = project / ".local/php83-main"
+    assert destination == parent / "runtime" and port is not None
+    assert parent.resolve() == parent and parent.parent.stat().st_uid == os.geteuid()
+    parent.mkdir(mode=0o700, exist_ok=True)
+    lock = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(lock)
+        assert info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with TemporaryDirectory(prefix="verify-", dir=parent) as temporary:
+            staged = Path(temporary) / "render"
+            render(project, checkout, revision, staged, reference_port=port)
+            if not os.path.lexists(destination):
+                staged.rename(destination)
+                return
+
+            def tree(root):
+                result = {}
+                assert stat.S_IMODE(root.lstat().st_mode) == 0o700
+                for path in (root, *root.rglob("*")):
+                    info = path.lstat()
+                    assert path.resolve() == path and info.st_uid == os.geteuid()
+                    assert stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
+                    result[path.relative_to(root)] = (info.st_mode, path.read_bytes() if path.is_file() else None)
+                return result
+
+            assert tree(staged) == tree(destination), "existing reference render differs from the committed render"
+            print("Matching reference render reused")
+    finally:
+        os.close(lock)
 
 
 if __name__ == "__main__":
@@ -97,5 +136,9 @@ if __name__ == "__main__":
     parser.add_argument("revision")
     parser.add_argument("destination", type=Path)
     parser.add_argument("--reference-port", type=int)
+    parser.add_argument("--reuse-reference", action="store_true")
     options = parser.parse_args()
-    render(options.project, options.checkout, options.revision, options.destination, reference_port=options.reference_port)
+    if options.reuse_reference:
+        reference_render(options.project, options.checkout, options.revision, options.destination, options.reference_port)
+    else:
+        render(options.project, options.checkout, options.revision, options.destination, reference_port=options.reference_port)
