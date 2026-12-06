@@ -617,6 +617,7 @@ if ($mode === 'attendee-writer') {
     }
 
     $writer->db = $query;
+    $query->reject = false;
     if ($page->update_status() !== false || $query->row !== (['note' => 'Updated synthetic note', 'member_role' => 3] + $prior) ||
         array_column(array_slice($writer->audit, 3), 0) !== ['calendar_log_updatednote', 'calendar_log_updatedrole'] ||
         $writer->pdh->hooks !== array_fill(0, 5, ['calendar_raid_attendees_update', [42]]) || $fixture->flushes !== 2) {
