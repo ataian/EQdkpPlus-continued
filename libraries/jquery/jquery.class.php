@@ -27,11 +27,12 @@ if (!class_exists("jquery")) {
 	class jquery extends gen_class {
 		public static $shortcuts = array('puf'=> 'urlfetcher');
 
+		public $path;
 		private $ce_loaded				= false;
 		private $language_set			= array();
 		private $dyndd_counter			= 0;
 		private $file_browser			= array();
-		private $returnJScache			= false;
+		private $returnJScache			= array();
 		private $inits					= array(
 			'colorpicker'		=> false,
 			'starrating'		=> false,
@@ -149,7 +150,7 @@ if (!class_exists("jquery")) {
 
 		public function get_jscode($module='all', $id=0){
 			if($module == 'all'){
-				return $this->returnJScache;
+				return $this->returnJScache ?: false;
 			}else{
 				return (isset($this->returnJScache[$module][$id])) ? $this->returnJScache[$module][$id] : false;
 			}

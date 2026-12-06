@@ -126,6 +126,10 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         assert result.returncode == 0, (mode, result.stderr)
         return result
 
+    cipher = calendar("legacy-cipher")
+    assert cipher.stdout == "Calendar cipher preserved legacy wire bytes" and not cipher.stderr, cipher.stderr
+    print(cipher.stdout)
+
     styles = calendar("exchange-styles")
     assert 'href="http://fixture.invalid/index.php?view=article&page=2&style=12">Málaga</a>' in styles.stdout
     assert not styles.stderr, styles.stderr

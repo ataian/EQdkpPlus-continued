@@ -193,6 +193,25 @@ class pageobject {
 
 $mode = $argv[1];
 date_default_timezone_set('UTC');
+if ($mode === 'legacy-cipher') {
+    require '/workspace/libraries/aes/AES.class.php';
+    $password = str_repeat('0123456789abcdef', 2);
+    $text = 'Synthetic calendar — Zürich & Málaga across multiple blocks';
+    $ivSuffix = str_repeat("\0", 8);
+    $block = openssl_encrypt(substr($password, 0, 16), 'aes-256-ecb', $password,
+        OPENSSL_RAW_DATA | OPENSSL_ZERO_PADDING);
+    $key = $block . $block;
+    $nonce = hex2bin('2301456789abcdef');
+    $legacy = base64_encode($nonce . openssl_encrypt($text, 'aes-256-ctr', $key, OPENSSL_RAW_DATA, $nonce . $ivSuffix));
+    $wire = base64_decode(AesCtr::encrypt($text, $password, 256), true);
+    if (AesCtr::decrypt($legacy, $password, 256) !== $text ||
+        strlen($wire) !== strlen($text) + 8 ||
+        substr($wire, 8) !== openssl_encrypt($text, 'aes-256-ctr', $key, OPENSSL_RAW_DATA, substr($wire, 0, 8) . $ivSuffix)) {
+        throw new LogicException('Calendar cipher changed its legacy wire bytes');
+    }
+    echo "Calendar cipher preserved legacy wire bytes";
+    exit;
+}
 if ($mode === 'exchange-styles') {
     $_SERVER['HTTP_REFERER'] = 'http://fixture.invalid/index.php?view=article&style=11&page=2';
 }

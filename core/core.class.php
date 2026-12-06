@@ -33,6 +33,7 @@ class core extends gen_class {
 		public $page_path		= [];				// Page path, relevant for breadcrumb
 		public $page_image		= '';				// Preview-Image, relevant for META-Tags
 		public $body_class		= '';
+		public $portal_layout;
 		private $notifications	= false;			// Flag if notifications have been done
 		private $cache = array();
 		/**

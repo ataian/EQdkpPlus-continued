@@ -119,7 +119,7 @@ abstract class super_registry {
 			self::load_config();
 
 			// Autoloader
-			spl_autoload_register('self::autoload_libraries');
+			spl_autoload_register([self::class, 'autoload_libraries']);
 
 			// switch to userdefined error handler class
 			set_error_handler(array(registry::register('plus_debug_logger'),'myErrorHandler'), intval(ini_get("error_reporting")));

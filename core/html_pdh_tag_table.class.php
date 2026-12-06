@@ -27,6 +27,7 @@ if ( !class_exists( "html_pdh_tag_table" ) ) {
 	class html_pdh_tag_table extends gen_class {
 
 		private $columns				= array();
+		public $sort_suffix, $column_count;
 		private $sort_cid				= 1;
 		private $sort_direction			= 'asc';
 		private $super_row				= array();

@@ -29,6 +29,7 @@ if (!class_exists("comments")){
 		public $count = array();
 		public $userPerm = true;
 		public $isAdmin = false;
+	public $UserID, $version, $page, $attach_id;
 		public $showReplies = false;
 		private $id = '';
 		private $showFormForGuests=false;

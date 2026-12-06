@@ -26,6 +26,7 @@ if ( !defined('EQDKP_INC') ){
 abstract class html {
 	// field type
 	protected static $type = '';
+	public $id, $value;
 
 	protected static $ignore = array('text', 'text2', 'type');
 

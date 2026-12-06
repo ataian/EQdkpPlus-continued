@@ -57,3 +57,14 @@ if (!str_contains($layout, 'id="contentBody2"') || !str_contains($layout, '<arti
     throw new LogicException('Shipped layout did not load the article body');
 }
 echo "Product template loader placed the article in the shipped layout\n";
+
+require '/workspace/libraries/less/Less.php';
+require '/workspace/libraries/yuicompressorPHP/CSSmin.php';
+$less = new Less_Parser();
+$less->parse('@gap: 2px; .fixture { width: (@gap + 1px); }');
+$minifier = new CSSmin();
+$minifier->set_memory_limit('128M');
+if ($minifier->run($less->getCss()) !== '.fixture{width:3px}') {
+    throw new LogicException('Shipped style compilers changed the generated CSS');
+}
+echo "Shipped Less and CSSmin render arithmetic CSS without PHP diagnostics\n";

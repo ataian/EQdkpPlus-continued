@@ -150,7 +150,7 @@ class calendar_pageobject extends pageobject {
 
 	public function export_tooltip(){
 		// first, lets generate the link
-		$exportlink		= $this->env->link.'exchange.php?out=icalfeed&module=calendar&key='.$this->user->data['exchange_key'];
+		$exportlink		= $this->env->link.'exchange.php?out=icalfeed&module=calendar&key='.($this->user->data['exchange_key'] ?? '');
 		$exporttypes	= (new hdropdown('type', array('options' => array(
 							'raids'			=> $this->user->lang(array('calendar_export_types', 0)),
 							'appointments'	=> $this->user->lang(array('calendar_export_types', 1)),

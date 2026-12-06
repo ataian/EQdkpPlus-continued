@@ -48,6 +48,11 @@ set_error_handler(static function (int $severity, string $message, string $file,
     throw new ErrorException($message, 0, $severity, $file, $line);
 });
 
+if (unserialize_noclasses(null) !== false ||
+    unserialize_noclasses(serialize(['title' => 'Guild’s A & B'])) !== ['title' => 'Guild’s A & B']) {
+    throw new LogicException('Optional serialized article data changed');
+}
+
 $input = new input();
 $input->_caching = false;
 $legacy = filter_id('string');

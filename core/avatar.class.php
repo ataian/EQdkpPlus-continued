@@ -97,7 +97,7 @@ class avatar extends gen_class {
 		$y = ($intSize - ($bbox[1] - $bbox[7])) / 2;
 		$y -= $bbox[7];
 
-		imagettftext($image, $intFontSize, 0, $center1, $y, $fontColorRes, $fontfile, $strInitials);
+		imagettftext($image, $intFontSize, 0, (int) $center1, (int) $y, $fontColorRes, $fontfile, $strInitials);
 
 		$strImage = $strHash.'_'.$intSize.'.png';
 		$strCacheFolder = $this->pfh->FolderPath('useravatar','eqdkp');

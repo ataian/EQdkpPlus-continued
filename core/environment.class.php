@@ -25,7 +25,7 @@ if ( !defined('EQDKP_INC') ){
 if (!class_exists("environment")) {
 	class environment extends gen_class {
 
-		public $protocol, $ip, $ip_anonymized, $useragent, $request, $request_page, $request_query, $ssl, $current_page, $server_name, $server_path, $httpHost, $phpself, $link, $agent, $path, $is_ajax, $referer;
+		public $eqdkp_request_page, $protocol, $ip, $ip_anonymized, $useragent, $request, $request_page, $request_query, $ssl, $current_page, $server_name, $server_path, $httpHost, $phpself, $link, $agent, $path, $is_ajax, $referer;
 
 		public function __construct() {
 			$this->ip 				= $this->get_ipaddress();
@@ -646,7 +646,7 @@ if (!class_exists("environment")) {
 
 		//Returns Default Lang as default
 		public function get_browser_language(){
-			$usersprache = explode(",", $_SERVER["HTTP_ACCEPT_LANGUAGE"]);
+			$usersprache = explode(",", $_SERVER["HTTP_ACCEPT_LANGUAGE"] ?? '');
 			$usersprache = explode(";", $usersprache[0]);
 
 			if(strlen($usersprache[0]) == "5") {

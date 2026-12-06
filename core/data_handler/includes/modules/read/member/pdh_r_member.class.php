@@ -31,6 +31,7 @@ if ( !class_exists( "pdh_r_member" ) ) {
 		public $cmfields		= array();
 		public $preset_lang		= array();
 		public $otherChars;
+		public $member_connections, $member_user, $data_points;
 
 		public $hooks = array(
 			'adjustment_update',
