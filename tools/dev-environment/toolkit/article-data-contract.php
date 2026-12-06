@@ -119,10 +119,24 @@ if ($firstImage !== 'https://fixture.invalid/art.png?a=1&b=2') {
 }
 echo "Article preview preserved the image URL with a literal ampersand in the body\n";
 
-$firstImage = get_first_image('<preview-card><img src="https://fixture.invalid/first.png?a=1&amp;b=2"></preview-card>'
-    . '<img src="https://fixture.invalid/second.png">');
-if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || get_first_image('<preview-card></preview-card>') !== '') {
+$wrapperWarnings = [];
+set_error_handler(static function (int $level, string $message) use (&$wrapperWarnings): bool {
+    if ($level !== E_WARNING || !str_starts_with($message, 'DOMDocument::loadHTML(): ')) return false;
+    $wrapperWarnings[] = $message;
+    return true;
+});
+try {
+    $firstImage = get_first_image('<preview-card><img src="https://fixture.invalid/first.png?a=1&amp;b=2"></preview-card>'
+        . '<img src="https://fixture.invalid/second.png">');
+    $emptyImage = get_first_image('<preview-card></preview-card>');
+} finally {
+    restore_error_handler();
+}
+if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || $emptyImage !== '') {
     throw new LogicException('Article preview changed first-image selection or empty fallback');
+}
+if (count($wrapperWarnings) !== 2) {
+    throw new LogicException('Article preview did not deliver the custom element parser warnings');
 }
 foreach (['<p>Text</unmatched-preview>', '<font-face><p>Text</p></font-face>'] as $malformed) {
     try {
@@ -138,7 +152,7 @@ if (set_error_handler($previewErrorHandler) !== $previewErrorHandler) {
     throw new LogicException('Article preview did not restore the caller error handler');
 }
 restore_error_handler();
-echo "Article preview accepts custom element wrappers and reports other parser warnings\n";
+echo "Article preview preserves custom element image selection and delivers parser warnings\n";
 
 $input = new input();
 $input->_caching = false;
