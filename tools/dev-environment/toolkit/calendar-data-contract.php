@@ -277,6 +277,70 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if (str_starts_with($mode, 'appointment-edit-')) {
+    abstract class gen_class {}
+    require '/workspace/core/notifications.class.php';
+    require '/workspace/core/pageobjects/editcalendarevent_pageobject.class.php';
+    $fixture = new class($mode === 'appointment-edit-saved') extends FixtureCalendar {
+        public int $id = 31;
+        public array $notices = [];
+        public array $saved = [32];
+        private array $cached = [32];
+        public int $attempts = 0;
+        public function __construct(private bool $ok) {}
+        public function getArray($key, $filter): array { return $key === 'invited' ? [32, 77, 78] : []; }
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'eventname' => 'Private fixture appointment', 'private' => 1, 'calendar_id' => 5,
+                'calendar_events' => match ($field) {
+                    'extension' => isset($args[1]) ? $this->cached : ['invited' => $this->cached],
+                    'data' => ['private' => 1], 'name' => 'Private fixture appointment', 'creator' => 'Fixture editor',
+                    'time_start' => self::START, 'private_userperm' => in_array($args[1], $this->cached, true),
+                },
+                'articles' => $args === ['calendarevent', 77],
+                'user' => match ($field) { 'notification_abo' => true, 'notification_settings' => [] },
+                default => $field,
+            };
+        }
+        public function put($module, $action, $args) {
+            if ($module === 'calendar_events' && $action === 'update_cevents') {
+                ++$this->attempts;
+                if ($this->ok) $this->saved = $args[9]['invited'];
+                return $this->ok;
+            }
+            if ($module === 'notifications' && $action === 'add') {
+                $this->notices[] = [$args[0], $args[1], $args[3], $this->cached];
+                return 71;
+            }
+            throw new LogicException('Unexpected fixture write');
+        }
+        public function process_hook_queue(): void { $this->cached = $this->saved; }
+        public function date_for_user($user, $time, $format): string { return 'Fixture date'; }
+        public function exists($key): bool { return $key === 'simple_head'; }
+        public function add_js($js): void {}
+        public function message($text, $title, $style): void {}
+        public function lang($key): string { return $key; }
+    };
+    $notifications = new class extends notifications {
+        public $user, $pdh;
+        public function __construct() {}
+    };
+    $notifications->user = $notifications->pdh = $fixture;
+    $page = new class extends editcalendarevent_pageobject {
+        public $ntfy;
+        public function __construct() {}
+    };
+    $page->in = $page->time = $page->pdh = $page->user = $page->tpl = $page->routing = $page->core = $fixture;
+    $page->ntfy = $notifications;
+    $page->update();
+    $saved = $mode === 'appointment-edit-saved';
+    if ($fixture->attempts !== 1 || $fixture->saved !== ($saved ? [32, 77, 78] : [32]) ||
+        $fixture->notices !== ($saved ? [['calendarevent_invitation', 77, 42, [32, 77, 78]]] : [])) {
+        throw new LogicException('Appointment edit did not deliver only to the newly persisted eligible invitee');
+    }
+    echo 'Appointment edit invitation policy preserved';
+    exit;
+}
 if ($mode === 'invited-raid-groups') {
     $fixture = new FixtureCalendar();
     $fixture->raidInvites = [8, 9];
