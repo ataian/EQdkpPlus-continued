@@ -159,7 +159,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not mixed.stderr, mixed.stderr
 
     raid_controls = {
-        "invited-raid-groups": "[true,true,false]",
+        "invited-raid-groups": "[true,true,false,false,true,true]",
         "attendee-writer": "Production attendee writer preserved first signup and existing-row update",
     }
     raid_failures = {}
@@ -170,7 +170,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not raid_failures, raid_failures
     print("Calendar groups and production attendee writer preserved invitation and row semantics")
 
-    signup_modes = ("signup-single", "signup-bulk", "signup-bulk-mixed",
+    signup_modes = ("signup-single", "signup-single-group", "signup-bulk", "signup-bulk-mixed",
                     "signup-single-private", "signup-bulk-private",
                     "signup-unlinked", "signup-outside-scope")
     signup_failures = {}
@@ -213,7 +213,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert tooltip.stdout == "Offline raid tooltip used local data" and not tooltip.stderr
     print(tooltip.stdout)
 
-    for mode in ("single", "exchange", "single-no-host", "exchange-no-host"):
+    for mode in ("single", "exchange", "single-group", "exchange-group", "single-no-host", "exchange-no-host"):
         result = negative_regressions.get(mode) or calendar(mode)
         lines = result.stdout.splitlines()
         assert lines[0] == "BEGIN:VCALENDAR" and lines[-1] == "END:VCALENDAR"
@@ -231,9 +231,10 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         denied = calendar(mode)
         assert denied.stdout == expected and not denied.stderr, (mode, denied.stdout, denied.stderr)
 
-    dialog = calendar("attendance-dialog")
-    assert dialog.stdout == "Attendance dialog renders the shipped module choices without dispatch"
-    assert not dialog.stderr, dialog.stderr
+    for mode in ("attendance-dialog", "attendance-group"):
+        dialog = calendar(mode)
+        assert dialog.stdout == "Attendance dialog renders the shipped module choices without dispatch"
+        assert not dialog.stderr, dialog.stderr
     print(dialog.stdout)
     print("Attendance dialog denies unreadable Calendar and private events without export data")
 

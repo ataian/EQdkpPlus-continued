@@ -93,6 +93,7 @@ class FixtureCalendar {
     public array $data = ['user_id' => -1];
     public array $style = ['style_id' => 11];
     public ?array $raidInvites = null;
+    public bool $existingAttendee = false;
     private static string $message;
 
     public function __construct() {
@@ -122,6 +123,7 @@ class FixtureCalendar {
         if ($this->raidInvites !== null) {
             $reader->events[42]['creator'] = 67;
             $reader->events[42]['extension'] = ['calendarmode' => 'raid', 'invited_raidgroup' => $this->raidInvites];
+            $reader->events[43]['extension'] = ['calendarmode' => 'appointment', 'invited' => [77]];
         }
         return $reader;
     }
@@ -183,7 +185,7 @@ class FixtureCalendar {
             'guildtag' => 'Synthetic',
             'calendar_raids_attendees' => $field === 'html_status'
                 ? (($GLOBALS['mode'] === 'exchange-cross-session' && $args === [42, 31, false]) ? '1' : '')
-                : ($field === 'myattendees' && $this->raidInvites !== null ? null : []),
+                : ($field === 'myattendees' && $this->existingAttendee ? ['member_id' => 17] : null),
             default => '',
         };
     }
@@ -280,8 +282,12 @@ if ($mode === 'invited-raid-groups') {
     $fixture->raidInvites = [8, 9];
     $gate = static fn($viewer) => $fixture->get('calendar_events', 'private_userperm', [42, $viewer]);
     $laterGroup = $gate(31);
+    $uninvited = $gate(77);
+    $appointment = $fixture->get('calendar_events', 'private_userperm', [43, 77]);
     $fixture->raidInvites = [];
-    echo json_encode([$laterGroup, $gate(67), $gate(31)], JSON_THROW_ON_ERROR);
+    $empty = $gate(31);
+    $fixture->existingAttendee = true;
+    echo json_encode([$laterGroup, $gate(67), $empty, $uninvited, $appointment, $gate(31)], JSON_THROW_ON_ERROR);
     exit;
 }
 if ($mode === 'attendee-writer') {
@@ -360,6 +366,7 @@ if (str_starts_with($mode, 'signup-')) {
         public function __construct(private string $mode) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
+            if ($mode === 'signup-single-group') $this->raidInvites = [8, 9];
         }
         public function getArray($key, $filter): array {
             return $this->mode === 'signup-bulk-mixed' ? [43, 42] : [42];
@@ -380,7 +387,8 @@ if (str_starts_with($mode, 'signup-')) {
                         ? throw new LogicException('Character outside the account reached role lookup') : 2,
                 },
                 'calendar_events' => match ($field) {
-                    'private_userperm' => !str_ends_with($this->mode, '-private') && $args[0] !== 43,
+                    'private_userperm' => $this->mode === 'signup-single-group'
+                        ? parent::get($key, $field, $args) : !str_ends_with($this->mode, '-private') && $args[0] !== 43,
                     'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END, 'closed' => 0,
                         'extension' => ['raidmode' => 'role', 'raid_eventid' => 12, 'deadlinedate' => 1, 'raidleader' => 0]],
                     'creatorid' => $this->id,
@@ -423,7 +431,7 @@ if (str_starts_with($mode, 'signup-')) {
         $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
         $page->mass_signin();
     }
-    $expected = in_array($mode, ['signup-single', 'signup-bulk', 'signup-bulk-mixed'], true)
+    $expected = in_array($mode, ['signup-single', 'signup-single-group', 'signup-bulk', 'signup-bulk-mixed'], true)
         ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
     if ($fixture->writes !== $expected) {
         throw new LogicException('Unexpected signup writes');

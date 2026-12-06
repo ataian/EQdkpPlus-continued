@@ -382,9 +382,9 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 				$userid		= ($userid !== 0) ? $userid : $this->user->data['user_id'];
 				if((isset($extension['calendarmode']) && $extension['calendarmode'] == 'raid')){
 					$owner		= $this->get_creatorid($id);
-					$raidgroup	= $extension['invited_raidgroup'];
+					$raidgroup	= $extension['invited_raidgroup'] ?? array();
 					$myattendees	= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($id, $userid));
-					$is_in_raidgroup	= $this->pdh->get('raid_groups_members', 'user_is_in_groups', array($userid, $raidgroup));
+					$is_in_raidgroup	= $this->pdh->get('raid_groups_members', 'check_user_is_in_groups', array($userid, $raidgroup));
 					return ($owner ==  $userid || (is_array($myattendees) && $myattendees['member_id'] > 0) || $is_in_raidgroup) ? true : false;
 				}else{
 					$owner		= $this->get_creatorid($id);

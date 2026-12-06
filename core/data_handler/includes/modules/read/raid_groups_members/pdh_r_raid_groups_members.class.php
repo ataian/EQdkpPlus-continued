@@ -187,15 +187,10 @@ if ( !class_exists( "pdh_r_raid_groups_members" ) ){
 			}
 		}
 		public function get_check_user_is_in_groups($user_id, $group_id){
-			if(is_array($group_id)){
-				foreach($group_id as $groups){
-					$output = $this->get_user_is_in_groups($user_id, $groups);
-					if($output) { return true; }
-				}
-			}else{
-				$output = $this->get_user_is_in_groups($user_id, $group_id);
+			foreach((array)$group_id as $group){
+				if($this->get_user_is_in_groups($user_id, $group)) return true;
 			}
-			return $output;
+			return false;
 		}
 
 		public function get_user_is_in_groups($user_id, $group_id){
