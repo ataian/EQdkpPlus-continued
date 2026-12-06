@@ -158,8 +158,9 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     }), (note, mixed_events)
     assert not mixed.stderr, mixed.stderr
 
-    signup_modes = ("signup-single", "signup-bulk", "signup-single-private",
-                    "signup-bulk-private", "signup-unlinked")
+    signup_modes = ("signup-single", "signup-bulk", "signup-bulk-mixed",
+                    "signup-single-private", "signup-bulk-private",
+                    "signup-unlinked", "signup-outside-scope")
     signup_failures = {}
     for mode in signup_modes:
         result = subprocess.run(

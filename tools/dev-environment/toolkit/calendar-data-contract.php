@@ -268,26 +268,32 @@ if (str_starts_with($mode, 'signup-')) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
         }
-        public function getArray($key, $filter): array { return [42]; }
+        public function getArray($key, $filter): array {
+            return $this->mode === 'signup-bulk-mixed' ? [43, 42] : [42];
+        }
         public function get($key, $field = '', $args = []) {
             return match ($key) {
                 'member_id' => 17,
                 'member_signupstatus', 'signup_status' => 1,
                 'member_note', 'signupnote' => self::NOTE,
                 'member' => match ($field) {
-                    'connection_id' => $this->mode === 'signup-unlinked' ? false : [17],
+                    'connection_id' => match ($this->mode) {
+                        'signup-unlinked' => false,
+                        'signup-outside-scope' => [18],
+                        default => [17],
+                    },
                     'userid' => [],
-                    'defaultrole' => $this->mode === 'signup-unlinked'
-                        ? throw new LogicException('Unlinked character reached role lookup') : 2,
+                    'defaultrole' => in_array($this->mode, ['signup-unlinked', 'signup-outside-scope'], true)
+                        ? throw new LogicException('Character outside the account reached role lookup') : 2,
                 },
                 'calendar_events' => match ($field) {
-                    'private_userperm' => !str_ends_with($this->mode, '-private'),
+                    'private_userperm' => !str_ends_with($this->mode, '-private') && $args[0] !== 43,
                     'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END, 'closed' => 0,
                         'extension' => ['raidmode' => 'role', 'raid_eventid' => 12, 'deadlinedate' => 1, 'raidleader' => 0]],
                     'creatorid' => $this->id,
                 },
                 'calendar_raids_attendees' => match ($field) {
-                    'myattendees' => str_ends_with($this->mode, '-private')
+                    'myattendees' => str_ends_with($this->mode, '-private') || $args[0] === 43
                         ? throw new LogicException('Private event reached signup data lookup') : null,
                     'status' => '4',
                     'other_user_attendees' => [],
@@ -323,7 +329,7 @@ if (str_starts_with($mode, 'signup-')) {
         $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
         $page->mass_signin();
     }
-    $expected = in_array($mode, ['signup-single', 'signup-bulk'], true)
+    $expected = in_array($mode, ['signup-single', 'signup-bulk', 'signup-bulk-mixed'], true)
         ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
     if ($fixture->writes !== $expected) {
         throw new LogicException('Unexpected signup writes');
