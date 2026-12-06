@@ -667,7 +667,7 @@ class user extends gen_class {
 				$settingsdata['notifications']['notifications_'.$strCategory]['ntfy_'.$strNotificationType] = array(
 						'type'		=> 'dropdown',
 						'options'	=> $arrNotificationMethods,
-						'text_after'=> (new hmultiselect('ntfy_comment_new_article_categories', array('options' => $arrCategories, 'default'	=> array_keys($arrCategories), 'value' => $arrNotificationSettings['ntfy_comment_new_article_categories'])))->output().'<br />',
+						'text_after'=> (new hmultiselect('ntfy_comment_new_article_categories', array('options' => $arrCategories, 'default'	=> array_keys($arrCategories), 'value' => $arrNotificationSettings['ntfy_comment_new_article_categories'] ?? null)))->output().'<br />',
 				);
 			} else {
 				$settingsdata['notifications']['notifications_'.$strCategory]['ntfy_'.$strNotificationType] = array(
@@ -713,6 +713,7 @@ class user extends gen_class {
 
 		//Avatar Providers
 		$arrAllowed = register('config')->get('avatar_allowed');
+		$arrAllowed = is_array($arrAllowed) ? $arrAllowed : array();
 		$arrAvatarProviders = register('user')->getAvatarProviders(true);
 		$arrAvatarDependencies = $arrAvatarOptions = array();
 		foreach ($arrAvatarProviders as $key => $val){

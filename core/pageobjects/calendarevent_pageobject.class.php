@@ -189,7 +189,7 @@ class calendarevent_pageobject extends pageobject {
 	public function role_ajax(){
 		$tmp_classID	= $this->pdh->get('member', 'classid', array($this->in->get('requestid')));
 		$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']));
-		$myrole			= ($mystatus['member_role'] > 0) ? $mystatus['member_role'] : $this->pdh->get('member', 'defaultrole', array($this->in->get('requestid')));
+		$myrole			= (($mystatus['member_role'] ?? 0) > 0) ? $mystatus['member_role'] : $this->pdh->get('member', 'defaultrole', array($this->in->get('requestid')));
 		$ddroles		= $this->pdh->get('roles', 'memberroles', array($tmp_classID));
 
 		// hide the role if null and such stuff

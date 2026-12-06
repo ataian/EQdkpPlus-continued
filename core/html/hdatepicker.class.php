@@ -40,6 +40,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hdatepicker extends html {
 
 	protected static $type = 'datepicker';
+	public $timepicker;
 
 	public $name				= '';
 	public $disabled			= false;

@@ -39,6 +39,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hhidden extends html {
 
 	protected static $type = 'hidden';
+	public $imgpath, $noimgfile, $deletelink;
 
 	public $name = '';
 

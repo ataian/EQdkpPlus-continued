@@ -501,6 +501,7 @@ if (!class_exists("pdh_r_user")){
 			$strAvatarType = $this->get_custom_fields($user_id, 'user_avatar_type');
 			if(!$strAvatarType || is_array($strAvatarType)) $strAvatarType = $this->config->get('avatar_default');
 			$arrAllowedTypes = $this->config->get('avatar_allowed');
+			$arrAllowedTypes = is_array($arrAllowedTypes) ? $arrAllowedTypes : array();
 
 			//Get the avatar by the user selected type
 			//If the type is allowed by admin

@@ -45,7 +45,8 @@ if( !class_exists( "datacache" ) ) {
 			//read expiry date tab
 			$result = @file_get_contents( $this->cache_folder.'expiry_dates.php' );
 			if( $result !== false ) {
-				$this->expiry_dates = unserialize_noclasses( $result );
+				$expiry_dates = unserialize_noclasses($result);
+				$this->expiry_dates = is_array($expiry_dates) ? $expiry_dates : array();
 			} else {
 				$this->save_expiry_dates();
 			}
