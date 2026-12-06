@@ -29,11 +29,15 @@ class calendareventexport_pageobject extends pageobject {
 	}
 
 	public function display(){
-		$menu_structure	= $this->generateMenuStructure();
-
 		if($this->in->get('eventid', 0)){
 			$eventid		= $this->in->get('eventid', 0);
-			$output			= $this->in->get('output');
+			if(!$this->pdh->get('calendar_events', 'data', array($eventid))
+				|| !$this->pdh->get('calendar_events', 'private_userperm', array($eventid))){
+				message_die($this->user->lang('calendar_page_private'));
+			}
+
+			$menu_structure = $this->generateMenuStructure();
+			$output = $this->in->get('output');
 
 			// raid groups
 			$this->raidgroup_dd		= $this->pdh->aget('raid_groups', 'name', false, array($this->pdh->get('raid_groups', 'id_list')));

@@ -536,38 +536,23 @@ class calendarevent_pageobject extends pageobject {
 
 	// generate an ical file for that raid
 	public function generate_ical(){
-		$eventdata	= $this->pdh->get('calendar_events', 'data', array($this->url_id));
-		require($this->root_path.'libraries/icalcreator/iCalcreator.php');
-		$v = new vcalendar;
-		$v->setConfig('unique_id', $this->config->get('server_name'));
-		$v->setProperty('x-wr-calname',	sprintf(registry::fetch('user')->lang('icalfeed_name'), registry::register('config')->get('guildtag')));
-		$v->setProperty('X-WR-CALDESC',	registry::fetch('user')->lang('icalfeed_description'));
-		// set the timezone - required by some clients
-		$timezone 	= registry::register('config')->get('timezone');
-		$v->setProperty( "X-WR-TIMEZONE", $timezone);
-		iCalUtilityFunctions::createTimezone( $v, $timezone, array( "X-LIC-LOCATION" => $timezone));
-
-		// Generate the vevents...
-		$e = new vevent;
-		$e->setProperty('dtstart',		array("timestamp" => $eventdata['timestamp_start'].'Z'));
-		$e->setProperty('dtend',		array("timestamp" => $eventdata['timestamp_end'].'Z'));
-		$e->setProperty('dtstamp',		array("timestamp" => $this->time->time));
-		$e->setProperty('summary',		$this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])));
-		$e->setProperty('description',	$eventdata['notes']);
-		$e->setProperty('class',		'PUBLIC');
-		$e->setProperty('categories',	'PERSONAL');
-		$v->setComponent($e);
-
-		// Save or Output the ICS File..
-		if($icsfile == true){
-			$v->setConfig('filename', $icsfile);
-			$v->saveCalendar();
-		}else{
-			header('Content-type: text/calendar; charset=utf-8;');
-			header('Content-Disposition: filename=raidevent-'.$eventdata['timestamp_start'].'.ics');
-			echo $v->createCalendar();
-			exit;
+		$eventdata = $this->url_id ? $this->pdh->get('calendar_events', 'data', array($this->url_id)) : array();
+		if(!$eventdata){
+			redirect($this->routing->build('calendar', false, false, true, true));
 		}
+		if(!$this->pdh->get('calendar_events', 'private_userperm', array($this->url_id))){
+			message_die($this->user->lang('calendar_page_private'));
+		}
+
+		$calendar = create_ical_calendar();
+		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'],
+			$this->pdh->get('calendar_events', 'name', array($this->url_id)), $eventdata['notes'])
+			->setDtstamp(gmdate('Ymd\THis\Z', $this->time->time));
+
+		header('Content-type: text/calendar; charset=utf-8;');
+		header('Content-Disposition: filename=raidevent-'.$eventdata['timestamp_start'].'.ics');
+		echo $calendar->createCalendar();
+		exit;
 	}
 
 	// the main page display

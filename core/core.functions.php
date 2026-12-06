@@ -609,6 +609,32 @@ function isValidURL($url){
 
 
 
+function create_ical_calendar(){
+	require_once(__DIR__.'/../libraries/icalcreator/autoload.php');
+
+	$config = registry::register('config');
+	$user = registry::fetch('user');
+	$timezone = $config->get('timezone');
+
+	$calendar = new \Kigkonsult\Icalcreator\Vcalendar(array('UNIQUE_ID' => $config->get('server_name')));
+	$calendar->setXprop('X-WR-CALNAME', sprintf($user->lang('icalfeed_name'), $config->get('guildtag')));
+	$calendar->setXprop('X-WR-CALDESC', $user->lang('icalfeed_description'));
+	$calendar->setXprop('X-WR-TIMEZONE', $timezone);
+	$calendar->vtimezonePopulate($timezone, array('X-LIC-LOCATION' => $timezone));
+
+	return $calendar;
+}
+
+function add_ical_event($calendar, $start, $end, $summary, $description){
+	return $calendar->newVevent()
+		->setDtstart(gmdate('Ymd\THis\Z', $start))
+		->setDtend(gmdate('Ymd\THis\Z', $end))
+		->setSummary($summary)
+		->setDescription($description)
+		->setClass('PUBLIC')
+		->setCategories('PERSONAL');
+}
+
 // returns brightness value from 0 to 255
 function get_brightness($hex) {
 	$hex			= str_replace('#', '', $hex);

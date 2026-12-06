@@ -224,40 +224,48 @@ class calendar_pageobject extends pageobject {
 
 			// the event is a feed URL
 			if(isValidURL($feedurl)){
-				require_once($this->root_path.'libraries/icalcreator/iCalcreator.php');
-				$vcalendar = new vcalendar(array( 'url' => $feedurl ));
-				if( TRUE === $vcalendar->parse()){
-					$vcalendar->sort();
-					while($comp = $vcalendar->getComponent('vevent')){
-						$startdate		= $comp->getProperty('dtstart', 1);
-						$enddate		= $comp->getProperty('dtend', 1);
+				// Respect the instance's stream policy and the schemes accepted by the previous loader.
+				$feedurl = preg_replace('#^webcal://#i', 'http://', $feedurl);
+				if(!ini_get('allow_url_fopen') || !preg_match('#^https?://#i', $feedurl)){
+					return $event_json;
+				}
 
-						// set the date for the events
-						$allday			= (isset($enddate['hour']) && isset($startdate['hour'])) ? false : true;
-						if($allday){
-							$startdate_out	= sprintf("%04d", $startdate['year']).'-'.sprintf("%02d", $startdate['month']).'-'.sprintf("%02d", $startdate['day']).' 00:00';
-							$enddate_out	= sprintf("%04d", $enddate['year']).'-'.sprintf("%02d", $enddate['month']).'-'.sprintf("%02d", $enddate['day']-1).' 00:00';
-						}else{
-							$startdate_out	= sprintf("%04d", $startdate['year']).'-'.sprintf("%02d", $startdate['month']).'-'.sprintf("%02d", $startdate['day']).' '.((isset($startdate['hour'])) ? sprintf("%02d", $startdate['hour']).':'.sprintf("%02d", $startdate['min']) : '00:00');
-							$enddate_out	= sprintf("%04d", $enddate['year']).'-'.$enddate['month'].'-'.$enddate['day'].' '.((isset($enddate['hour'])) ? $enddate['hour'].':'.$enddate['min'] : '00:00');
-						}
+				$content = @file_get_contents($feedurl);
+				if($content === false || $content === '') return $event_json;
 
-						// build the event colours
-						$eventcolor		= $this->pdh->get('calendars', 'color', $calender_id);
-						$eventcolor_txt	= (get_brightness($eventcolor) > 130) ? 'black' : 'white';
+				require_once($this->root_path.'libraries/icalcreator/autoload.php');
+				$vcalendar = new \Kigkonsult\Icalcreator\Vcalendar();
+				try {
+					$vcalendar->parse($content)->sort();
+				} catch (Exception) {
+					return $event_json;
+				}
 
-						$event_json[] = array(
-							'eventid'		=> 0,
-							'title'			=> $comp->getProperty( 'summary', 1),
-							'start'			=> $startdate_out,
-							'end'			=> $enddate_out,
-							'allDay'		=> $allday,
-							'note'			=> str_replace('\n', "<br />", ($comp->getProperty('description', 1))),
-							'color'			=> $eventcolor.' !important',
-							'textColor'		=> $eventcolor_txt.' !important',
-							'className'		=> 'calendarevent_'.$calender_id,
-						);
-					}
+				$eventcolor = $this->pdh->get('calendars', 'color', $calender_id);
+				$eventcolor_txt = (get_brightness($eventcolor) > 130) ? 'black' : 'white';
+
+				while($event = $vcalendar->getComponent('Vevent')){
+					$dtstart = $event->getDtstart(true);
+					if(!$dtstart) continue;
+
+					$start = $dtstart['value'];
+					$allday = ($dtstart['params']['VALUE'] ?? '') === 'DATE';
+					$end = $event->getDtend() ?: $event->getDuration(false, true);
+					if(!$end && $allday) $end = (clone $start)->modify('+1 day');
+					$format = $allday ? 'Y-m-d' : 'Y-m-d H:i';
+
+					$event_json[] = array(
+						'eventid'		=> 0,
+						'type'			=> 'feed',
+						'title'			=> (string)$event->getSummary(),
+						'start'			=> $start->format($format),
+						'end'			=> $end ? $end->format($format) : null,
+						'allDay'		=> $allday,
+						'note'			=> nl2br(htmlspecialchars((string)$event->getDescription(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
+						'color'			=> $eventcolor.' !important',
+						'textColor'		=> $eventcolor_txt.' !important',
+						'className'		=> 'calendarevent_'.$calender_id,
+					);
 				}
 			}else{
 				// it is not a feed, do the math!

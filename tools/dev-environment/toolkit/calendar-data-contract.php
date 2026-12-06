@@ -1,0 +1,208 @@
+<?php
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
+final class FixtureCalendarStream {
+    public $context;
+    private $stream;
+
+    public function stream_open($path, $mode, $options, &$openedPath): bool {
+        if ($path !== 'http://fixture.invalid/synthetic.ics') {
+            return false;
+        }
+        $this->stream = fopen('php://temp', 'w+b');
+        fwrite($this->stream, implode("\r\n", [
+            'BEGIN:VCALENDAR',
+            'VERSION:2.0',
+            'PRODID:-//Synthetic Calendar//EN',
+            'BEGIN:VEVENT',
+            'UID:timed-synthetic',
+            'DTSTAMP:20261001T120000Z',
+            'DTSTART;TZID=Europe/Berlin:20261003T123000',
+            'DTEND;TZID=Europe/Berlin:20261003T141500',
+            'SUMMARY:Málaga & a folded',
+            '  summary',
+            'DESCRIPTION:One\\nTwo & three',
+            'END:VEVENT',
+            'BEGIN:VEVENT',
+            'UID:all-day-synthetic',
+            'DTSTAMP:20261001T120000Z',
+            'DTSTART;VALUE=DATE:20261030',
+            'DTEND;VALUE=DATE:20261101',
+            'SUMMARY:All-day synthetic',
+            'END:VEVENT',
+            'END:VCALENDAR',
+            '',
+        ]));
+        rewind($this->stream);
+        return true;
+    }
+
+    public function stream_read($length): string { return fread($this->stream, $length); }
+    public function stream_eof(): bool { return feof($this->stream); }
+    public function stream_stat(): array { return fstat($this->stream); }
+}
+
+final class FixtureCalendarQuery {
+    private array $rows = [42 => 5, 43 => 5, 44 => 6, 45 => 7];
+
+    public function prepare($sql): self { return $this; }
+    public function in($ids): self {
+        $this->rows = array_filter($this->rows, static fn($calendar) => in_array($calendar, $ids));
+        return $this;
+    }
+    public function addCondition($sql, ...$args): void {}
+    public function execute(): self { return $this; }
+    public function fetchAssoc(): array|false {
+        $id = key($this->rows);
+        next($this->rows);
+        return $id === null ? false : ['id' => $id];
+    }
+}
+
+abstract class pdh_r_generic {
+    public $db, $time, $user, $pdh;
+}
+
+class FixtureCalendar {
+    public const START = 1791023400;
+    public const END = 1791029700;
+    public const TITLE = 'Guild’s A & B';
+    public const NOTE = 'Synthetic note';
+    public int $time = self::START;
+    public string $header_format = '';
+    public array $data = ['user_id' => -1];
+    private static string $message;
+
+    public function assign_vars($values): void { self::$message = $values['MSG_TEXT']; }
+    public function set_vars($values): void {}
+    public function generate_page(): never { exit(self::$message); }
+
+    private function eventReader(): pdh_r_calendar_events {
+        require_once '/workspace/core/data_handler/includes/modules/read/calendar_events/pdh_r_calendar_events.class.php';
+        $reader = new pdh_r_calendar_events();
+        $reader->db = new FixtureCalendarQuery();
+        $reader->time = $reader->user = $reader->pdh = $this;
+        $reader->events = [
+            42 => ['calendar_id' => 5, 'private' => 1, 'creator' => 31],
+            43 => ['calendar_id' => 5, 'private' => 1, 'creator' => 67],
+            44 => ['calendar_id' => 6, 'private' => 0],
+            45 => ['calendar_id' => 7, 'private' => 0],
+        ];
+        return $reader;
+    }
+
+    public function get($key, $field = '', $args = []) {
+        return match ($key) {
+            'out' => 'icalfeed',
+            'module' => 'calendar',
+            'key' => match ($GLOBALS['mode']) {
+                'exchange-denied' => '',
+                'exchange-uninvited' => 'synthetic-uninvited',
+                default => 'synthetic-member',
+            },
+            'type' => $GLOBALS['mode'] === 'exchange-appointments' ? 'appointments' : 'raids',
+            'calendars' => match ($field) {
+                'feed' => 'http://fixture.invalid/synthetic.ics',
+                'color' => '#ffffff',
+                'type' => $args[0] === 7 ? '2' : '1',
+                default => $GLOBALS['mode'] === 'exchange-appointments' ? '5,7' : '5',
+            },
+            'eventid' => 42,
+            'event' => self::TITLE,
+            'calendar_events' => match ($field) {
+                'id_list' => $this->eventReader()->get_id_list(...$args),
+                'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END,
+                    'notes' => self::NOTE, 'extension' => ['raid_eventid' => 12]],
+                'private_userperm' => $this->eventReader()->get_private_userperm($args[0],
+                    str_ends_with($GLOBALS['mode'], '-denied') ? 77 : 31),
+                'time_start' => self::START,
+                'time_end' => self::END,
+                'name' => match ($args[0]) {
+                    42 => self::TITLE, 43 => 'Other private event', 44 => 'Other calendar event',
+                    45 => 'Synthetic appointment',
+                },
+                'notes' => $args[0] === 43 ? 'Other private note' : self::NOTE,
+                default => throw new LogicException('Unexpected fixture event field'),
+            },
+            'server_name' => 'fixture.invalid',
+            'timezone' => 'Europe/Berlin',
+            'guildtag' => 'Synthetic',
+            'calendar_raids_attendees' => $field === 'html_status' ? '' : [],
+            default => '',
+        };
+    }
+
+    public function check_auth($permission, $die, $viewer): bool {
+        return $this->check_pageobject(substr($permission, 3), $die, $viewer);
+    }
+    public function check_pageobject($page, $die, $viewer): bool {
+        return $page === 'calendarevent' && in_array($viewer, [31, 77], true);
+    }
+    public function getUserIDfromExchangeKey($key): int {
+        return match ($key) {
+            'synthetic-member' => 31,
+            'synthetic-uninvited' => 77,
+            default => -1,
+        };
+    }
+    public function newtime($date, $hour, $flag): int { return $date; }
+    public function fromformat($value, $format): int { return 0; }
+    public function createRepeatableEvents($time, $days): int { return self::START - 86400; }
+    public function lang($key): string {
+        return match ($key) {
+            'icalfeed_name' => 'Calendar at %s',
+            'icalfeed_description' => 'Synthetic calendar',
+            'calendar_page_private' => 'Private event',
+            'message_title' => 'Message',
+        };
+    }
+}
+
+final class registry {
+    public static function register($name): FixtureCalendar { return new FixtureCalendar(); }
+    public static function fetch($name): FixtureCalendar { return self::register($name); }
+}
+
+class pageobject {
+    public $root_path = '/workspace/';
+    public $url_id = 42;
+    public $in, $time, $pdh, $config, $user;
+
+    public function __construct() {
+        $this->in = $this->time = $this->pdh = $this->config = $this->user = new FixtureCalendar();
+    }
+}
+
+$mode = $argv[1];
+date_default_timezone_set('UTC');
+if (str_starts_with($mode, 'exchange')) {
+    // exchange.php loads the operator fixture's common.php from its working directory.
+    require '/workspace/exchange.php';
+    exit;
+}
+
+define('EQDKP_INC', true);
+require '/workspace/core/core.functions.php';
+if ($mode === 'incoming') {
+    stream_wrapper_unregister('http');
+    stream_wrapper_register('http', FixtureCalendarStream::class);
+    require '/workspace/core/pageobjects/calendar_pageobject.class.php';
+    $page = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
+    (new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
+    $events = $page->get_json_helper(5);
+    echo json_encode(['version' => ICALCREATOR_VERSION, 'events' => $events], JSON_THROW_ON_ERROR);
+    exit;
+}
+
+$pageClass = $mode === 'attendance-denied' ? 'calendareventexport_pageobject' : 'calendarevent_pageobject';
+require '/workspace/core/pageobjects/'.$pageClass.'.class.php';
+$page = (new ReflectionClass($pageClass))->newInstanceWithoutConstructor();
+(new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
+if ($mode === 'attendance-denied') {
+    $page->display();
+} else {
+    $page->generate_ical();
+}

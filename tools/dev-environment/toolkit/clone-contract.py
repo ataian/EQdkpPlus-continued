@@ -112,3 +112,54 @@ with TemporaryDirectory() as directory:
     )
 runpy.run_path(str(assets / "toolkit/retained-release-contract.py"))
 runpy.run_path(str(assets / "toolkit/clone-lifecycle-contract.py"))
+
+with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
+    fixture = Path(directory)
+    (fixture / "libraries").symlink_to("/workspace/libraries")
+    (fixture / "common.php").write_text("<?php require '/workspace/core/core.functions.php';\n")
+
+    def calendar(mode):
+        result = subprocess.run(
+            ["php", "-d", "display_errors=stderr", assets / "toolkit/calendar-data-contract.php", mode],
+            cwd=fixture, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, (mode, result.stderr)
+        return result
+
+    incoming = calendar("incoming")
+    received = json.loads(incoming.stdout)
+    assert [
+        (event["title"], event["start"], event["end"], event["allDay"])
+        for event in received["events"]
+    ] == [
+        ("Málaga & a folded summary", "2026-10-03 12:30", "2026-10-03 14:15", False),
+        ("All-day synthetic", "2026-10-30", "2026-11-01", True),
+    ], f"Incoming calendar dates or text differ: {received}"
+    assert received["version"] == "iCalcreator 2.40.10"
+    assert not incoming.stderr, incoming.stderr
+
+    for mode in ("single", "exchange"):
+        result = calendar(mode)
+        lines = result.stdout.splitlines()
+        assert lines[0] == "BEGIN:VCALENDAR" and lines[-1] == "END:VCALENDAR"
+        assert lines.count("BEGIN:VEVENT") == 1
+        assert "X-WR-TIMEZONE:Europe/Berlin" in lines and "TZID:Europe/Berlin" in lines
+        assert "DTSTART:20261003T103000Z" in lines and "DTEND:20261003T121500Z" in lines
+        assert "SUMMARY:Guild’s A & B" in lines
+        assert any(line.startswith("DESCRIPTION:Synthetic note") for line in lines)
+        assert any(line.startswith("UID:") and len(line) > 4 for line in lines)
+        assert not result.stderr, result.stderr
+
+    for mode, expected in (("exchange-denied", "Permission denied"),
+                           ("single-denied", "Private event"), ("attendance-denied", "Private event")):
+        denied = calendar(mode)
+        assert denied.stdout == expected and not denied.stderr, (mode, denied.stdout, denied.stderr)
+
+    appointments = calendar("exchange-appointments")
+    assert [line for line in appointments.stdout.splitlines() if line.startswith("SUMMARY:")] == [
+        "SUMMARY:Synthetic appointment"
+    ] and not appointments.stderr
+    uninvited = calendar("exchange-uninvited")
+    assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
+    assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
+    print("Portal calendar entrypoints verified with an inert feed and synthetic roles")

@@ -84,142 +84,107 @@ if(registry::register('input')->get('out') != ''){
 
 		// generate an ical feed
 		case 'icalfeed':
-			// the permissions for the single modules
-			$permissions	= array(
-				'calendar'	=> 'po_calendarevent'
-			);
-			$modulename		= registry::register('input')->get('module', '');
-
-			// check for permission
-			$userid = registry::fetch('user')->getUserIDfromExchangeKey(registry::register('input')->get('key', ''));
-			if (isset($permissions[$modulename]) && registry::fetch('user')->check_auth($permissions[$modulename], false, $userid)){
-				require($eqdkp_root_path.'libraries/icalcreator/iCalcreator.php');
-				$v = new vcalendar;
-				$v->setConfig('unique_id',		registry::register('config')->get('server_name'));
-				$v->setProperty('x-wr-calname',	sprintf(registry::fetch('user')->lang('icalfeed_name'), registry::register('config')->get('guildtag')));
-				$v->setProperty('X-WR-CALDESC',	registry::fetch('user')->lang('icalfeed_description'));
-				// set the timezone - required by some clients
-				$timezone 	= registry::register('config')->get('timezone');
-				$v->setProperty( "X-WR-TIMEZONE", $timezone);
-				iCalUtilityFunctions::createTimezone( $v, $timezone, array( "X-LIC-LOCATION" => $timezone));
-
-				switch($modulename){
-					case 'calendar':
-						$eventtypes		= registry::register('input')->get('type', 'raids');
-						switch($eventtypes){
-							case 'raids':
-								$eventsfilter = true;
-							break;
-							case 'all':
-								$eventsfilter = false;
-							break;
-							case 'appointments':
-								$eventsfilter = 'appointments';
-							break;
-						}
-						$calendars = registry::register('input')->get('calendars', '');
-						$calendarIds = $calendars ? explode(',', $calendars) : false;
-						$caleventids	= registry::register('plus_datahandler')->get('calendar_events', 'id_list', array($eventsfilter, registry::register('time')->createRepeatableEvents(registry::register('time')->time, -30), PHP_INT_MAX, $calendarIds));
-
-						if(is_array($caleventids) && count($caleventids) > 0){
-							foreach($caleventids as $calid){
-
-								// the attendee stuff
-								$raidcal_status = registry::register('config')->get('calendar_raid_status');
-								$raidstatus = array();
-								if(is_array($raidcal_status)){
-									foreach($raidcal_status as $raidcalstat_id){
-										if($raidcalstat_id != 4){
-											$raidstatus[$raidcalstat_id]	= registry::fetch('user')->lang(array('raidevent_raid_status', $raidcalstat_id));
-										}
-									}
-								}
-
-								// Build the Attendee Array
-								$attendees = array();
-								$attendees_raw = registry::register('plus_datahandler')->get('calendar_raids_attendees', 'attendees', array($calid));
-								if(is_array($attendees_raw)){
-									foreach($attendees_raw as $attendeeid=>$attendeerow){
-										$attendees[$attendeerow['signup_status']][$attendeeid] = registry::register('plus_datahandler')->get('member', 'name', array($attendeeid));
-									}
-								}
-
-								// Build the guest array
-								if(registry::register('config')->get('calendar_raid_guests') > 0){
-									$guestarray = registry::register('plus_datahandler')->get('calendar_raids_guests', 'members', array($calid));
-									if(is_array($guestarray)){
-										foreach($guestarray as $guest_row){
-											$attendees[(int)$guest_row['status']][] = $guest_row['name'];
-										}
-									}
-								}
-
-								// get the status counts
-								$counts = array();
-								if(is_array($raidstatus)){
-									foreach($raidstatus as $statusid=>$statusname){
-										$counts[$statusid]  = ((isset($attendees[$statusid])) ? count($attendees[$statusid]) : 0);
-									}
-								}
-
-								// Build the user attendance
-								$description_usercontent	= false;
-								if(isset($userid) && $userid > 0){
-									$attendancestatus	= registry::register('plus_datahandler')->get('calendar_raids_attendees', 'html_status', array($calid, $userid, false));
-									if($attendancestatus != ''){
-										$description_usercontent	= registry::fetch('user')->lang('calendar_export_statustext').' '.registry::fetch('user')->lang(array('raidevent_raid_status', $attendancestatus));
-									}
-								}
-
-								// build the description data
-								$description_data = registry::register('plus_datahandler')->get('calendar_events', 'notes', array($calid));
-								if($description_usercontent) { $description_data	.= '\n'.$description_usercontent; }
-								$description_data	.= (!empty($description_data)) ? '\n\n' : '';
-								if(is_array($counts) && count($counts) > 0){
-									foreach($counts as $countid=>$countdata){
-										$description_data .= $raidstatus[$countid].' ('.$countdata.'): '.((isset($attendees[$countid]) && count($attendees[$countid]) > 0) ? implode(', ',$attendees[$countid]) : '--').'\n';
-									}
-								}
-
-								// generate the ical output
-								$e = new vevent;
-								$e->setProperty('dtstart',		array("timestamp" => registry::register('plus_datahandler')->get('calendar_events', 'time_start', array($calid)).'Z'));
-								$e->setProperty('dtend',		array("timestamp" => registry::register('plus_datahandler')->get('calendar_events', 'time_end', array($calid)).'Z'));
-								$e->setProperty('summary',		registry::register('plus_datahandler')->get('calendar_events', 'name', array($calid)));
-								$e->setProperty('description',	rtrim($description_data));
-								$e->setProperty('class',		'PUBLIC');
-								$e->setProperty('categories',	'PERSONAL');
-								$v->setComponent($e);
-
-								// generate the alarm
-								if($description_usercontent){
-									$a = new valarm;
-									$a->setProperty('action', 'DISPLAY');					// set what to do
-									$a->setProperty('description', registry::register('plus_datahandler')->get('calendar_events', 'name', array($calid)));		// describe alarm
-									$a->setProperty('trigger', array( 'hour' => 1 ));		// set trigger one hour before
-									$e->setComponent($a);									// add alarm component to event component as subcomponent
-									$v->setComponent($e); 									// add event component to calendar
-								}
-							}
-						}
-					break;
-				}
-
-				// Save or Output the ICS File..(for future usage, not used atm)
-				if($icsfile == true){
-					$v->setConfig('filename', $icsfile);
-					$v->saveCalendar();
-				}else{
-					header('Content-type: text/calendar; charset=utf-8;');
-					header('Content-Disposition: attachment; filename=raidevents.ics');
-					header('Cache-Control: max-age=10');
-					echo $v->createCalendar();
-					die();
-				}
-			}else{
+			$user = registry::fetch('user');
+			$userid = $user->getUserIDfromExchangeKey(registry::register('input')->get('key', ''));
+			if(registry::register('input')->get('module', '') !== 'calendar'
+				|| !$user->check_pageobject('calendarevent', false, $userid)){
 				die('Permission denied');
 			}
-		break;
+
+			$v = create_ical_calendar();
+			$eventsfilter = match (registry::register('input')->get('type', 'raids')) {
+				'all' => false,
+				'appointments' => 'appointments',
+				default => true,
+			};
+			$calendars = registry::register('input')->get('calendars', '');
+			$calendarIds = $calendars ? explode(',', $calendars) : false;
+			$caleventids = registry::register('plus_datahandler')->get('calendar_events', 'id_list', array(
+				$eventsfilter, registry::register('time')->createRepeatableEvents(registry::register('time')->time, -30),
+				PHP_INT_MAX, $calendarIds, false, $userid,
+			));
+
+			if(is_array($caleventids) && count($caleventids) > 0){
+				foreach($caleventids as $calid){
+
+					// the attendee stuff
+					$raidcal_status = registry::register('config')->get('calendar_raid_status');
+					$raidstatus = array();
+					if(is_array($raidcal_status)){
+						foreach($raidcal_status as $raidcalstat_id){
+							if($raidcalstat_id != 4){
+								$raidstatus[$raidcalstat_id]	= registry::fetch('user')->lang(array('raidevent_raid_status', $raidcalstat_id));
+							}
+						}
+					}
+
+					// Build the Attendee Array
+					$attendees = array();
+					$attendees_raw = registry::register('plus_datahandler')->get('calendar_raids_attendees', 'attendees', array($calid));
+					if(is_array($attendees_raw)){
+						foreach($attendees_raw as $attendeeid=>$attendeerow){
+							$attendees[$attendeerow['signup_status']][$attendeeid] = registry::register('plus_datahandler')->get('member', 'name', array($attendeeid));
+						}
+					}
+
+					// Build the guest array
+					if(registry::register('config')->get('calendar_raid_guests') > 0){
+						$guestarray = registry::register('plus_datahandler')->get('calendar_raids_guests', 'members', array($calid));
+						if(is_array($guestarray)){
+							foreach($guestarray as $guest_row){
+								$attendees[(int)$guest_row['status']][] = $guest_row['name'];
+							}
+						}
+					}
+
+					// get the status counts
+					$counts = array();
+					if(is_array($raidstatus)){
+						foreach($raidstatus as $statusid=>$statusname){
+							$counts[$statusid]  = ((isset($attendees[$statusid])) ? count($attendees[$statusid]) : 0);
+						}
+					}
+
+					// Build the user attendance
+					$description_usercontent	= false;
+					if(isset($userid) && $userid > 0){
+						$attendancestatus	= registry::register('plus_datahandler')->get('calendar_raids_attendees', 'html_status', array($calid, $userid, false));
+						if($attendancestatus != ''){
+							$description_usercontent	= registry::fetch('user')->lang('calendar_export_statustext').' '.registry::fetch('user')->lang(array('raidevent_raid_status', $attendancestatus));
+						}
+					}
+
+					// build the description data
+					$description_data = registry::register('plus_datahandler')->get('calendar_events', 'notes', array($calid));
+					if($description_usercontent) { $description_data	.= '\n'.$description_usercontent; }
+					$description_data	.= (!empty($description_data)) ? '\n\n' : '';
+					if(is_array($counts) && count($counts) > 0){
+						foreach($counts as $countid=>$countdata){
+							$description_data .= $raidstatus[$countid].' ('.$countdata.'): '.((isset($attendees[$countid]) && count($attendees[$countid]) > 0) ? implode(', ',$attendees[$countid]) : '--').'\n';
+						}
+					}
+
+					$e = add_ical_event($v,
+						registry::register('plus_datahandler')->get('calendar_events', 'time_start', array($calid)),
+						registry::register('plus_datahandler')->get('calendar_events', 'time_end', array($calid)),
+						registry::register('plus_datahandler')->get('calendar_events', 'name', array($calid)),
+						rtrim($description_data)
+					);
+
+					if($description_usercontent){
+						$e->newValarm()
+							->setAction('DISPLAY')
+							->setDescription($e->getSummary())
+							->setTrigger('-PT1H');
+					}
+				}
+			}
+
+			header('Content-type: text/calendar; charset=utf-8;');
+			header('Content-Disposition: attachment; filename=raidevents.ics');
+			header('Cache-Control: max-age=10');
+			echo $v->createCalendar();
+			exit;
 
 		case 'chartooltip':
 			header('content-type: text/html; charset=UTF-8');
