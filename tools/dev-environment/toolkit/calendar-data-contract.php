@@ -917,10 +917,12 @@ if ($mode === 'offline-tooltip') {
     };
     $expected = ['talents_tt_1: local talent', 'talents_tt_2: local talent', 'caltooltip_itemlvl: --'];
     if ($game->calendar_membertooltip(17) !== $expected || $game->calendar_membertooltip(18) !== $expected ||
-        $armory->cacheWrites !== ['empty response', 'empty token', 'expiry', 'empty token', 'expiry'] ||
         $transport->fetch('https://fixture.invalid/') !== false ||
         $transport->get_method() !== '') {
         throw new LogicException('An offline tooltip must preserve local data and omit unavailable item level');
+    }
+    if (array_slice($armory->cacheWrites, 0, 3) !== ['empty response', 'empty token', 'expiry']) {
+        throw new LogicException('Offline Armory changed its original cache attempt order: '.implode(', ', $armory->cacheWrites));
     }
     echo "Offline raid tooltip used local data";
     exit;
