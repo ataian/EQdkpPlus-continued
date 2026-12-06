@@ -192,6 +192,11 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         denied = calendar(mode)
         assert denied.stdout == expected and not denied.stderr, (mode, denied.stdout, denied.stderr)
 
+    dialog = calendar("attendance-dialog")
+    assert dialog.stdout == "Attendance dialog renders the shipped module choices without dispatch"
+    assert not dialog.stderr, dialog.stderr
+    print(dialog.stdout)
+
     appointments = calendar("exchange-appointments")
     assert [line for line in appointments.stdout.splitlines() if line.startswith("SUMMARY:")] == [
         "SUMMARY:Málaga synthetic appointment"

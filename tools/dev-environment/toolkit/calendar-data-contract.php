@@ -406,11 +406,45 @@ if ($mode === 'incoming' || $mode === 'native') {
     exit;
 }
 
-$pageClass = $mode === 'attendance-denied' ? 'calendareventexport_pageobject' : 'calendarevent_pageobject';
+$pageClass = str_starts_with($mode, 'attendance-') ? 'calendareventexport_pageobject' : 'calendarevent_pageobject';
 require '/workspace/core/pageobjects/'.$pageClass.'.class.php';
 $page = (new ReflectionClass($pageClass))->newInstanceWithoutConstructor();
 (new ReflectionMethod(pageobject::class, '__construct'))->invoke($page);
-if ($mode === 'attendance-denied') {
+if ($mode === 'attendance-dialog') {
+    require '/workspace/core/html/hdropdown.class.php';
+    $fixture = new class extends FixtureCalendar {
+        public array $vars = [];
+
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'output' => '',
+                'raid_groups' => [1],
+                default => parent::get($key, $field, $args),
+            };
+        }
+        public function lang($key): string { return $key; }
+        public function get_game(): string { return 'dummy'; }
+        public function aget($module, $field, $default, $args): array { return [1 => 'Synthetic group']; }
+        public function assign_var($key, $value): void { $this->vars[$key] = $value; }
+        public function assign_vars($values): void { $this->vars += $values; }
+        public function set_vars($values): void { $this->assign_vars($values); }
+        public function add_js($script, $where): void {}
+    };
+    $page->core = $page->game = $page->in = $page->pdh = $page->tpl = $page->user = $fixture;
+    $page->display();
+    $vars = $fixture->vars;
+    if ($vars['template_file'] !== 'calendar/raidevent_export.html' ||
+        $vars['EXPORT_OUTPUT'] !== 'raidevent_raid_export_indx' ||
+        !str_contains($vars['DROPDOWN'], 'id="exportdropdown"')) {
+        throw new LogicException('Attendance dialog must render its module selector before an export is chosen');
+    }
+    foreach (['CSVexport' => 'CSV', 'CSVpointexport' => 'CSV & DKP', 'NSVexport' => 'NSV'] as $module => $label) {
+        if (!preg_match('/<option value="'.preg_quote($module, '/').'"[^>]*>'.preg_quote($label, '/').'<\/option>/', $vars['DROPDOWN'])) {
+            throw new LogicException('Attendance dialog lost a registered module: '.$module);
+        }
+    }
+    echo 'Attendance dialog renders the shipped module choices without dispatch';
+} elseif ($mode === 'attendance-denied') {
     $page->display();
 } else {
     $page->generate_ical();
