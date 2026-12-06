@@ -259,6 +259,21 @@ if (!class_exists("comments")){
 		// Generate the Content
 		// ---------------------------------------------------------
 		public function Content($attachid, $page, $blnShowReplies=false){
+			if($page === 'articles'){
+				$article = $this->pdh->get('articles', 'data', array($attachid));
+				if(!$article || !$this->pdh->get('article_categories', 'published', array($article['category']))){
+					return '';
+				}
+				$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
+				$permissions = $this->pdh->get('article_categories', 'user_permissions',
+					array($article['category'], $viewer > 0 ? $viewer : $this->user->id));
+				$published = $article['published']
+					&& ($article['show_from'] == '' || $article['show_from'] <= $this->time->time)
+					&& ($article['show_to'] == '' || $article['show_to'] >= $this->time->time);
+				if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
+					return '';
+				}
+			}
 			$i				= 0;
 			$comments		= $this->pdh->get('comment', 'filtered_list', array($page, $attachid));
 			$myrootpath		= $this->server_path;

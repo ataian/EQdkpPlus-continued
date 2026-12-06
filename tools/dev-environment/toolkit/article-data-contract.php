@@ -182,6 +182,30 @@ if ((string)$rss->channel->item->description !== $description ||
 restore_error_handler();
 echo "Legacy shared text representations and synthetic article title passed\n";
 
+require '/workspace/core/data_handler/includes/modules/read/user/pdh_r_user.class.php';
+$identityReader = new pdh_r_user();
+$identityReader->users = [2 => [
+    'username_clean' => 'málaga editor',
+    'user_email_clean' => 'editor@fixture.invalid',
+]];
+// This synthetic fixture starts at the same boundary as the decrypted user cache.
+(new ReflectionProperty(pdh_r_user::class, 'blnDecryptedAll'))->setValue($identityReader, true);
+foreach ([
+    ['username', 'Málaga Reviewer', 'true'],
+    ['username', 'MÁLAGA EDITOR', 'false'],
+    ['user_email', 'reviewer+changed@fixture.invalid', 'true'],
+    ['user_email', 'EDITOR@fixture.invalid', 'false'],
+] as [$field, $typed, $expected]) {
+    $input->inject($field, $typed);
+    $lookup = $field === 'username' ? 'get_check_username' : 'get_check_email';
+    $previous = $identityReader->$lookup(filter_var($typed, $legacy));
+    $current = $identityReader->$lookup($input->get($field));
+    if ($previous !== $expected || $current !== $expected) {
+        throw new LogicException('Settings identity availability diverged for '.$field);
+    }
+}
+echo "Settings changed username and email availability matched before/after filtering: available true, duplicate false\n";
+
 require '/workspace/core/comments.class.php';
 class registry {
     public static function fetch($name, $params = []) {
