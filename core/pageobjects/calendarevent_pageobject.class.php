@@ -661,6 +661,7 @@ class calendarevent_pageobject extends pageobject {
 
 		// check if there are members with deleted/unavailable roles
 		$this->charswithdeletedroles = array();
+		$guestswithdeletedroles = array();
 		if(isset($eventdata['extension']['raidmode']) && $eventdata['extension']['raidmode'] == 'role'){
 			$available_roles	= array_keys($this->raidcategories);
 			$charswithwrongrole	= $this->pdh->get('calendar_raids_attendees', 'chars_with_wrong_role', array($this->url_id, $available_roles));
@@ -672,7 +673,7 @@ class calendarevent_pageobject extends pageobject {
 			$guestswithwrongrole	= $this->pdh->get('calendar_raids_guests', 'chars_with_wrong_role', array($this->url_id, $available_roles));
 			if(is_array($guestswithwrongrole) && count($guestswithwrongrole) > 0){
 				$this->raidcategories[-9]		= 'DeletedRole';
-				$this->guestswithdeletedroles	= array_keys($guestswithwrongrole);
+				$guestswithdeletedroles	= array_keys($guestswithwrongrole);
 			}
 		}
 
@@ -826,7 +827,7 @@ class calendarevent_pageobject extends pageobject {
 					'MAX'			=> ($eventdata['extension']['raidmode'] == 'none' && $eventdata['extension']['distribution'][$classid] == 0) ? '' : '/'.(($classid == '-9') ? '&infin;' : ((isset($eventdata['extension']['distribution'][$classid])) ? $eventdata['extension']['distribution'][$classid] : 0)),
 					'MAXCOUNT'		=> (isset($eventdata['extension']['distribution'][$classid])) ? $eventdata['extension']['distribution'][$classid] : 0,
 					'COUNT'			=> $classcount,
-					'SHOW'			=> ($classid > 0 || ($classid == -9 && isset($this->attendees[$statuskey][$classid]) && count($this->attendees[$statuskey][$classid]) > 0) || ($classid == 0 && $eventdata['extension']['distribution'][$classid] > 0) || count($this->guestswithdeletedroles)) ? true : false,
+					'SHOW'			=> ($classid > 0 || ($classid == -9 && isset($this->attendees[$statuskey][$classid]) && count($this->attendees[$statuskey][$classid]) > 0) || ($classid == 0 && $eventdata['extension']['distribution'][$classid] > 0) || count($guestswithdeletedroles)) ? true : false,
 				));
 
 				// The characters
@@ -933,10 +934,10 @@ class calendarevent_pageobject extends pageobject {
 					}
 				}
 
-				if($classid == -9 && count($this->guestswithdeletedroles)){
-					foreach($this->guests[$statuskey] as $a_classid => $a_guests){
+				if($classid == -9 && count($guestswithdeletedroles)){
+					foreach($this->guests[$statuskey] ?? array() as $a_classid => $a_guests){
 						foreach($a_guests as $guestid=>$guestsdata){
-							if(in_array($guestid,$this->guestswithdeletedroles)){
+							if(in_array($guestid,$guestswithdeletedroles)){
 								$this->guests[$statuskey][-9][$guestid] =$guestsdata;
 							}
 						}
