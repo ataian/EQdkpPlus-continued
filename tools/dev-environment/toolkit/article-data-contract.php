@@ -232,6 +232,7 @@ $comments->user = $viewer;
 $comments->pdh = new class($viewer) {
     public bool $published = true;
     public bool $eventVisible = true;
+    public bool $mixedAttachment = false;
     public int $discussionReads = 0, $authorReads = 0;
     public array $writes = [];
     public $wallReader;
@@ -241,7 +242,11 @@ $comments->pdh = new class($viewer) {
             ['articles', 'data'] => in_array((string)$arguments[0], ['1', '2', '3'], true)
                 ? ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => '', 'comments' => (int)$arguments[0] !== 3]
                 : false,
-            ['articles', 'page_objects'] => match ((int)$arguments[0]) { 2 => ['calendarevent'], 3 => ['character'], default => [] },
+            ['articles', 'page_objects'] => match ((int)$arguments[0]) {
+                2 => $this->mixedAttachment ? ['calendarevent', 'character'] : ['calendarevent'],
+                3 => ['character'],
+                default => [],
+            },
             ['article_categories', 'user_permissions'] => ['read' => in_array($arguments[1], [2, 4, 5], true), 'update' => false, 'change_state' => false],
             ['article_categories', 'published'] => true,
             ['calendar_events', 'data'] => $arguments === [42] ? ['id' => 42, 'private' => 1] : false,
@@ -267,6 +272,7 @@ $comments->pdh = new class($viewer) {
         $text = $page === 'userwall' ? 'Synthetic wall note' : match ($key) {
             2 => 'Synthetic discussion note',
             '2_42' => 'Synthetic attached event note',
+            '2_17' => 'Synthetic mixed character note',
             '3_17' => 'Synthetic character note',
             default => throw new LogicException('Thread key did not reach the discussion reader intact'),
         };
@@ -317,6 +323,12 @@ if ($comments->Content(2, 'articles') !== '' || $comments->pdh->discussionReads 
 echo "Article discussion preserved permitted content and author fields behind parent read rights\n";
 
 $comments->pdh->published = true;
+$comments->pdh->mixedAttachment = true;
+if (!str_contains($comments->Content('2_17', 'articles'), 'Synthetic mixed character note') ||
+    !str_contains($comments->Content('2_42', 'articles'), 'Synthetic attached event note')) {
+    throw new LogicException('A readable mixed parent lost a legacy attachment thread');
+}
+$comments->pdh->mixedAttachment = false;
 $comments->UserID = 2;
 $comments->config = new class {
     public function get($key) { return $key === 'enable_comments' ? 1 : []; }

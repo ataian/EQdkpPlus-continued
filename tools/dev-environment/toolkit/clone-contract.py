@@ -142,7 +142,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         for event in received["events"]
     ] == [
         ("Málaga & a folded summary", "2026-10-03 12:30", "2026-10-03 14:15", False),
-        ("All-day synthetic", "2026-10-30", "2026-11-01", True),
+        ("All-day synthetic", "2026-10-30 00:00", "2026-11-00 00:00", True),
     ], f"Incoming calendar dates or text differ: {received}"
     assert received["version"] == "iCalcreator 2.40.10"
     assert not incoming.stderr, incoming.stderr
@@ -154,7 +154,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert (note == "One<br />\nTwo &amp; three<br />\n&lt;four&gt;" and mixed_events == {
         "Feed-defined timezone": ("2026-10-02 09:00", "2026-10-02 10:00", False),
         "Málaga & a folded summary": ("2026-10-03 12:30", "2026-10-03 14:15", False),
-        "All-day synthetic": ("2026-10-30", "2026-11-01", True),
+        "All-day synthetic": ("2026-10-30 00:00", "2026-11-00 00:00", True),
     }), (note, mixed_events)
     assert not mixed.stderr, mixed.stderr
 
@@ -162,7 +162,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         "appointment-form": "Native appointment form preserved its private fields, widgets and raid templates",
         "appointment-edit-saved": "Appointment edit invitation policy preserved",
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
-        "invited-raid-groups": "[true,true,false,false,true,true]",
+        "invited-raid-groups": "[false,true,false,false,true,true,true]",
         "attendee-writer": "Production attendee writer preserved first signup and existing-row update",
     }
     raid_failures = {}

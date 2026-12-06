@@ -102,7 +102,7 @@ class FixtureCalendar {
             'exchange-uninvited', 'exchange-denied' => 31,
             default => -1,
         };
-        if (str_ends_with($GLOBALS['mode'] ?? '', '-group')) $this->raidInvites = [8, 9];
+        if (str_ends_with($GLOBALS['mode'] ?? '', '-group')) $this->raidInvites = [9, 8];
     }
 
     public function assign_vars($values): void { self::$message = $values['MSG_TEXT']; }
@@ -442,10 +442,12 @@ if ($mode === 'invited-raid-groups') {
     $laterGroup = $gate(31);
     $uninvited = $gate(77);
     $appointment = $fixture->get('calendar_events', 'private_userperm', [43, 77]);
+    $fixture->raidInvites = [9, 8];
+    $firstGroup = $gate(31);
     $fixture->raidInvites = [];
     $empty = $gate(31);
     $fixture->existingAttendee = true;
-    echo json_encode([$laterGroup, $gate(67), $empty, $uninvited, $appointment, $gate(31)], JSON_THROW_ON_ERROR);
+    echo json_encode([$laterGroup, $gate(67), $empty, $uninvited, $appointment, $gate(31), $firstGroup], JSON_THROW_ON_ERROR);
     exit;
 }
 if ($mode === 'attendee-writer') {
@@ -611,7 +613,7 @@ if (str_starts_with($mode, 'signup-')) {
         public function __construct(private string $mode) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
-            if ($mode === 'signup-single-group') $this->raidInvites = [8, 9];
+            if ($mode === 'signup-single-group') $this->raidInvites = [9, 8];
         }
         public function getArray($key, $filter): array {
             return $this->mode === 'signup-bulk-mixed' ? [43, 42] : [42];
