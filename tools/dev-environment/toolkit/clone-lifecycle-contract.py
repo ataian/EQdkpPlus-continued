@@ -152,7 +152,7 @@ class RetainedSwitchContract(unittest.TestCase):
         portal_ops.reopen(bound)
         self.assertEqual(self.ready.read_text(), self.previous)
 
-    def exercise_switch(self, *, reject_report=False):
+    def exercise_switch(self, *, reject_report=False, admission_error=None):
         self.ready.write_text(self.previous)
         prior = Mock(revision=self.previous)
         target = Mock(revision=self.target, source=self.cache / self.target, env={}, compose=["recorded"])
@@ -171,7 +171,11 @@ class RetainedSwitchContract(unittest.TestCase):
         with patch.multiple(portal_ops, Bound=Mock(side_effect=[target, prior]),
                             retained_evidence=Mock(return_value=("db", "restore")), report_revision=report), \
                 patch.object(portal_ops.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"")) as compose:
-            if reject_report:
+            if admission_error:
+                with self.assertRaises(admission_error):
+                    portal_ops.switch_revision(self.target)
+                compose.assert_not_called()
+            elif reject_report:
                 with self.assertRaisesRegex(Rejected, "final evidence output failed"):
                     portal_ops.switch_revision(self.target)
             else:
@@ -180,6 +184,28 @@ class RetainedSwitchContract(unittest.TestCase):
                 self.assertEqual(len(descriptors), 2)
                 self.assertEqual(len(descriptors[0]), 1)
                 self.assertEqual(descriptors[0], descriptors[1])
+
+    def test_receipt_write_failure_keeps_previous_portal_ready(self):
+        with patch.object(portal_ops, "publish_checkpoint", side_effect=OSError("receipt write failed")):
+            self.exercise_switch(admission_error=OSError)
+        self.assertEqual(self.ready.read_text(), self.previous)
+        self.assertEqual(self.selection.read_text(), self.previous)
+        self.assertFalse(self.pending.exists())
+
+    def test_interruption_at_readiness_removal_keeps_admission_receipt(self):
+        unlink = Path.unlink
+
+        def interrupt_after_removal(path, *args, **kwargs):
+            unlink(path, *args, **kwargs)
+            if path == self.ready:
+                raise KeyboardInterrupt
+
+        with patch.object(Path, "unlink", interrupt_after_removal):
+            self.exercise_switch(admission_error=KeyboardInterrupt)
+        self.assertFalse(self.ready.exists())
+        self.assertEqual(self.selection.read_text(), self.previous)
+        self.assertTrue(self.pending.is_file(), "readiness closed before the recovery receipt was published")
+        self.assertEqual(self.pending.read_text(), f"{self.previous}\n{self.target}\n")
 
     def test_final_evidence_failure_keeps_receipt_and_readiness_closed(self):
         self.exercise_switch(reject_report=True)
