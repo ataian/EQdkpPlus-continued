@@ -298,12 +298,14 @@ if ($mode === 'attendee-writer') {
     require '/workspace/core/data_handler/includes/modules/read/calendar_raids_attendees/pdh_r_calendar_raids_attendees.class.php';
     $query = new class {
         public array $row = [];
+        public bool $reject = false;
         public int $insertId = 51;
         private string $sql;
         private array $values;
         public function prepare($sql): self { $this->sql = $sql; return $this; }
         public function set($values): self { $this->values = $values; return $this; }
-        public function execute(...$keys): self {
+        public function execute(...$keys): self|false {
+            if ($this->reject) return false;
             if ($this->sql === 'INSERT INTO __calendar_raid_attendees :p' && !$keys && !$this->row) {
                 $this->row = $this->values;
             } elseif (str_starts_with($this->sql, 'UPDATE __calendar_raid_attendees') && $keys === [17, 42]) {
@@ -353,6 +355,14 @@ if ($mode === 'attendee-writer') {
         count($writer->audit) !== 2 || $writer->audit[1][1]['{L_MEMBER}'] !== 'Fixture member' ||
         $writer->pdh->hooks !== array_fill(0, 2, ['calendar_raid_attendees_update', [42]])) {
         throw new LogicException('Updating the existing signup changed its readback, audit or refresh behavior');
+    }
+    $prior = $query->row;
+    $query->reject = true;
+    $failedInsert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
+    $failedUpdate = $writer->update_status(42, 17, 2, 1, 9, 17);
+    if ($failedInsert !== false || $failedUpdate !== false || $query->row !== $prior ||
+        count($writer->audit) !== 2 || count($writer->pdh->hooks) !== 2) {
+        throw new LogicException('Rejected attendance writes must leave rows, audit and refresh queue unchanged');
     }
     echo 'Production attendee writer preserved first signup and existing-row update';
     exit;
@@ -410,10 +420,10 @@ if (str_starts_with($mode, 'signup-')) {
                 default => 0,
             };
         }
-        public function put($module, $action, $values): bool {
+        public function put($module, $action, $values): int|false {
             if (str_ends_with($this->mode, '-private')) throw new LogicException('Denied signup reached the write seam');
             $this->writes[] = [$module, $action, $values];
-            return false;
+            return $this->mode === 'signup-single-failed' ? false : 0;
         }
         public function exists($key): bool { return false; }
         public function process_hook_queue(): void {}
@@ -429,8 +439,9 @@ if (str_starts_with($mode, 'signup-')) {
     if (str_starts_with($mode, 'signup-single')) {
         $page = new class extends calendarevent_pageobject {
             public $ntfy, $controller_path_plain = '/', $page_path = 'raid';
+            public $result;
             public function __construct() {}
-            public function display($mssg = false) {}
+            public function display($mssg = false) { $this->result = $mssg; }
         };
         $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
         $page->ntfy = $fixture;
@@ -440,7 +451,7 @@ if (str_starts_with($mode, 'signup-')) {
         $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
         $page->mass_signin();
     }
-    $expected = in_array($mode, ['signup-single', 'signup-single-group', 'signup-bulk', 'signup-bulk-mixed'], true)
+    $expected = in_array($mode, ['signup-single', 'signup-single-group', 'signup-single-failed', 'signup-bulk', 'signup-bulk-mixed'], true)
         ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
     if ($fixture->writes !== $expected) {
         throw new LogicException('Unexpected signup writes');
@@ -452,6 +463,9 @@ if (str_starts_with($mode, 'signup-')) {
     };
     if ($fixture->notifications !== ($recipients ? [['calendarevent_char_statuschange', '42_17', $recipients]] : [])) {
         throw new LogicException('Signup must keep the existing unique leader, creator and admin recipients');
+    }
+    if ($mode === 'signup-single-failed' && ($page->result['style'] ?? null) !== 'error') {
+        throw new LogicException('Rejected signup must be reported as a save error');
     }
     echo 'Signup policy preserved';
     exit;
