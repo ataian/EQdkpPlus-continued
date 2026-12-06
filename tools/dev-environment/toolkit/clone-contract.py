@@ -158,6 +158,20 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     }), (note, mixed_events)
     assert not mixed.stderr, mixed.stderr
 
+    signup_modes = ("signup-single", "signup-bulk", "signup-single-private",
+                    "signup-bulk-private", "signup-unlinked")
+    signup_failures = {}
+    for mode in signup_modes:
+        result = subprocess.run(
+            ["php", "-d", "display_errors=stderr", assets / "toolkit/calendar-data-contract.php", mode],
+            cwd=fixture, capture_output=True, text=True,
+        )
+        expected = "Private event" if mode == "signup-single-private" else "Signup policy preserved"
+        if result.returncode or result.stderr or result.stdout != expected:
+            signup_failures[mode] = (result.stdout, result.stderr)
+    assert not signup_failures, signup_failures
+    print("Selected raid signup preserved ordinary writes and stopped denied cases at the policy boundary")
+
     native = calendar("native")
     events = json.loads(native.stdout)["events"]
     assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]

@@ -181,3 +181,76 @@ if ((string)$rss->channel->item->description !== $description ||
 
 restore_error_handler();
 echo "Legacy shared text representations and synthetic article title passed\n";
+
+require '/workspace/core/comments.class.php';
+class registry {
+    public static function register($name, $params = []) {
+        if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
+        return new class { public function shortcodeToImage($text) { return $text; } };
+    }
+}
+$comments = new class extends comments {
+    public $pdh, $user, $bbcode, $routing, $time;
+    public $server_path = '/', $SID = '';
+    public function __construct() {}
+};
+$viewer = new class {
+    public int $id = 2;
+    public array $data = [];
+    public function is_signedin(): bool { return true; }
+    public function lang($key): string { return $key; }
+};
+$comments->user = $viewer;
+$comments->pdh = new class($viewer) {
+    public bool $published = true;
+    public int $discussionReads = 0, $authorReads = 0;
+    public function __construct(private object $viewer) {}
+    public function get($module, $field, $arguments) {
+        return match ([$module, $field]) {
+            ['articles', 'data'] => ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => ''],
+            ['article_categories', 'user_permissions'] => ['read' => $arguments === [1, 2], 'update' => false, 'change_state' => false],
+            ['article_categories', 'published'] => true,
+            ['comment', 'filtered_list'] => $this->discussion(),
+            ['user', 'avatar_withtooltip'] => 'Synthetic avatar',
+            default => throw new LogicException('Unexpected discussion data read'),
+        };
+    }
+    private function discussion(): array {
+        if ($this->viewer->id !== 2 || !$this->published) {
+            throw new LogicException('Unreadable parent reached the discussion data seam');
+        }
+        ++$this->discussionReads;
+        return [['userid' => 4, 'id' => 33, 'username' => 'Synthetic author',
+            'date' => 1, 'text' => 'Synthetic discussion note', 'replies' => []]];
+    }
+    public function geth($module, $field, $arguments): string {
+        ++$this->authorReads;
+        return 'Synthetic discussion author';
+    }
+};
+$comments->bbcode = new class {
+    public function SetSmiliePath($path): void {}
+    public function toHTML($text) { return $text; }
+    public function parse_shorttags($text, $tags) { return $text; }
+    public function MyEmoticons($text) { return $text; }
+};
+$comments->routing = new class {
+    public function build($page, $name, $id): string { return '/'.$page.'/'.$id; }
+};
+$comments->time = new class {
+    public int $time = 1;
+    public function createTimeTag($time, $label): string { return $label; }
+    public function user_date($time, $format): string { return 'Synthetic date'; }
+};
+$visible = $comments->Content(1, 'articles');
+if (!str_contains($visible, 'Synthetic discussion note') || !str_contains($visible, 'Synthetic discussion author')) {
+    throw new LogicException('Readable parent lost its discussion or author');
+}
+$viewer->id = 3;
+if ($comments->Content(1, 'articles') !== '') throw new LogicException('Denied parent returned discussion HTML');
+$viewer->id = 2;
+$comments->pdh->published = false;
+if ($comments->Content(1, 'articles') !== '' || $comments->pdh->discussionReads !== 1 || $comments->pdh->authorReads !== 1) {
+    throw new LogicException('Unreadable parent exposed discussion or author data');
+}
+echo "Article discussion preserved permitted content and author fields behind parent read rights\n";

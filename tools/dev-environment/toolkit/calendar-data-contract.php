@@ -246,6 +246,78 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if (str_starts_with($mode, 'signup-')) {
+    require '/workspace/core/pageobjects/calendar_pageobject.class.php';
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    $fixture = new class($mode) extends FixtureCalendar {
+        public int $id = 31;
+        public array $writes = [];
+        public function __construct(private string $mode) {
+            $this->time = self::START - 7200;
+            $this->data['user_id'] = $this->id;
+        }
+        public function getArray($key, $filter): array { return [42]; }
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'member_id' => 17,
+                'member_signupstatus', 'signup_status' => 1,
+                'member_note', 'signupnote' => self::NOTE,
+                'member' => match ($field) {
+                    'connection_id' => $this->mode === 'signup-unlinked' ? false : [17],
+                    'defaultrole' => $this->mode === 'signup-unlinked'
+                        ? throw new LogicException('Unlinked character reached role lookup') : 2,
+                },
+                'calendar_events' => match ($field) {
+                    'private_userperm' => !str_ends_with($this->mode, '-private'),
+                    'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END, 'closed' => 0,
+                        'extension' => ['raidmode' => 'role', 'raid_eventid' => 12, 'deadlinedate' => 1, 'raidleader' => 0]],
+                    'creatorid' => $this->id,
+                },
+                'calendar_raids_attendees' => match ($field) {
+                    'myattendees' => str_ends_with($this->mode, '-private')
+                        ? throw new LogicException('Private event reached signup data lookup') : null,
+                    'status' => '4',
+                    'other_user_attendees' => [],
+                    'raidgroup' => 0,
+                    'in_db' => false,
+                },
+                'user' => [],
+                'event' => '',
+                default => 0,
+            };
+        }
+        public function put($module, $action, $values): bool {
+            $this->writes[] = [$module, $action, $values];
+            return false;
+        }
+        public function exists($key): bool { return false; }
+        public function process_hook_queue(): void {}
+        public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function lang($key): string {
+            return $key === 'calendar_page_private' ? 'Private event' : $key;
+        }
+    };
+    registry::$raid = $fixture;
+    if (str_starts_with($mode, 'signup-single')) {
+        $page = new class extends calendarevent_pageobject {
+            public function __construct() {}
+            public function display($mssg = false) {}
+        };
+        $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
+        $page->update_status();
+    } else {
+        $page = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
+        $page->in = $page->pdh = $page->config = $page->time = $page->user = $fixture;
+        $page->mass_signin();
+    }
+    $expected = in_array($mode, ['signup-single', 'signup-bulk'], true)
+        ? [['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE]]] : [];
+    if ($fixture->writes !== $expected) {
+        throw new LogicException('Unexpected signup writes');
+    }
+    echo 'Signup policy preserved';
+    exit;
+}
 if ($mode === 'raid-render') {
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
