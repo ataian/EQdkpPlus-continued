@@ -416,7 +416,7 @@ class notifications extends gen_class {
 
 	public function sendNofiticationByMethod($intUserID, $intNotificationID, $strType, $strFromUsername, $strDatasetID, $strLink, $strAdditionalData){
 		$arrNotificationSettings = $this->pdh->get('user', 'notification_settings', array($intUserID));
-		$strNotificationMethod = $arrNotificationSettings['ntfy_'.$strType];
+		$strNotificationMethod = $arrNotificationSettings['ntfy_'.$strType] ?? '';
 		if(!$strNotificationMethod || $strNotificationMethod == "") return true;
 
 		$strUserLanguage = $this->pdh->get('user', 'lang', array($intUserID));
