@@ -10,3 +10,4 @@
 - Declare template cache fields and preserve literal article text in RSS XML.
 - Use the existing UTF-8 route for native calendar event links.
 - Advance the stored core version with its repository reset under the existing database rights.
+- Keep raid tooltips usable without outbound transports and allow calendar exports without a configured server name.

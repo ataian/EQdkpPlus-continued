@@ -132,7 +132,7 @@ class FixtureCalendar {
                 'notes' => $args[0] === 43 ? 'Other private note' : self::NOTE,
                 default => throw new LogicException('Unexpected fixture event field'),
             },
-            'server_name' => 'fixture.invalid',
+            'server_name' => str_ends_with($GLOBALS['mode'], '-no-host') ? false : 'fixture.invalid',
             'timezone' => 'Europe/Berlin',
             'guildtag' => 'Synthetic',
             'calendar_raids_attendees' => $field === 'html_status' ? '' : [],
@@ -193,6 +193,60 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if ($mode === 'offline-tooltip') {
+    if (function_exists('curl_exec') || ini_get('allow_url_fopen')) {
+        throw new LogicException('Tooltip fixture needs disabled outbound transports');
+    }
+
+    define('EQDKP_PROJECT_URL', 'https://fixture.invalid/');
+    define('GAME_IMPORTER_CLIENTID', 'synthetic');
+    define('GAME_IMPORTER_CLIENTSECRET', 'synthetic');
+    abstract class gen_class { public $pdl; }
+    abstract class game_generic extends gen_class { public $game, $config, $pdh; }
+    require '/workspace/core/urlfetcher.class.php';
+    require '/workspace/games/wow/objects/bnet_armory.class.php';
+    require '/workspace/games/wow/wow.class.php';
+
+    $transport = (new ReflectionClass(urlfetcher::class))->newInstanceWithoutConstructor();
+    $transport->pdl = new class {
+        public function type_known($name): bool { return true; }
+        public function log(...$args): void {}
+    };
+    (new ReflectionMethod(urlfetcher::class, '__construct'))->invoke($transport);
+
+    $armory = new class($transport) extends bnet_armory {
+        public function __construct(private urlfetcher $transport) { parent::__construct(); }
+        public function __get($name) { return $name === 'puf' ? $this->transport : null; }
+        protected function get_CachedData($filename, $force = false, $binary = false, $returniffalse = false, $returnServerPath = false) {
+            return false;
+        }
+        protected function set_CachedData($json, $filename, $binary = false) {
+            throw new LogicException('Unavailable Armory overwrote cached data');
+        }
+    };
+    $game = (new ReflectionClass(wow::class))->newInstanceWithoutConstructor();
+    $game->game = new class($armory) {
+        public array $obj;
+        public function __construct($armory) { $this->obj = ['armory' => $armory]; }
+        public function new_object(...$args): void {}
+        public function glang($key): string { return $key; }
+    };
+    $game->config = new FixtureCalendar();
+    $game->pdh = new class {
+        public function get($module, $field, $args) {
+            return $field === 'array' ? ['name' => 'Synthetic member'] : 'Fixture realm';
+        }
+        public function geth($module, $field, $args) { return 'local talent'; }
+    };
+    $expected = ['talents_tt_1: local talent', 'talents_tt_2: local talent', 'caltooltip_itemlvl: --'];
+    if ($game->calendar_membertooltip(17) !== $expected || $game->calendar_membertooltip(18) !== $expected ||
+        $transport->fetch('https://fixture.invalid/') !== false ||
+        $transport->get_method() !== '') {
+        throw new LogicException('An offline tooltip must preserve local data and omit unavailable item level');
+    }
+    echo "Offline raid tooltip used local data";
+    exit;
+}
 if ($mode === 'incoming' || $mode === 'native') {
     if ($mode === 'incoming') {
         stream_wrapper_unregister('http');

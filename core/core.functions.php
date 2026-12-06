@@ -616,7 +616,7 @@ function create_ical_calendar(){
 	$user = registry::fetch('user');
 	$timezone = $config->get('timezone');
 
-	$calendar = new \Kigkonsult\Icalcreator\Vcalendar(array('UNIQUE_ID' => $config->get('server_name')));
+	$calendar = new \Kigkonsult\Icalcreator\Vcalendar(array('UNIQUE_ID' => (string) $config->get('server_name')));
 	$calendar->setXprop('X-WR-CALNAME', sprintf($user->lang('icalfeed_name'), $config->get('guildtag')));
 	$calendar->setXprop('X-WR-CALDESC', $user->lang('icalfeed_description'));
 	$calendar->setXprop('X-WR-TIMEZONE', $timezone);

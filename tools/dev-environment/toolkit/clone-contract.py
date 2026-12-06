@@ -143,8 +143,26 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]
     assert not native.stderr, native.stderr
 
-    for mode in ("single", "exchange"):
-        result = calendar(mode)
+    negative_regressions = {
+        "exchange-no-host": subprocess.run(
+            ["php", "-d", "display_errors=stderr", assets / "toolkit/calendar-data-contract.php", "exchange-no-host"],
+            cwd=fixture, capture_output=True, text=True,
+        ),
+        "offline-tooltip": subprocess.run(
+            ["php", "-c", assets / "helpers/portal.ini", "-d", "log_errors=0", "-d", "display_errors=stderr",
+             assets / "toolkit/calendar-data-contract.php", "offline-tooltip"],
+            cwd=fixture, capture_output=True, text=True,
+        ),
+    }
+    assert all(result.returncode == 0 for result in negative_regressions.values()), {
+        mode: result.stderr for mode, result in negative_regressions.items() if result.returncode
+    }
+    tooltip = negative_regressions["offline-tooltip"]
+    assert tooltip.stdout == "Offline raid tooltip used local data" and not tooltip.stderr
+    print(tooltip.stdout)
+
+    for mode in ("single", "exchange", "single-no-host", "exchange-no-host"):
+        result = negative_regressions.get(mode) or calendar(mode)
         lines = result.stdout.splitlines()
         assert lines[0] == "BEGIN:VCALENDAR" and lines[-1] == "END:VCALENDAR"
         assert lines.count("BEGIN:VEVENT") == 1
