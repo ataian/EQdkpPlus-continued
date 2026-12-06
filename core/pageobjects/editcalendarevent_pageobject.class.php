@@ -359,12 +359,14 @@ class editcalendarevent_pageobject extends pageobject {
 			));
 		}else{
 			$withtime			= ($this->in->get('allday') == '1') ? 0 : 1;
+			$previous = $this->pdh->get('calendar_events', 'extension', array($this->url_id));
+			$current_invited_users = (array)($previous['invited'] ?? array());
 			$invited_users		= $this->in->getArray('invited', 'int');
 			$invited_usergroup	= $this->in->getArray('invited_usergroup', 'int');
 			if(is_array($invited_usergroup) && count($invited_usergroup) > 0){
 				$invited_users = $this->pdh->get('user_groups_users', 'user_list', array($invited_usergroup));
 			}
-			$this->pdh->put('calendar_events', 'update_cevents', array(
+			$saved = $this->pdh->put('calendar_events', 'update_cevents', array(
 				$this->url_id,
 				$this->in->get('calendar_id'),
 				$this->in->get('eventname'),
@@ -385,8 +387,14 @@ class editcalendarevent_pageobject extends pageobject {
 				$this->in->get('private', 0),
 			));
 
-			// send notifications to newly invited users & remove notification for removed users
-			$current_invited_users	= $this->pdh->get('calendar_events', 'extension', array($this->url_id, 'invited'));
+			if(!$saved){
+				$this->core->message($this->user->lang('error'), '', 'error');
+				return;
+			}
+			$this->pdh->process_hook_queue();
+			$persisted = $this->pdh->get('calendar_events', 'extension', array($this->url_id));
+			$invited_users = (array)($persisted['invited'] ?? array());
+			// Compare saved invitees only after the eligibility reader has refreshed.
 			if($current_invited_users !== $invited_users){
 				// the new users
 				$invite_new_users	= array_diff($invited_users, $current_invited_users);
