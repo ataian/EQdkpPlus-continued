@@ -19,6 +19,8 @@ final class MissingMainLayout extends RuntimeException {}
 
 final class FixtureTemplate extends template {
     public string $root_path = '/workspace/';
+    public ?string $server_path = null;
+    public object $env;
     public object $pfh;
 
     public function __construct() {
@@ -74,6 +76,43 @@ class registry {
     public static function class_exists($name): bool { return class_exists($name); }
 }
 function register($name) { return null; }
+
+require '/workspace/maintenance/includes/tasks/update_2000/update_2000.class.php';
+
+$startupErrors = [];
+try {
+    $task = new update_2000();
+    if (($task->langs['english']['update_2000'] ?? null) !== 'EQdkp Plus 2.0 Migrate from 1.x') {
+        throw new LogicException('Maintenance update description changed');
+    }
+} catch (ErrorException $error) {
+    $startupErrors[] = $error->getMessage();
+}
+
+$assets = new FixtureTemplate();
+$assets->env = new class {
+    public function server_to_rootpath(string $path): string { return $path; }
+};
+$renderAssets = new ReflectionMethod(template::class, 'implode_cssjsfiles');
+foreach ([null, '/portal/'] as $serverPath) {
+    $assets->server_path = $serverPath;
+    foreach (['libraries/jquery/core/core.css', 'libraries/jquery/core/core.js'] as $file) {
+        $absoluteFile = '/workspace/'.$file;
+        try {
+            $rendered = $renderAssets->invoke($assets, '', '', "\n", [['file' => $absoluteFile]]);
+            if ($rendered !== ($serverPath ?? '').$file.'?timestamp='.filemtime($absoluteFile)) {
+                throw new LogicException('Template startup asset URL changed');
+            }
+        } catch (ErrorException $error) {
+            $startupErrors[] = $error->getMessage();
+        }
+    }
+}
+if ($startupErrors) {
+    throw new LogicException(implode("\n", $startupErrors));
+}
+echo "Maintenance task construction and cold/warm CSS and JS URLs passed without PHP diagnostics\n";
+
 require '/workspace/core/form.class.php';
 require '/workspace/core/html/htext.class.php';
 
