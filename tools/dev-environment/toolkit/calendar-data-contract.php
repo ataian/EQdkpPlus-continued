@@ -690,6 +690,7 @@ if (str_starts_with($mode, 'signup-')) {
         public array $writes = [];
         public array $notifications = [];
         public array $messages = [];
+        public int $flushes = 0;
         public function __construct(private string $mode) {
             $this->time = self::START - 7200;
             $this->data['user_id'] = $this->id;
@@ -742,7 +743,7 @@ if (str_starts_with($mode, 'signup-')) {
             return str_ends_with($this->mode, '-failed') ? false : 0;
         }
         public function exists($key): bool { return false; }
-        public function process_hook_queue(): void {}
+        public function process_hook_queue(): void { ++$this->flushes; }
         public function message($text, $title, $style): void { $this->messages[] = $style; }
         public function add($type, $key, $name, $link, $recipients, $title): void {
             if ($this->mode === 'signup-single' && $title !== 'Fixture raid 100%, 10:30 10:30') {
@@ -786,6 +787,9 @@ if (str_starts_with($mode, 'signup-')) {
     }
     if ($mode === 'signup-single-failed' && $page->result !== false) {
         throw new LogicException('Rejected signup must render without a success or a new message');
+    }
+    if ($mode === 'signup-single' && ($page->result['style'] !== 'success' || $fixture->flushes !== 1)) {
+        throw new LogicException('Signup with a literal percent in the title must refresh and render success');
     }
     if ($fixture->messages) {
         throw new LogicException('Bulk signup added a message to the inherited flow');

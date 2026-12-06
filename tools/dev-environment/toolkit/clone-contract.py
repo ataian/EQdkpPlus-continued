@@ -179,7 +179,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         if result.stderr or result.stdout != expected:
             raid_failures[mode] = (result.stdout, result.stderr)
     assert not raid_failures, raid_failures
-    print("Calendar groups and production attendee writer preserved invitation, row and repeat audit semantics")
+    print(raid_controls["attendee-writer"])
 
     signup_modes = ("signup-single", "signup-single-group", "signup-single-failed", "signup-bulk", "signup-bulk-mixed", "signup-bulk-failed",
                     "signup-single-private", "signup-bulk-private",
@@ -292,6 +292,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
                 escaped_break * 2 + "Signed up (1): Mara X" + escaped_break
             )
             assert "\x00" not in result.stdout
+            print("Permitted exchange roster preserves its terminal newline at the fold boundary without PHP diagnostics")
     print("Permitted exchange feeds preserve the original event and its one-hour reminder variant")
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 
