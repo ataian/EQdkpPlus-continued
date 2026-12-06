@@ -462,6 +462,50 @@ if ($mode === 'attendee-writer') {
     echo 'Production attendee writer preserved first signup and existing-row update';
     exit;
 }
+if (str_starts_with($mode, 'dragdrop-')) {
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    $guest = str_contains($mode, '-guest-');
+    $saved = str_ends_with($mode, '-saved');
+    $fixture = new class($guest, $saved) {
+        public array $writes = [], $notices = [];
+        public int $flushes = 0;
+        public function __construct(private bool $guest, private bool $saved) {}
+        public function check_auth($permission, $die): bool { return $permission === 'a_cal_revent_conf'; }
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'classid' => 3, 'attendeeid' => 17, 'newroleclass' => 2, 'newstatus' => 1,
+                'isguest' => $this->guest ? 'true' : 'false',
+                'calendar_events' => $field === 'extension' ? ['raidmode' => 'role', 'raid_eventid' => 12] : FixtureCalendar::START,
+                'calendar_raids_attendees' => 9, 'event' => '%s', 'member' => 77,
+            };
+        }
+        public function put($module, $action, $values): bool|int {
+            $this->writes[] = [$module, $action, $values];
+            return $this->saved ? ($this->guest ? true : 0) : false;
+        }
+        public function lang($key): string { return 'Fixture'; }
+        public function date_for_user($user, $time, $format): string { return 'Fixture date'; }
+        public function add($type, $key, $name, $link, $recipient, $title): void {
+            $this->notices[] = [$type, $key, $recipient];
+        }
+        public function process_hook_queue(): void { ++$this->flushes; }
+    };
+    $page = new class extends calendarevent_pageobject {
+        public $in, $pdh, $user, $time, $ntfy, $url_id = 42, $controller_path_plain = '/', $page_path = 'raid', $SID = '';
+        public function __construct() {}
+    };
+    $page->in = $page->pdh = $page->user = $page->time = $page->ntfy = $fixture;
+    register_shutdown_function(static function () use ($fixture, $guest, $saved) {
+        $write = $guest ? ['calendar_raids_guests', 'dragdrop_update', [17, 2, 1]]
+            : ['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 9, 17]];
+        $notices = $saved && !$guest ? [['calendarevent_mod_statuschange', '42_17', 77]] : [];
+        if ($fixture->writes !== [$write] || $fixture->notices !== $notices || $fixture->flushes !== (int)$saved) {
+            throw new LogicException('Drag and drop side effects differ from the write outcome');
+        }
+        echo "\n", http_response_code();
+    });
+    $page->perform_dragndrop();
+}
 if (str_starts_with($mode, 'signup-')) {
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';

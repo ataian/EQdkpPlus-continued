@@ -187,6 +187,19 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert not signup_failures, signup_failures
     print("Selected raid signup preserved ordinary writes and stopped denied cases at the policy boundary")
 
+    for participant in ("attendee", "guest"):
+        for outcome, expected in (("saved", '{"ok":true}\n200'), ("failed", '{"ok":false}\n409')):
+            dragdrop = calendar(f"dragdrop-{participant}-{outcome}")
+            assert dragdrop.stdout == expected and not dragdrop.stderr, (participant, outcome, dragdrop)
+    raid_template = Path("/workspace/templates/base_template/calendar/viewcalraid.html").read_text()
+    drop = raid_template.split("drop: function(event, ui) {", 1)[1].split("<!-- ENDIF -->", 1)[0]
+    request, callback = drop.split("}, function(result){", 1)
+    assert ".detach()" not in request
+    assert callback.index("result.ok !== true") < callback.index(".detach()") < callback.index("movesuccessmsg")
+    assert "}, 'json').fail(moveFailed)" in callback
+    assert "moveerrormsg" in request and "window.location.reload()" in request
+    print("Native drag and drop acknowledges accepted writes and reconciles failures with the server")
+
     native = calendar("native")
     events = json.loads(native.stdout)["events"]
     assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]
