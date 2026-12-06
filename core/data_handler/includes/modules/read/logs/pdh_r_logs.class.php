@@ -225,22 +225,24 @@ if ( !class_exists( "pdh_r_logs" ) ) {
 					if($k != 'header'){
 						//Enable Compare view
 						if (is_array($v)){
+							$oldValue = $objLogs->lang_replace($v['old'] ?? '');
+							$newValue = $objLogs->lang_replace($v['new'] ?? '');
 
 							if ($v['flag'] == 1){
 								require_once($this->root_path.'libraries/diff/diff.php');
 								require_once($this->root_path.'libraries/diff/engine.php');
 								require_once($this->root_path.'libraries/diff/renderer.php');
-								$diff = new diff(xhtml_entity_decode($objLogs->lang_replace($v['old'])), xhtml_entity_decode($objLogs->lang_replace($v['new'])), true);
+								$diff = new diff(xhtml_entity_decode($oldValue), xhtml_entity_decode($newValue), true);
 								$renderer = new diff_renderer_inline();
 
 								$new = $content = $renderer->get_diff_content($diff);
 							} else {
-								$new = nl2br($objLogs->lang_replace($v['new']));
+								$new = nl2br($newValue);
 							}
-							$arrCompare[] = array($objLogs->lang_replace(stripslashes($k)), nl2br($objLogs->lang_replace($v['old'])), $new, $v['flag']);
+							$arrCompare[] = array($objLogs->lang_replace(stripslashes($k)), nl2br($oldValue), $new, $v['flag']);
 
 						} else {
-							$arrTable[] = array($objLogs->lang_replace(stripslashes($k)), $objLogs->lang_replace(stripslashes($v)));
+							$arrTable[] = array($objLogs->lang_replace(stripslashes($k)), $objLogs->lang_replace(stripslashes($v ?? '')));
 						}
 					}
 				}
