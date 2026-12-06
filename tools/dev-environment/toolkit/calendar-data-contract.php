@@ -255,7 +255,10 @@ if ($mode === 'raid-render') {
     $fixture = new class extends FixtureCalendar {
         public array $vars = [];
         public array $characters = [];
+        public array $blocks = [];
+        public int $id = 31;
         public bool $hasGuest = false;
+        public bool $retiredRole = false;
         private pdh_r_user $reader;
 
         public function __construct() {
@@ -266,7 +269,7 @@ if ($mode === 'raid-render') {
         }
 
         public function get($key, $field = '', $args = []) {
-            $extension = ['calendarmode' => 'raid', 'raidmode' => 'none', 'distribution' => [1 => 0],
+            $extension = ['calendarmode' => 'raid', 'raidmode' => $this->retiredRole ? 'role' : 'none', 'distribution' => [1 => 0],
                 'raid_eventid' => 12, 'raidleader' => 0, 'raid_value' => 0, 'deadlinedate' => 1, 'attendee_count' => 0];
             return match ($key) {
                 'calendars' => $field === 'feed' ? '' : parent::get($key, $field, $args),
@@ -283,6 +286,9 @@ if ($mode === 'raid-render') {
                 'member' => match ($field) {
                     'connection_id' => $this->characters ?: false,
                     'mainid' => $args === [17] ? 12 : false,
+                    'name', 'memberlink' => 'Synthetic retired-role character',
+                    'classid', 'level' => 1,
+                    'userid' => $args === [17] ? 31 : false,
                     default => [],
                 },
                 'user' => match ($field) {
@@ -291,7 +297,11 @@ if ($mode === 'raid-render') {
                     default => [],
                 },
                 'calendar_raids_attendees' => match ($field) {
-                    'myattendees', 'attendees' => null,
+                    'myattendees' => null,
+                    'attendees', 'chars_with_wrong_role' => $this->retiredRole ? [17 => [
+                        'member_role' => 21, 'signup_status' => 1, 'timestamp_signup' => self::START,
+                        'timestamp_change' => 0, 'note' => '', 'random_value' => 0, 'signedbyadmin' => 0,
+                    ]] : null,
                     'status' => '4',
                     'html_status' => '',
                     default => [],
@@ -312,14 +322,16 @@ if ($mode === 'raid-render') {
         public function lang($key): string { return is_array($key) ? 'Status '.$key[1] : $key; }
         public function build_dropdown_menu($title, $items, $class): array { return $items; }
         public function get_primary_classes($filter): array { return [1 => 'Synthetic class']; }
+        public function assign_block_vars($block, $values): void { $this->blocks[$block][] = $values; }
         public function decode_entity($text): string { return $text; }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
         public function __call($method, $args) {
             return match ($method) {
                 'aget', 'maget', 'sort', 'get_groups_with_active_auth' => [],
-                'buildlink', 'decorate' => '',
-                'check_group', 'exists', 'isRegistered' => false,
-                'add_js', 'add_rssfeed', 'assign_block_vars', 'callSocialPlugins', 'Collapse', 'Dialog', 'SetVars' => null,
+                'buildlink', 'decorate', 'get_name', 'simpleBuild' => '',
+                'check_group', 'exists', 'isRegistered', 'get_game_settings', 'callFunc' => false,
+                'json_dropdown', 'dd_ajax_request' => ['', ''],
+                'add_js', 'add_rssfeed', 'callSocialPlugins', 'Collapse', 'Dialog', 'SetVars' => null,
                 default => throw new LogicException('Unexpected raid fixture method '.$method),
             };
         }
@@ -352,6 +364,16 @@ if ($mode === 'raid-render') {
     $fixture->characters = [17];
     if ($fixture->get('user', 'mainchar', [31]) !== 12) {
         throw new LogicException('Main character lookup must preserve the linked character result');
+    }
+    $fixture->retiredRole = true;
+    $fixture->blocks = [];
+    $raid->display();
+    $retiredCategories = array_filter($fixture->blocks['raidstatus.classes'],
+        static fn($category) => $category['ID'] === -9 && $category['SHOW'] && $category['COUNT'] === 1);
+    $attendees = $fixture->blocks['raidstatus.classes.status'];
+    if (count($retiredCategories) !== 1 || count($attendees) !== 1 ||
+        $attendees[0]['NAME'] !== 'Synthetic retired-role character' || $attendees[0]['GUEST']) {
+        throw new LogicException('Retired-role category must keep the character without showing a guest');
     }
     echo 'Native raid rendering preserved status counts, member controls and character lookup';
     exit;
