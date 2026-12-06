@@ -10,11 +10,11 @@ Installed candidate `@CANDIDATE@`. Run the launcher from the clean candidate che
 @PROJECT@/dev/dev.sh check
 ```
 
-`update` builds and activates the PHP 8.3 tools image through the bound launcher when a new tools image is needed. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. The launcher validates a private read-only source projection for each commit. Local edits, untracked files and the instance credential file `libraries/twitter/twitter.config.php` stay out of the tools container. Routine tools use an ephemeral writable cache and the internal `api` bridge, with no Portal dependencies, host cache, private checkpoint mounts or published ports. Use the launcher for all project toolchain commands.
+`update` builds and activates the PHP 8.3 tools image through the bound launcher when a new tools image is needed. `test` and `check-controls` use the tools container to verify PHP 8.3 capabilities, valid and invalid PHP syntax, and missing-tool detection. `check` lints the bound checkout's committed HEAD. It is expected to expose the inherited syntax failure at `libraries/icalcreator/iCalcreator.class.php`. Record its actual status and investigate any additional failures. The launcher validates a private read-only source projection for each commit. Local edits, untracked files and the instance credential file `libraries/twitter/twitter.config.php` stay out of the tools container. Routine tools use an ephemeral writable cache and a tools-only Compose project with its own internal `api` bridge, with no Portal dependencies, host cache, private checkpoint mounts or published ports. Use the launcher for all project toolchain commands.
 
 ## Default local Portal setup
 
-Use the approved snapshot and raid export on the owned local test installation. The operator resolves each input by its pinned SHA-256 and records the paths privately in `@PROJECT@/.local/portal-state/inputs.json`. Tools and MariaDB publish no ports. Portal alone publishes TCP `127.0.0.1:18083`. The launcher verifies candidate and state ownership. Apache gates requests on verified setup and protects private files. Portal handles sign-in and import permissions.
+Use the approved snapshot and raid export on the owned local test installation. The operator resolves each input by its pinned SHA-256 and records the paths privately in `@PROJECT@/.local/portal-state-php83/inputs.json`. Tools and MariaDB publish no ports. Portal alone publishes TCP `127.0.0.1:18083`. The launcher verifies candidate and state ownership. Apache gates requests on verified setup and protects private files. Portal handles sign-in and import permissions.
 
 From the exact installed candidate checkout, run `@PROJECT@/dev/dev.sh preflight` and `@PROJECT@/dev/dev.sh test`. Run the following setup once on fresh owned state with the authorized listener free. Stop if the candidate, ownership, or port scope differs.
 
@@ -48,7 +48,7 @@ Record `preflight`, `test`, `start`, `restore`, `verify-restore` and the scoped 
 
 ## PHP 8.3 comparison
 
-The development launcher uses the `-php83` Compose project and `.local/portal-state-php83`. Preserve the legacy project, `.local/portal-state` and its checkpoints in place. Use the existing owner session where the bound Docker Context resolves. A launcher preflight verifies the model. The installed guide revision and publication readback establish the matching installation.
+The development launcher uses the `-php83` Compose project and `@PROJECT@/.local/portal-state-php83`. The reference uses `stressfrei-php83-main` and `@PROJECT@/.local/portal-state-php83-main`. Use the selected root for its `inputs.json`, `approved-raid.xml`, `attendance-preview.json` and credentials. Preserve the legacy project, `.local/portal-state` and its checkpoints in place. Use the existing owner session where the bound Docker Context resolves. A launcher preflight verifies the model. The installed guide revision and publication readback establish the matching installation.
 
 Stage a dedicated main reference once, using the installed setup commit for environment assets. Choose a free loopback port other than 18083. The example uses 18084. Its runtime source stays pinned to `ba8cec352da9e74d9f55138f51f781369a69f97a`.
 
@@ -71,28 +71,50 @@ done
 
 `start-reference` uses direct Compose on the verified rootless binding with `--env-file /dev/null -p stressfrei-php83-main -f @PROJECT@/.local/php83-main/runtime/compose.yaml up -d --no-build -- portal`. The operator supplies the acquired image and the exact read-only projection through the manifest's interpolation variables. It checks project ownership, mounts and effective ports and streams restore through that project's portless worker. The reference has no launcher installation. Use the reference operator for its guarded Compose lifecycle.
 
-On each released comparison instance, run `provision-member` and `provision-importer` once through its operator. The private credentials directory for each state root holds `member.json` and `browser.json` with mode 0600. The clone setup disables inherited sign-in material before release. Sign in with the generated local accounts in separate on-host browser contexts. Keep session IDs, credentials, response bodies and source data out of evidence. Use the member's date or time-zone settings for a reversible synthetic comparison. Reopen the changed value on that side, verify the other side still has its original settings and session, then restore the original settings through the same form.
+On each released comparison instance, run `provision-member` and `provision-importer` once through its operator. The selected state's private credentials directory holds `member.json` and `browser.json` with mode 0600. Before release, activation retires inherited API credentials and assigns distinct instance-local replacements. Activation and reopen check the retirement record and current credential invariants. Each operator's `diagnostics` action exercises a warning and a deprecation after Portal bootstrap and verifies that both reach the private PHP log. Keep diagnostic contents out of the browser and shared evidence.
+
+Open both Portals in separate contexts in the existing on-host browser. Sign in with each member's local account, open the calendar, then open that member's own profile. Before the gate, post one synthetic text marker to the reference member's own profile wall. Reload that profile and verify the marker once. Reload the development member's own profile and verify its original wall and signed-in session. Keep the marker until both restart comparisons finish. Remove it using the reference wall's delete control, reopen both profiles, and verify that both walls have returned to their starting conditions. Keep session IDs, credentials, response bodies and source data out of evidence.
+
+To resume a reference stopped by its operator, use the reference operator's `resume-reference` action. It checks the closed release, the existing stopped Compose containers and the original DB identity before reopening. It starts the existing containers in the dedicated reference project and uses neither a restore nor a new database. Run `smoke` after resume.
 
 ### Reciprocal restart
 
-Shaw runs this from the exact installed development checkout with both instances released and provisioned. Save each `gate-readback` result privately before and after the opposite restart. Compare the peer listener, source, image, database and synthetic member settings and verify the peer browser session remains usable. Stop after a failed command or any peer drift. Ordinary restarts reuse the verified database and use no restore command.
+Shaw runs these two blocks separately from the clean installed development checkout in the bound owner session. Keep both member contexts open on their profiles. The first block checks the reference while the development launcher restarts.
 
 ```sh
 (
-set -e
+set -eu
 launcher=@PROJECT@/dev/dev.sh
 dev_ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
 ref_ops=@PROJECT@/.local/php83-main/runtime/helpers/stressfrei/portal_ops.py
-python3 -B -E "$ref_ops" gate-readback
+evidence=$(mktemp -d @PROJECT@/.local/php83-peer.XXXXXXXX)
+python3 -B -E "$ref_ops" gate-readback > "$evidence/reference-before"
 python3 -B -E "$dev_ops" stop
 "$launcher" start
 python3 -B -E "$dev_ops" reopen
-python3 -B -E "$ref_ops" gate-readback
-python3 -B -E "$dev_ops" gate-readback
-python3 -B -E "$ref_ops" restart-reference
-python3 -B -E "$dev_ops" gate-readback
+python3 -B -E "$ref_ops" gate-readback > "$evidence/reference-after"
+cmp "$evidence/reference-before" "$evidence/reference-after"
+printf 'Reference readbacks match in %s\n' "$evidence"
 )
 ```
+
+Before running the second block, reload the reference profile in its existing browser context. Verify that the member remains signed in, the marker still appears once and the reference readbacks match. Stop after any failed command or drift.
+
+```sh
+(
+set -eu
+dev_ops=@PROJECT@/dev/helpers/stressfrei/portal_ops.py
+ref_ops=@PROJECT@/.local/php83-main/runtime/helpers/stressfrei/portal_ops.py
+evidence=$(mktemp -d @PROJECT@/.local/php83-peer.XXXXXXXX)
+python3 -B -E "$dev_ops" gate-readback > "$evidence/development-before"
+python3 -B -E "$ref_ops" restart-reference
+python3 -B -E "$dev_ops" gate-readback > "$evidence/development-after"
+cmp "$evidence/development-before" "$evidence/development-after"
+printf 'Development readbacks match in %s\n' "$evidence"
+)
+```
+
+Reload the development profile in its existing browser context before accepting the second result. Verify that the member remains signed in and the original wall and peer readbacks match. Keep both Portals available after removing the synthetic marker.
 
 ## Retained release for the logging correction
 
@@ -157,8 +179,8 @@ Use a fresh private browser, an authorized local account and one importer at a t
 Verify a Portal response at that loopback endpoint.
 
 1. If setup needs a local test importer, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py provision-importer`. Read the private sign-in file in the owner session and enter the values directly in the approved browser. Confirm sign-in and open Raid-Log-Import from the administration menu. Open the source form and select `EQdkpPlus XML Format`.
-2. Before the authorized submission, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance-before` if no baseline exists. If it was already recorded, require `attendance-delta` to report an unchanged baseline and keep the original file. Immediately before loading the XML, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py raid-export`. It resolves a unique pinned export and verifies the exact bytes of the read-only private input copy. Paste only the checked contents of `@PROJECT@/.local/portal-state/approved-raid.xml` without editing them, then submit once. Stop if verification fails. Confirm the intended event and time and every character match in the preview. Stop before saving if any match is ambiguous. If Items returns HTTP 500 or save is ambiguous, use `attendance-delta` to check persisted state. Preserve the instance, report the failure and stop before any retry.
-3. Save once and reopen the saved raid in Raid Management. Privately record the reviewed event ID, Unix raid timestamp and matched member IDs from the preview, and the reopened raid ID, in `@PROJECT@/.local/portal-state/attendance-preview.json` with file mode 0600. The keys are `event_id`, `raid_date`, `members` and `raid_id`. Run the same helper with `attendance-after` to compare the preview with stored results and check unrelated raid and attendance rows. Report the comparison without source values.
+2. Before the authorized submission, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py attendance-before` if no baseline exists. If it was already recorded, require `attendance-delta` to report an unchanged baseline and keep the original file. Immediately before loading the XML, run `python3 -B -E @PROJECT@/dev/helpers/stressfrei/portal_ops.py raid-export`. It resolves a unique pinned export and verifies the exact bytes of the read-only private input copy. Paste only the checked contents of `@PROJECT@/.local/portal-state-php83/approved-raid.xml` without editing them, then submit once. Stop if verification fails. Confirm the intended event and time and every character match in the preview. Stop before saving if any match is ambiguous. If Items returns HTTP 500 or save is ambiguous, use `attendance-delta` to check persisted state. Preserve the instance, report the failure and stop before any retry.
+3. Save once and reopen the saved raid in Raid Management. Privately record the reviewed event ID, Unix raid timestamp and matched member IDs from the preview, and the reopened raid ID, in `@PROJECT@/.local/portal-state-php83/attendance-preview.json` with file mode 0600. The keys are `event_id`, `raid_date`, `members` and `raid_id`. Run the same helper with `attendance-after` to compare the preview with stored results and check unrelated raid and attendance rows. Report the comparison without source values.
 4. Keep this instance and the saved raid live through Max's test. Record the candidate, the verified access route and what the saved raid demonstrates. Wait for Max's explicit completion before scoped stop and teardown.
 
 ```sh

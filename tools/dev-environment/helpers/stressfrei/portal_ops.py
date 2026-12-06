@@ -45,6 +45,12 @@ NETWORKS = {"portal": {"default", "web"}, "app": {"web", "api", "db"},
 INTERNAL = {"default": False, "web": True, "api": True, "db": True}
 CANARY_LABEL = "org.stressfrei.phase1.canary"
 CANARY_OWNER = "org.stressfrei.phase1.canary-owner=" + MODEL
+API_KEYS = "'api_key','api_key_ro'"
+API_VALUES = (
+    "SELECT exchange_key AS credential FROM eqdkp10_users UNION ALL "
+    "SELECT config_value FROM eqdkp10_config WHERE config_plugin='core' AND config_name IN (" + API_KEYS + ")"
+)
+NEW_API_KEY = "LOWER(HEX(RANDOM_BYTES(16)))"
 
 
 def run(argv, *, data=None, timeout=60, expected=0):
@@ -515,9 +521,70 @@ def safe_state(bound):
     )
     require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
     verify_hidden_widgets(bound)
+    verify_api_credentials(bound)
+    verify_instance_config(bound)
     verify_mounted_file(bound, "portal.ini", "/usr/local/etc/php/conf.d/zz-phase1.ini")
     bound.dc("exec", "-T", "app", "/bin/sh", "-ec",
              "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
+
+
+def credential_fingerprints(bound):
+    rows = bound.sql("SELECT SHA2(COALESCE(credential,''),256) FROM (" + API_VALUES + ") AS credentials;")
+    require(rows and all(re.fullmatch(r"[a-f0-9]{64}", row) for row in rows), "API credential readback failed")
+    return rows
+
+
+def verify_api_credentials(bound):
+    retired = CACHE / "retired-api-fingerprints.json"
+    info = retired.lstat()
+    require(retired.resolve() == retired and stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600,
+            "expected private API credential retirement record")
+    old = json.loads(retired.read_text())
+    require(isinstance(old, list) and old and all(re.fullmatch(r"[a-f0-9]{64}", row) for row in old),
+            "invalid API credential retirement record")
+    require(bound.sql(
+        "SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' AND "
+        "((config_name='api_key' AND BINARY config_value REGEXP '^[0-9a-f]{48}$') OR "
+        "(config_name='api_key_ro' AND BINARY config_value REGEXP '^ro[0-9a-f]{46}$')); "
+        "SELECT COUNT(*) FROM eqdkp10_users WHERE exchange_key IS NULL "
+        "OR BINARY exchange_key NOT REGEXP '^[0-9a-f]{32}$';"
+    ) == ["2", "0"], "administrator or user API key shape differs")
+    current = credential_fingerprints(bound)
+    require(len(current) == len(set(current)) and set(current).isdisjoint(old),
+            "shared or inherited API credential remains")
+
+
+def retire_api_credentials(bound):
+    require(not os.path.lexists(READY), "API credential retirement requires closed readiness")
+    verify_database(bound)
+    retired = CACHE / "retired-api-fingerprints.json"
+    if not os.path.lexists(retired):
+        write(retired, json.dumps(sorted(set(credential_fingerprints(bound)))))
+    bound.sql(
+        "START TRANSACTION; "
+        f"UPDATE eqdkp10_users SET exchange_key={NEW_API_KEY}; "
+        "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES "
+        "('api_key','core',LOWER(HEX(RANDOM_BYTES(24)))),"
+        "('api_key_ro','core',CONCAT('ro',LOWER(HEX(RANDOM_BYTES(23))))) "
+        "ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); COMMIT;"
+    )
+    verify_api_credentials(bound)
+
+
+def verify_instance_config(bound):
+    config = PRIVATE / "web/config.php"
+    info = config.lstat()
+    template = (INSTALL / "helpers/instance.php.in").read_bytes()
+    pattern = re.escape(template).replace(re.escape(b"@FRESH_KEY@"), b"[a-f0-9]{32}")
+    require(config.resolve() == config and stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o444,
+            "invalid private PHP bootstrap config")
+    data = config.read_bytes()
+    require(re.fullmatch(pattern, data), "private PHP bootstrap config differs from installed settings")
+    digest = bound.dc("exec", "-T", "app", "sha256sum", "/var/www/html/config.php").split()
+    require(digest and digest[0] == hashlib.sha256(data).hexdigest().encode(),
+            "mounted PHP bootstrap config differs")
 
 
 def hide_external_widgets(bound):
@@ -546,13 +613,19 @@ def database_identity(bound):
     return f"{identity}\n{inode}"
 
 
-def verify_database(bound):
+def database_checkpoint():
     checkpoint = CACHE / "retained-db"
     require(os.path.lexists(checkpoint), "verified database identity is missing")
     info = checkpoint.lstat()
     require(checkpoint.resolve() == checkpoint and stat.S_ISREG(info.st_mode)
             and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "invalid database identity record")
     identity = checkpoint.read_text()
+    require(re.fullmatch(r"[a-f0-9]{64}\n[0-9]+:[0-9]+", identity), "invalid database identity record")
+    return identity
+
+
+def verify_database(bound):
+    identity = database_checkpoint()
     require(identity == database_identity(bound), "verified database identity differs")
     return identity
 
@@ -590,10 +663,11 @@ def activate(bound):
             "a system task could register itself during the first request")
     values = ", ".join(f"('{key}','core','{value}')" for key, value in settings().items()) + ",('mode','pdc','none')"
     hide_external_widgets(bound)
+    retire_api_credentials(bound)
     bound.sql(
         "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
         "UPDATE eqdkp10_users SET user_password='clone-disabled',user_login_key=NULL,"
-        "user_email_confirmkey=NULL,exchange_key='',auth_account=''; "
+        "user_email_confirmkey=NULL,auth_account=''; "
         "DELETE FROM eqdkp10_sessions; "
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
@@ -714,8 +788,8 @@ def provision_importer(bound):
     password_hash = hashlib.sha512((username + password).encode()).hexdigest() + ":" + username
     grants = bound.sql(
         "START TRANSACTION; "
-        "INSERT INTO eqdkp10_users (username,user_password,user_email,auth_account,rules) "
-        f"VALUES ('{username}','{password_hash}','','',1); "
+        "INSERT INTO eqdkp10_users (username,user_password,user_email,auth_account,rules,exchange_key) "
+        f"VALUES ('{username}','{password_hash}','','',1,{NEW_API_KEY}); "
         "INSERT INTO eqdkp10_auth_users (user_id,auth_id,auth_setting) "
         "SELECT LAST_INSERT_ID(),auth_id,'Y' FROM eqdkp10_auth_options "
         f"WHERE auth_value IN ({permissions}); SELECT ROW_COUNT(); COMMIT;"
@@ -739,8 +813,8 @@ def provision_member(bound):
     password_hash = hashlib.sha512((username + password).encode()).hexdigest() + ":" + username
     grants = bound.sql(
         "START TRANSACTION; "
-        "INSERT INTO eqdkp10_users (username,user_password,user_email,auth_account,rules) "
-        f"VALUES ('{username}','{password_hash}','','',1); "
+        "INSERT INTO eqdkp10_users (username,user_password,user_email,auth_account,rules,exchange_key) "
+        f"VALUES ('{username}','{password_hash}','','',1,{NEW_API_KEY}); "
         "INSERT INTO eqdkp10_groups_users (group_id,user_id) "
         f"VALUES ({int(group)},LAST_INSERT_ID()); SELECT ROW_COUNT(); COMMIT;"
     )
@@ -821,13 +895,42 @@ def gate_readback(bound):
     identity = verify_database(bound)
     member = json.loads((PRIVATE / "credentials/member.json").read_text())["username"]
     require(re.fullmatch(r"CloneMember[0-9a-f]{8}", member), "unexpected local member")
-    marker, = bound.sql(
-        "SELECT SHA2(JSON_ARRAY(user_timezone,user_date_short,user_date_long),256) "
-        f"FROM eqdkp10_users WHERE username='{member}';"
+    rows = bound.sql(
+        "SELECT SHA2(JSON_ARRAY(c.id,c.text),256) FROM eqdkp10_comments c "
+        "JOIN eqdkp10_users u ON c.userid=u.user_id AND c.attach_id=CAST(u.user_id AS CHAR) "
+        f"WHERE u.username='{member}' AND c.page='userwall' ORDER BY c.id;"
     )
-    require(re.fullmatch(r"[a-f0-9]{64}", marker), "member state readback failed")
+    require(all(re.fullmatch(r"[a-f0-9]{64}", row) for row in rows), "member wall readback failed")
+    marker = hashlib.sha256("\n".join(rows).encode()).hexdigest()
     db = hashlib.sha256(identity.encode()).hexdigest()
-    print(f"Gate port={PORT} source={CANDIDATE} database={db} member-settings={marker}")
+    print(f"Gate port={PORT} source={CANDIDATE} database={db} member-wall={marker}")
+
+
+def diagnostics(bound):
+    bound.readback()
+    safe_state(bound)
+    verify_database(bound)
+    log = PRIVATE / "web/data" / DATA_FOLDER / "tmp/phase1-php-errors.log"
+    offset = log.stat().st_size if log.exists() else 0
+    tag = "PHASE1-BOOTSTRAP-" + secrets.token_hex(8)
+    probe = (
+        f'$_SERVER["HTTP_HOST"]="127.0.0.1:{PORT}"; '
+        '$_SERVER["REMOTE_ADDR"]="127.0.0.1"; $_SERVER["REQUEST_URI"]="/"; '
+        '$_SERVER["SERVER_PORT"]="80"; $_SERVER["SERVER_NAME"]="localhost"; '
+        '$_SERVER["SCRIPT_NAME"]="/index.php"; $_SERVER["PHP_SELF"]="/index.php"; '
+        '$_SERVER["REQUEST_METHOD"]="GET"; '
+        'define("EQDKP_INC", true); require "./common.php"; '
+        'if (!defined("DEBUG") || DEBUG !== 0 || defined("NO_PHP_LOGGING") || ini_get("display_errors")) exit(2); '
+        f'trigger_error("{tag}", E_USER_WARNING); trigger_error("{tag}", E_USER_DEPRECATED); echo "bootstrap ok";'
+    )
+    output = bound.dc("exec", "-T", "--user", "www-data", "--workdir", "/var/www/html", "app", "php", "-r", probe)
+    require(output == b"bootstrap ok", "unexpected post-bootstrap control output")
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        recent = stream.read()
+    for level in ("Warning", "Deprecated"):
+        require(f"PHP {level}:  {tag}".encode() in recent, "post-bootstrap diagnostic absent from private log")
+    print("Portal bootstrap logged warning and deprecation privately with display disabled")
 
 def require_no_listener():
     require(not listener_rows(), "an owned host TCP listener remains")
@@ -950,6 +1053,28 @@ def start_reference(bound, *, restart=False):
         bound.dc("up", "-d", "--no-build", "--", "portal")
 
 
+def resume_reference(bound):
+    require(REFERENCE, "reference lifecycle requires the dedicated reference project")
+    model = bound.inspect_model()
+    bound.start_guard(PROJECT, MODEL, bound.source, model, state=PRIVATE)
+    require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
+            "closed state with verified safe configuration is required")
+    resources = bound.resources()
+    require(set(resources) == {"portal", "app", "db"} and not any(item["State"]["Running"] for item in resources.values()),
+            "expected the existing stopped reference services")
+    require(resources["db"]["Id"] == database_checkpoint().splitlines()[0], "verified database identity differs")
+    require_no_listener()
+    bound.dc("start", "db")
+    deadline = time.monotonic() + 40
+    while bound.resources()["db"]["State"]["Health"]["Status"] != "healthy":
+        require(time.monotonic() < deadline, "stopped reference database did not become healthy")
+        time.sleep(1)
+    verify_database(bound)
+    verify_api_credentials(bound)
+    bound.dc("start", "app", "portal")
+    reopen(bound)
+
+
 def main(action, operands):
     if action not in {"stop", "teardown"}:
         require_candidate()
@@ -991,7 +1116,7 @@ def main(action, operands):
         require(result.returncode == 0, "launcher restore gate failed")
         return
     bound = Bound()
-    if action in {"arm", "activate", "stop", "reopen", "teardown", "start-reference", "restart-reference",
+    if action in {"arm", "activate", "stop", "reopen", "teardown", "start-reference", "restart-reference", "resume-reference",
                   "provision-member", "provision-importer"}:
         with bound.lifecycle(PROJECT):
             require_owned()
@@ -1003,6 +1128,8 @@ def main(action, operands):
 def operate(action, bound):
     if action in {"start-reference", "restart-reference"}:
         start_reference(bound, restart=action == "restart-reference")
+    elif action == "resume-reference":
+        resume_reference(bound)
     elif action == "readback":
         bound.readback()
     elif action == "start-readback":
@@ -1036,6 +1163,8 @@ def operate(action, bound):
         observe_smoke(bound)
     elif action == "gate-readback":
         gate_readback(bound)
+    elif action == "diagnostics":
+        diagnostics(bound)
     elif action == "provision-importer":
         verify_database(bound)
         provision_importer(bound)
@@ -1044,8 +1173,8 @@ def operate(action, bound):
     elif action in {"attendance-before", "attendance-after", "attendance-delta"}:
         observe_attendance(bound, action)
     elif action == "stop":
-        READY.unlink(missing_ok=True)
         bound.resources()
+        READY.unlink(missing_ok=True)
         bound.dc("stop", "--timeout", "10", "portal", "app", "db")
         require(not any(item["State"]["Running"] for item in bound.resources().values()),
                 "an owned service is still running")

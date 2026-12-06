@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from stage import (
-    CLONE_READINESS_RUNNER, CLONE_RESTORE_RUNNER, CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, PHP83_STATE_RUNNER, RUNNER,
+    CLONE_READINESS_RUNNER, CLONE_RESTORE_RUNNER, CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, PHP83_STATE_RUNNER, PHP83_TOOLS_RUNNER, RUNNER,
     digest, manifest, read_regular, require, verify_toolkit,
 )
 
@@ -66,12 +66,12 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
         verify_toolkit(toolkit, corrected=True, functional=True)
         verify_toolkit(previous_toolkit, corrected=True, functional=True)
     else:
-        verify_toolkit(toolkit, corrected=True, php83_state=True)
+        verify_toolkit(toolkit, corrected=True, php83_tools=True)
         prior_runner = digest(read_regular(previous_toolkit / RUNNER)[0])
         verify_toolkit(previous_toolkit, corrected=True, review2=True, functional=prior_runner == FUNCTIONAL_RUNNER,
                        clone_review=prior_runner == CLONE_REVIEW_RUNNER,
                        clone_readiness=prior_runner == CLONE_READINESS_RUNNER, clone_restore=prior_runner == CLONE_RESTORE_RUNNER,
-                       php83_state=prior_runner == PHP83_STATE_RUNNER)
+                       php83_state=prior_runner == PHP83_STATE_RUNNER, php83_tools=prior_runner == PHP83_TOOLS_RUNNER)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):

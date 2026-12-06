@@ -96,6 +96,41 @@ with TemporaryDirectory() as directory:
 print("Recorded startup closed stale readiness. Healthy replacement and schema drift stayed closed. Same DB reopened without restore.")
 
 with TemporaryDirectory() as directory:
+    ready = Path(directory) / "ready"
+    ready.touch()
+    bound = Mock(resources=Mock(side_effect=Rejected("unexpected container in project scope")))
+    with patch.object(portal_ops, "READY", ready):
+        rejects(lambda: portal_ops.operate("stop", bound), "unexpected container in project scope")
+    assert ready.is_file(), "rejected stop removed readiness"
+    bound.dc.assert_not_called()
+print("Rejected stop preserved readiness and issued no Compose stop")
+
+with TemporaryDirectory() as directory:
+    cache = Path(directory)
+    inherited, first, second = "a" * 64, "b" * 64, "c" * 64
+    with patch.object(portal_ops, "CACHE", cache):
+        portal_ops.write(cache / "retired-api-fingerprints.json", json.dumps([inherited]))
+        for observed in ([first, inherited], [first, first]):
+            bound = Mock(sql=Mock(side_effect=[["2", "0"], observed]))
+            rejects(lambda: portal_ops.verify_api_credentials(bound), "shared or inherited API credential remains")
+        bound = Mock(sql=Mock(side_effect=[["2", "0"], [first, second]]))
+        portal_ops.verify_api_credentials(bound)
+print("API retirement invariant rejected retained and shared fingerprints")
+
+with TemporaryDirectory() as directory:
+    cache = Path(directory)
+    ready = cache / "ready"
+    portal_ops.write(cache / "safe-settings-complete", revision)
+    portal_ops.write(cache / "retained-db", "a" * 64 + "\n12:34")
+    resources = {name: {"Id": "b" * 64, "State": {"Running": False}} for name in ("app", "portal", "db")}
+    bound = Mock(resources=Mock(return_value=resources))
+    with patch.multiple(portal_ops, CACHE=cache, READY=ready, REFERENCE=True):
+        rejects(lambda: portal_ops.resume_reference(bound), "verified database identity differs")
+    assert not ready.exists()
+    bound.dc.assert_not_called()
+print("Reference resume rejected a stopped replacement database before Compose start")
+
+with TemporaryDirectory() as directory:
     project = Path(directory)
     state = project / ".local/portal-state"
     state.mkdir(mode=0o700, parents=True)

@@ -47,7 +47,6 @@ def render(project, checkout, revision, destination, *, reference_port=None):
     if reference_port is not None:
         assert 1024 <= reference_port <= 65535 and reference_port != port
         install = project / ".local/php83-main/runtime"
-        assert destination == install
         model_id = "stressfrei-php83-main"
         state = project / ".local/portal-state-php83-main"
         checks = project / ".local/dev-cache/stressfrei-php83-main"

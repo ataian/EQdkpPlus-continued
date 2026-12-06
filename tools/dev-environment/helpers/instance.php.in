@@ -11,5 +11,4 @@ $dbpass = parse_ini_file('/run/secrets/portal_app', true, INI_SCANNER_RAW)['clie
 $table_prefix = 'eqdkp10_';
 $encryptionKey = '@FRESH_KEY@';
 define('EQDKP_INSTALLED', true);
-define('NO_PHP_LOGGING', true);
 define('NO_CONFIG_CACHE', true);
