@@ -1031,7 +1031,9 @@ function truncate($text, $length = 100, $ending = '…', $exact = true, $conside
 function get_first_image($strHTML, $blnGetFullImage = false){
 	if (class_exists("DOMDocument")){
 		$dom = new DOMDocument();
-		$dom->loadHTML('<html><body>'.$strHTML.'</body></html>');
+		// Article text may contain literal ampersands after entity decoding.
+		$fragment = preg_replace('/&(?![#a-z])/i', '&amp;', $strHTML);
+		$dom->loadHTML('<html><body>'.$fragment.'</body></html>');
 		$images = $dom->getElementsByTagName('img');
 		 foreach ($images as $image) {
 			$src = $image->getAttribute('src');

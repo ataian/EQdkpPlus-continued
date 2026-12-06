@@ -112,6 +112,12 @@ if (unserialize_noclasses(null) !== false ||
     throw new LogicException('Optional serialized article data changed');
 }
 
+$firstImage = get_first_image('<p>Málaga & Zürich</p><img src="https://fixture.invalid/art.png?a=1&amp;b=2">');
+if ($firstImage !== 'https://fixture.invalid/art.png?a=1&b=2') {
+    throw new LogicException('Article preview changed the image URL');
+}
+echo "Article preview preserved the image URL with a literal ampersand in the body\n";
+
 $input = new input();
 $input->_caching = false;
 $legacy = filter_id('string');

@@ -27,6 +27,8 @@ abstract class html {
 	// field type
 	protected static $type = '';
 	public $id, $value;
+	public $lang, $help, $dir_help, $default, $required;
+	public $dependency, $minlength, $maxlength, $placeholder;
 
 	protected static $ignore = array('text', 'text2', 'type');
 

@@ -50,7 +50,6 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hmultiselect extends html {
 
 	protected static $type = 'dropdown';
-	public $default;
 
 	public $name				= '';
 	public $options, $todisable, $selectedtext;

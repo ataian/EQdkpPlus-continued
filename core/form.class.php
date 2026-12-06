@@ -29,6 +29,7 @@ class form extends gen_class {
 	 *	the form_id is the identifier of the form, it should be unique and has otherwise no specific use
 	 */
 	public $form_id = '';
+	public $form_class = '';
 
 	public $use_tabs 		= false;
 	public $use_fieldsets 	= false;
@@ -451,7 +452,7 @@ class form extends gen_class {
 					'NAME'		=> $language,
 					'HELP'		=> $help_message,
 					'FIELD'		=> $field,
-				    'FIELDID'   => $options['id'],
+				    'FIELDID'   => $options['id'] ?? '',
 					'ID'		=> 'f_'.substr(md5($name), 0, 10),
 					'S_REQUIRED'=> (isset($options['required']) && $options['required']) ? true : false,
 				));

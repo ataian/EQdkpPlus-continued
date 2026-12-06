@@ -311,6 +311,7 @@ class editarticle_pageobject extends pageobject {
 	}
 
 	public function  display(){
+		$id = $this->in->get('aid', 0);
 		$this->tpl->add_js('jQuery.FrameDialog.closeDialog();');
 		$this->core->set_vars(array(
 			'page_title'		=> (($id) ? $this->user->lang('manage_articles').': '.$this->pdh->get('articles', 'title', array($id)) : $this->user->lang('add_new_article')),

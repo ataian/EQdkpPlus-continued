@@ -165,7 +165,7 @@ abstract class SettingsContainerAbstract implements SettingsContainerInterface{
 	/**
 	 * @inheritdoc
 	 */
-	public function jsonSerialize(){
+	public function jsonSerialize():array{
 		return $this->toArray();
 	}
 

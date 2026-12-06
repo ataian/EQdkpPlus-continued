@@ -37,6 +37,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hpassword extends html {
 
 	protected static $type = 'password';
+	public $class, $size, $equalto;
 
 	public $name				= '';
 	public $set_value			= false;
