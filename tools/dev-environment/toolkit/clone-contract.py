@@ -126,6 +126,11 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         assert result.returncode == 0, (mode, result.stderr)
         return result
 
+    styles = calendar("exchange-styles")
+    assert 'href="http://fixture.invalid/index.php?view=article&page=2&style=12">Málaga</a>' in styles.stdout
+    assert not styles.stderr, styles.stderr
+    print("Portal style chooser preserved the localized label and current page without PHP diagnostics")
+
     incoming = calendar("incoming")
     received = json.loads(incoming.stdout)
     assert [

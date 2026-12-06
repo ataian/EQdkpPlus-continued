@@ -74,6 +74,7 @@ class FixtureCalendar {
     public int $time = self::START;
     public string $header_format = '';
     public array $data = ['user_id' => -1];
+    public array $style = ['style_id' => 11];
     private static string $message;
 
     public function assign_vars($values): void { self::$message = $values['MSG_TEXT']; }
@@ -96,7 +97,11 @@ class FixtureCalendar {
 
     public function get($key, $field = '', $args = []) {
         return match ($key) {
-            'out' => 'icalfeed',
+            'out' => $GLOBALS['mode'] === 'exchange-styles' ? 'styles' : 'icalfeed',
+            'styles' => [
+                11 => ['template_path' => 'synthetic-current', 'style_name' => 'Current style'],
+                12 => ['template_path' => 'synthetic-localized', 'style_name' => 'Málaga'],
+            ],
             'module' => 'calendar',
             'key' => match ($GLOBALS['mode']) {
                 'exchange-denied' => '',
@@ -171,6 +176,9 @@ class FixtureCalendar {
 final class registry {
     public static function register($name): FixtureCalendar { return new FixtureCalendar(); }
     public static function fetch($name): FixtureCalendar { return self::register($name); }
+    public static function get_const($name): string {
+        return $name === 'root_path' ? '/workspace/' : '/';
+    }
 }
 
 class pageobject {
@@ -185,6 +193,9 @@ class pageobject {
 
 $mode = $argv[1];
 date_default_timezone_set('UTC');
+if ($mode === 'exchange-styles') {
+    $_SERVER['HTTP_REFERER'] = 'http://fixture.invalid/index.php?view=article&style=11&page=2';
+}
 if (str_starts_with($mode, 'exchange')) {
     // exchange.php loads the operator fixture's common.php from its working directory.
     require '/workspace/exchange.php';
