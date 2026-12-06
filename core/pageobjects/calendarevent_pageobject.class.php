@@ -334,7 +334,7 @@ class calendarevent_pageobject extends pageobject {
 
 			//Send Notification to Raidlead, Creator and Admins
 			$raidleaders_chars	= ($eventdata['extension']['raidleader'] > 0) ? $eventdata['extension']['raidleader'] : array();
-			$arrSendTo			= $this->pdh->get('member', 'userid', array($raidleaders_chars));
+			$arrSendTo			= $this->pdh->get('member', 'userid', array($raidleaders_chars)) ?: array();
 			$arrSendTo[] 		= $this->pdh->get('calendar_events', 'creatorid', array($this->url_id));
 			$arrAdmins 			= $this->pdh->get('user', 'users_with_permission', array('a_cal_revent_conf'));
 			$arrSendTo			= array_merge($arrSendTo, $arrAdmins);
