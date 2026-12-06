@@ -48,6 +48,7 @@ function bootstrapItemsFixture() {
               'core/data_handler/plus_datahandler.class.php',
               'core/data_handler/includes/modules/read/pdh_r_generic.class.php',
               'core/data_handler/includes/modules/read/item/pdh_r_item.class.php',
+              'plugins/raidlogimport/includes/rli_parse.class.php',
               'plugins/raidlogimport/includes/rli_item.class.php'] as $file) {
         require SOURCE . $file;
     }
@@ -67,9 +68,10 @@ function bootstrapItemsFixture() {
     $template = new class {
         public $js = [];
         public $loots = [];
+        public $message;
         public function add_js($code, $type = 'docready') { $this->js[] = $code; }
         public function assign_block_vars($block, $values) { $this->loots[] = $values; }
-        public function assign_vars($values) {}
+        public function assign_vars($values) { $this->message = $values['MSG_TEXT'] ?? $this->message; }
         public function assign_var($key, $value) {}
         public function save_state($state) {}
         public function load_state($state) {}
@@ -85,7 +87,7 @@ function bootstrapItemsFixture() {
     };
     registry::$services = [
         'user' => $user, 'unused' => [], 'acl' => $acl, 'pdh_r_item' => $itemReader, 'pdh' => $pdh,
-        'tpl' => $template, 'template' => $template, 'SID' => '', 'root_path' => '/',
+        'tpl' => $template, 'template' => $template, 'SID' => '', 'root_path' => SOURCE,
         'env' => (object) ['phpself' => '/plugins/raidlogimport/admin/dkp.php'],
         'pdl' => new class { public function log(...$args) {} },
         'in' => new class {
@@ -133,8 +135,9 @@ function bootstrapItemsFixture() {
         },
         'member' => new class {
             public $name_ids = ['Fixture member' => 19];
+            public $writes = 0;
             public function display() {}
-            public function insert() {}
+            public function insert() { ++$this->writes; }
             public function get_for_dropdown($mode) { return $this->name_ids; }
         },
         'raid' => new class {
@@ -152,7 +155,17 @@ function bootstrapItemsFixture() {
                 $this->attendance[] = [1, 19];
             }
         },
-        'adj' => new class { public function display() {} },
+        'adj' => new class {
+            public $writes = 0;
+            public function display() {}
+            public function insert() { ++$this->writes; }
+        },
+        'parser' => new class extends rli_parse {
+            public function parse_string($log, $parser = false) {
+                expect($log === '<raid>café', 'Non-UTF-8 import changed the normalized bytes');
+                return parent::parse_string($log, $parser);
+            }
+        },
         'config' => new class { public function get($name) { return 0; } },
         'pm' => new class { public function get_data($plugin, $key) { return ''; } },
         'pdh_r_itempool' => new class {
@@ -211,6 +224,7 @@ function suggestions($names, $ids) {
 
 $diagnosticSeen = false;
 set_error_handler(static function ($level, $message, $file, $line) use (&$diagnosticSeen) {
+    if (!(error_reporting() & $level)) return false;
     echo basename($file) . ':' . $line . ' ' . $message . "\n";
     $diagnosticSeen = true;
     return true;
@@ -252,6 +266,13 @@ expect($raid->rows === [] && $raid->attendance === [] && $rli->queuedLoot === []
 requestItems($post + ['insert' => 'submit'], 'finish.html');
 expect($raid->rows === [1] && $raid->attendance === [[1, 19]] && array_column($rli->queuedLoot, 4) === [12.5],
        'The authorized control did not reach the recorders with the original loot value');
+$lootAfterSave = $rli->queuedLoot;
+requestItems(['checkraid' => 'submit', 'parser' => 'plus_format', 'log' => "<raid>caf\xe9"], 'message.html');
+expect(registry::fetch('tpl')->message === 'xml_error', 'Malformed XML did not show the parser error');
+expect($raid->rows === [1] && $raid->attendance === [[1, 19]] && $rli->queuedLoot === $lootAfterSave &&
+       registry::fetch('member')->writes === 1 && registry::fetch('adj')->writes === 0 &&
+       registry::fetch('pdh')->writes === [['rli_item', 'add', ['42', 2, 3]]],
+       'Malformed XML changed an existing record');
 restore_error_handler();
 expect(!$diagnosticSeen, 'Raid-Log-Import emitted PHP diagnostics');
-echo "Items form, itempool redisplay, summary, review errors, and authorized/denied controller controls passed\n";
+echo "Items form, itempool redisplay, summary, review errors, authorized/denied writes and malformed XML controls passed\n";
