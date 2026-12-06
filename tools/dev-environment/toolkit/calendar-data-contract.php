@@ -89,7 +89,7 @@ final class FixtureCalendarQuery {
 }
 
 abstract class pdh_r_generic {
-    public $db, $time, $user, $pdh, $pdc;
+    public $db, $time, $user, $pdh, $pdc, $bbcode;
 }
 
 class FixtureCalendar {
@@ -237,8 +237,10 @@ class FixtureCalendar {
 
 final class registry {
     public static ?FixtureCalendar $raid = null;
+    public static ?logs $auditLogs = null;
     public static function register($name): FixtureCalendar { return self::$raid ?? new FixtureCalendar(); }
-    public static function fetch($name): FixtureCalendar|string|null {
+    public static function fetch($name): FixtureCalendar|logs|string|null {
+        if ($name === 'logs') return self::$auditLogs;
         if ($GLOBALS['mode'] === 'appointment-form') {
             return match ($name) {
                 'config', 'jquery', 'pfh', 'tinyMCE', 'user' => self::$raid,
@@ -467,8 +469,9 @@ if ($mode === 'invited-raid-groups') {
 }
 if ($mode === 'attendee-writer') {
     error_reporting(E_ALL);
-    abstract class gen_class { public $db, $time, $pdh, $logs; }
+    abstract class gen_class { public $db, $time, $pdh, $logs, $user; }
     require '/workspace/core/logs.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/logs/pdh_r_logs.class.php';
     require '/workspace/core/data_handler/includes/modules/write/pdh_w_generic.class.php';
     require '/workspace/core/data_handler/includes/modules/write/calendar_raids_attendees/pdh_w_calendar_raids_attendees.class.php';
     require '/workspace/core/data_handler/includes/modules/read/calendar_raids_attendees/pdh_r_calendar_raids_attendees.class.php';
@@ -614,6 +617,7 @@ if ($mode === 'attendee-writer') {
                 'member' => $this->writer->pdh->get($key, $field, $args),
             };
         }
+        public function lang($key): string { return $key; }
         public function put($module, $action, $args) { return $this->writer->$action(...$args); }
         public function process_hook_queue(): void { ++$this->flushes; }
     };
@@ -665,6 +669,27 @@ if ($mode === 'attendee-writer') {
     if ($result !== false || $savedRow !== $expectedRow || array_slice($writer->audit, 5) !== [$roleAudit(null)] ||
         count($writer->pdh->hooks) !== 6 || $fixture->flushes !== 3) {
         throw new LogicException('Replacing a retired role must save the offered role and audit the missing old label');
+    }
+    registry::$auditLogs = $writer->logs;
+    $writer->logs->user = $fixture;
+    $auditReader = new pdh_r_logs();
+    $auditReader->user = $fixture;
+    $logRows = [
+        $writer->audit[4][1],
+        $writer->audit[5][1],
+        $writer->logs->diff(false, ['note' => null], ['note' => '{L_NOTE}']),
+    ];
+    (new ReflectionProperty(pdh_r_logs::class, 'objPagination'))->setValue($auditReader, new class($logRows) {
+        public function __construct(private array $rows) {}
+        public function get($id, $column): string { return serialize($this->rows[$id]); }
+    });
+    $ordinaryAudit = $auditReader->get_html_value(0);
+    $retiredAudit = $auditReader->get_html_value(1);
+    $emptyNoteAudit = $auditReader->get_html_value(2);
+    if (!str_contains($ordinaryAudit, '>Fixture role 2</td><td class="log-comp-pre">Fixture role 3</td>') ||
+        !str_contains($retiredAudit, 'word-break: break-word;"></td><td class="log-comp-pre">Fixture role 3</td>') ||
+        !str_contains($emptyNoteAudit, '>note:</td><td></td>')) {
+        throw new LogicException('Audit detail must render existing labels and leave SQL NULL text blank');
     }
     echo 'Production attendee writer preserved status and native same-status edits with audited success and bounded rejection';
     exit;
@@ -939,12 +964,14 @@ if (str_starts_with($mode, 'signup-')) {
     exit;
 }
 if ($mode === 'raid-render') {
-    abstract class gen_class { public $pdh, $pfh, $root_path, $server_path; }
+    abstract class gen_class { public $pdh, $pfh, $root_path, $server_path, $pm; }
     require '/workspace/core/game.class.php';
     require '/workspace/core/pageobjects/calendar_pageobject.class.php';
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
     require '/workspace/core/data_handler/includes/modules/read/roles/pdh_r_roles.class.php';
     require '/workspace/core/data_handler/includes/modules/read/user/pdh_r_user.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/calendar_events/pdh_r_calendar_events.class.php';
+    require '/workspace/libraries/bbcode/bbcode.class.php';
     require '/workspace/core/html/hdropdown.class.php';
 
     $fixture = new class extends FixtureCalendar {
@@ -957,6 +984,8 @@ if ($mode === 'raid-render') {
         public bool $ordinaryAttendee = false;
         public bool $canSeeNotes = false;
         public ?string $attendeeNote = '';
+        public ?string $eventNote = '';
+        private pdh_r_calendar_events $events;
         public string $raidName = 'Fixture %s';
         private pdh_r_user $reader;
         private pdh_r_roles $roles;
@@ -967,6 +996,8 @@ if ($mode === 'raid-render') {
             $this->time = self::START - 7200;
             $this->reader = new pdh_r_user();
             $this->reader->pdh = $this;
+            $this->events = new pdh_r_calendar_events();
+            $this->events->bbcode = (new ReflectionClass(bbcode::class))->newInstanceWithoutConstructor();
             $this->roles = new pdh_r_roles();
             $this->roles->pdc = $this;
             $this->roles->init();
@@ -980,6 +1011,7 @@ if ($mode === 'raid-render') {
         public function get($key, $field = '', $args = []) {
             $extension = ['calendarmode' => 'raid', 'raidmode' => $this->retiredRole ? 'role' : 'none', 'distribution' => [1 => 0],
                 'raid_eventid' => 12, 'raidleader' => 0, 'raid_value' => 0, 'deadlinedate' => 1, 'attendee_count' => 0];
+            $this->events->events = [42 => ['notes' => $this->eventNote]];
             return match ($key) {
                 'calendars' => $field === 'feed' ? '' : parent::get($key, $field, $args),
                 'event' => $field === 'name' ? $this->raidName : parent::get($key, $field, $args),
@@ -987,6 +1019,7 @@ if ($mode === 'raid-render') {
                     'id_list' => [42],
                     'calendartype' => 1,
                     'private_userperm' => true,
+                    'notes' => $this->events->get_notes(...$args),
                     'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END,
                         'extension' => $extension, 'closed' => 0, 'notes' => '', 'creator' => 31, 'calendar_id' => 5],
                     'extension' => $extension,
@@ -1070,6 +1103,12 @@ if ($mode === 'raid-render') {
         }
     }
     $fixture->hasGuest = false;
+    foreach ([[null, '', ''], ['[b]Fixture[/b] & text', '<b>Fixture</b> &amp; text', 'Fixture & text']] as [$raw, $html, $plain]) {
+        $fixture->eventNote = $raw;
+        if ($listing->get_json_helper(5)[0]['note'] !== $html || $fixture->get('calendar_events', 'notes', [42]) !== $plain) {
+            throw new LogicException('Native calendar must preserve empty or formatted event notes');
+        }
+    }
 
     $raid = (new ReflectionClass(calendarevent_pageobject::class))->newInstanceWithoutConstructor();
     $raid->acl = $raid->bbcode = $raid->comments = $raid->config = $raid->core = $raid->env = $raid->game = $fixture;
