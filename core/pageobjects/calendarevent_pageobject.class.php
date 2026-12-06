@@ -410,7 +410,7 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator add an unsigned char to the raid
 	public function add_notsigned_chars(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$this->pdh->put('calendar_raids_attendees', 'add_notsigned', array(
+			$accepted = $this->pdh->put('calendar_raids_attendees', 'add_notsigned', array(
 				$this->url_id,
 				$this->in->getArray('memberid', 'int'),
 				$this->in->get('notsigned_raidstatus', 1),
@@ -418,8 +418,7 @@ class calendarevent_pageobject extends pageobject {
 			));
 			$this->pdh->process_hook_queue();
 
-			// notify attendees
-			$this->notify_statuschange($this->url_id, $this->in->getArray('memberid', 'int'), $this->in->get('notsigned_raidstatus'));
+			$this->notify_statuschange($this->url_id, $accepted, $this->in->get('notsigned_raidstatus'));
 		}
 	}
 

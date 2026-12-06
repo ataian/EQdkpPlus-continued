@@ -172,6 +172,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 		}
 
 		public function add_notsigned($eventid, $memberids, $status, $roles=false){
+			$accepted = array();
 			if(is_array($memberids)){
 				foreach($memberids as $realmemids){
 					// check if the attendee is already in the database
@@ -179,10 +180,12 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 
 					// do the update
 					$role = (isset($roles[$realmemids])) ? $roles[$realmemids] : '';
-					$this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
+					$result = $this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
+					if($result !== false) $accepted[] = $realmemids;
 				}
 			}
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
+			return $accepted;
 		}
 
 		public function toggle_twinks($eventid, $new_memid, $old_memid, $role){;
