@@ -118,6 +118,23 @@ if ($firstImage !== 'https://fixture.invalid/art.png?a=1&b=2') {
 }
 echo "Article preview preserved the image URL with a literal ampersand in the body\n";
 
+$firstImage = get_first_image('<preview-card><img src="https://fixture.invalid/first.png?a=1&amp;b=2"></preview-card>'
+    . '<img src="https://fixture.invalid/second.png">');
+if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || get_first_image('<preview-card></preview-card>') !== '') {
+    throw new LogicException('Article preview changed first-image selection or empty fallback');
+}
+foreach (['<p>Text</unmatched-preview>', '<font-face><p>Text</p></font-face>'] as $malformed) {
+    try {
+        get_first_image($malformed);
+        throw new LogicException('Article preview did not report unrelated malformed markup');
+    } catch (ErrorException $error) {
+        if ($error->getSeverity() !== E_WARNING || !str_starts_with($error->getMessage(), 'DOMDocument::loadHTML(): ')) {
+            throw $error;
+        }
+    }
+}
+echo "Article preview accepts custom element wrappers and reports other parser warnings\n";
+
 $input = new input();
 $input->_caching = false;
 $legacy = filter_id('string');
