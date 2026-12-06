@@ -6,7 +6,9 @@ if (PHP_SAPI !== 'cli') {
 
 define('EQDKP_INC', true);
 abstract class pdh_r_generic {}
+abstract class gen_class {}
 require '/workspace/core/core.functions.php';
+require '/workspace/core/input.class.php';
 require '/workspace/core/data_handler/includes/modules/read/articles/pdh_r_articles.class.php';
 require '/workspace/core/data_handler/includes/modules/read/article_categories/pdh_r_article_categories.class.php';
 
@@ -33,3 +35,53 @@ if (hasTags($articles) || $articles->get_tags(1) !== [] || $articles->get_votes_
     throw new LogicException('Fixture metadata did not decode as empty lists');
 }
 echo "Product readers returned empty lists for the synthetic article and category\n";
+
+
+set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
+$input = new input();
+$input->_caching = false;
+$legacy = filter_id('string');
+$title = 'Guild’s A & B';
+$values = [
+    $title,
+    "<b>Málaga</b> & \"O'Neil\"",
+    "Existing &amp; &#39; entities",
+    "Tags <em title=\"a > b\">with attributes</em>",
+    "A < B > C and a NUL\0 byte",
+    "HTML comment <!-- text --> and <?pi test ?>",
+    'Falls back on <img>',
+    '<b></b>',
+    '',
+    '0',
+];
+
+foreach ($values as $index => $text) {
+    $expected = filter_var($text, $legacy);
+    $input->inject('synthetic', $text);
+    if (sanitize($text) !== $expected ||
+        $input->get('synthetic', 'fallback') !== ($expected === '' ? 'fallback' : $expected)) {
+        throw new LogicException("Default text filtering diverged at synthetic value $index");
+    }
+    $expected = filter_var($text, $legacy, FILTER_FLAG_NO_ENCODE_QUOTES);
+    if ($input->get('synthetic', 'fallback', 'noencquotes') !== ($expected === '' ? 'fallback' : $expected)) {
+        throw new LogicException("The noencquotes input representation changed at synthetic value $index");
+    }
+}
+
+$nested = ['text' => $values, 'other' => ['empty' => '', 'number' => 42, 'zero' => false, 'null' => null]];
+$_POST['synthetic'] = $nested;
+if (sanitize($nested) !== filter_var_array($nested, $legacy) ||
+    $input->getArray('synthetic') !== filter_var_array($nested, $legacy) ||
+    $input->get('synthetic:text:0') !== $title) {
+    throw new LogicException('Nested input changed its values or shape');
+}
+
+$articles->articles[1]['title'] = $input->get('synthetic:text:0');
+if ($articles->get_title(1, true) !== $title) {
+    throw new LogicException('The article reader changed the synthetic stored title');
+}
+restore_error_handler();
+echo "Legacy shared text representations and synthetic article title passed\n";

@@ -278,7 +278,17 @@ function sanitize($input){
 		return array_map("sanitize", $input);
 	}
 
-	return filter_var($input, FILTER_SANITIZE_STRING);
+	return sanitizeText($input);
+}
+
+function sanitizeText($input, $encodeQuotes = true){
+	$text = filter_var($input, FILTER_UNSAFE_RAW);
+	if($text === false) return false;
+
+	if($encodeQuotes) $text = strtr($text, array("'" => '&#39;', '"' => '&#34;'));
+
+	// Keep the legacy filter's recognition of tag starts followed by whitespace.
+	return strip_tags(preg_replace('/<(?=[\x09-\x0d\x20])/', '<x', $text));
 }
 
 /**
@@ -1053,7 +1063,7 @@ function isFilelinkInFolder($strFilelink, $strFolder, $blnStrict=false){
 	}
 	$strFolder = str_replace(registry::get_const('root_path'), '', $strFolder);
 	
-	$strDocRoot = filter_var($_SERVER["DOCUMENT_ROOT"], FILTER_SANITIZE_STRING);
+	$strDocRoot = sanitizeText($_SERVER["DOCUMENT_ROOT"]);
 	$strDocRoot = str_replace(array('\\', '/'), DIRECTORY_SEPARATOR, $strDocRoot);
 	$strDocRoot = realpath($strDocRoot);
 	//Sometimes, the Document Root is wrong, e.g. on Uberspace
