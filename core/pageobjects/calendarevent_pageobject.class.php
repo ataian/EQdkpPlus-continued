@@ -108,9 +108,16 @@ class calendarevent_pageobject extends pageobject {
 			'S_COMMENTS'			=> false,
 		));
 
-		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
+		$title = $this->user->lang('view_logs');
+		if($this->pdh->get('calendar_events', 'private_userperm', array($this->url_id))){
+			$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
+			if(isset($eventdata['extension']['raid_eventid'], $eventdata['timestamp_start'])){
+				$title = $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])))
+					.', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+			}
+		}
 		$this->core->set_vars(array(
-			'page_title'		=> $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true),
+			'page_title'		=> $title,
 			'template_file'		=> 'calendar/viewlogs.html',
 			'header_format'		=> $this->simple_head,
 			'display'			=> true
