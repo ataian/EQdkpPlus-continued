@@ -147,6 +147,14 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert received["version"] == "iCalcreator 2.40.10"
     assert not incoming.stderr, incoming.stderr
 
+    duration = calendar("incoming-duration")
+    duration_events = {event["title"]: (event["start"], event["end"], event["allDay"])
+                       for event in json.loads(duration.stdout)["events"]}
+    assert duration_events["Duration without explicit end"] == ("2026-10-03 00:00", None, True), duration_events
+    assert duration_events["Málaga & a folded summary"] == ("2026-10-03 12:30", "2026-10-03 14:15", False)
+    assert not duration.stderr, duration.stderr
+    print("Incoming duration-only event keeps the legacy all-day presentation beside its timed control")
+
     mixed = calendar("incoming-custom-zone")
     mixed_events = {event["title"]: (event["start"], event["end"], event["allDay"])
                     for event in json.loads(mixed.stdout)["events"]}
@@ -163,7 +171,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         "appointment-edit-saved": "Appointment edit invitation policy preserved",
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
         "invited-raid-groups": "[false,true,false,false,true,true,true]",
-        "attendee-writer": "Production attendee writer preserved first signup and existing-row update",
+        "attendee-writer": "Production attendee writer preserved insert, update and unchanged bulk signup audit",
     }
     raid_failures = {}
     for mode, expected in raid_controls.items():
@@ -171,7 +179,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         if result.stderr or result.stdout != expected:
             raid_failures[mode] = (result.stdout, result.stderr)
     assert not raid_failures, raid_failures
-    print("Calendar groups and production attendee writer preserved invitation and row semantics")
+    print("Calendar groups and production attendee writer preserved invitation, row and repeat audit semantics")
 
     signup_modes = ("signup-single", "signup-single-group", "signup-single-failed", "signup-bulk", "signup-bulk-mixed", "signup-bulk-failed",
                     "signup-single-private", "signup-bulk-private",
@@ -261,11 +269,20 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     uninvited = calendar("exchange-uninvited")
     assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
     assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
-    cross_session = calendar("exchange-cross-session")
-    assert cross_session.stdout.count("BEGIN:VEVENT") == 1
-    assert "SUMMARY:Guild’s A & B" in cross_session.stdout and "Your status: Signed up" in cross_session.stdout
-    assert "TRIGGER:-PT1H" in cross_session.stdout
-    assert "Other private" not in cross_session.stdout and not cross_session.stderr, cross_session.stderr
+    for mode in ("exchange-reminder", "exchange-cross-session"):
+        result = calendar(mode)
+        components = [part.split("END:VEVENT\n", 1)[0].splitlines()
+                      for part in result.stdout.split("BEGIN:VEVENT\n")[1:]]
+        assert len(components) == 2, (mode, len(components))
+        original, reminder = components
+        assert "BEGIN:VALARM" not in original
+        alarm_at = reminder.index("BEGIN:VALARM")
+        assert reminder[:alarm_at] == original
+        assert reminder[alarm_at:] == ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Guild’s A & B",
+                                       "TRIGGER:-PT1H", "END:VALARM"]
+        assert "SUMMARY:Guild’s A & B" in original and "Your status: Signed up" in result.stdout
+        assert "Other private" not in result.stdout and not result.stderr, result.stderr
+    print("Permitted exchange feeds preserve the original event and its one-hour reminder variant")
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 
 # The whole-tree launcher check selects *.php. These shipped examples and the

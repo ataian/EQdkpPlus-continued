@@ -33,6 +33,15 @@ final class FixtureCalendarStream {
             'DTEND;VALUE=DATE:20261101',
             'SUMMARY:All-day synthetic',
             'END:VEVENT',
+            ...($GLOBALS['mode'] === 'incoming-duration' ? [
+                'BEGIN:VEVENT',
+                'UID:duration-synthetic',
+                'DTSTAMP:20261001T120000Z',
+                'DTSTART;TZID=Europe/Berlin:20261003T123000',
+                'DURATION:PT1H45M',
+                'SUMMARY:Duration without explicit end',
+                'END:VEVENT',
+            ] : []),
             ...($GLOBALS['mode'] === 'incoming-custom-zone' ? [
                 'BEGIN:VEVENT',
                 'UID:custom-zone-synthetic',
@@ -99,7 +108,7 @@ class FixtureCalendar {
     public function __construct() {
         $this->data['user_id'] = match ($GLOBALS['mode'] ?? '') {
             'exchange-cross-session' => 77,
-            'exchange-uninvited', 'exchange-denied' => 31,
+            'exchange-reminder', 'exchange-uninvited', 'exchange-denied' => 31,
             default => -1,
         };
         if (str_ends_with($GLOBALS['mode'] ?? '', '-group')) $this->raidInvites = [9, 8];
@@ -184,7 +193,7 @@ class FixtureCalendar {
             'timezone' => 'Europe/Berlin',
             'guildtag' => 'Synthetic',
             'calendar_raids_attendees' => $field === 'html_status'
-                ? (($GLOBALS['mode'] === 'exchange-cross-session' && $args === [42, 31, false]) ? '1' : '')
+                ? ((in_array($GLOBALS['mode'], ['exchange-reminder', 'exchange-cross-session'], true) && $args === [42, 31, false]) ? '1' : '')
                 : ($field === 'myattendees' && $this->existingAttendee ? ['member_id' => 17] : null),
             default => '',
         };
@@ -451,6 +460,7 @@ if ($mode === 'invited-raid-groups') {
     exit;
 }
 if ($mode === 'attendee-writer') {
+    error_reporting(E_ALL);
     abstract class gen_class { public $db, $time, $pdh, $logs; }
     require '/workspace/core/logs.class.php';
     require '/workspace/core/data_handler/includes/modules/write/pdh_w_generic.class.php';
@@ -517,11 +527,21 @@ if ($mode === 'attendee-writer') {
         throw new LogicException('Updating the existing signup changed its readback, audit or refresh behavior');
     }
     $prior = $query->row;
+    $writer->time->time += 60;
+    $repeat = $writer->update_status(42, 17, 2, 2, 9, 17, FixtureCalendar::NOTE);
+    $prior['timestamp_change'] = $writer->time->time;
+    $cache->setValue($reader, [42 => [17 => $query->row]]);
+    if ($repeat !== 0 || $reader->get_myattendees(42, 31) !== $prior ||
+        $writer->audit[2] !== ['calendar_log_charchanged', ['{L_MEMBER}' => 'Fixture member'], 42] ||
+        $writer->pdh->hooks !== array_fill(0, 3, ['calendar_raid_attendees_update', [42]])) {
+        throw new LogicException('Repeating the same signup changed its write, member-only audit or refresh behavior');
+    }
+    $prior = $query->row;
     $query->reject = true;
     $failedInsert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
     $failedUpdate = $writer->update_status(42, 17, 2, 1, 9, 17);
     if ($failedInsert !== false || $failedUpdate !== false || $query->row !== $prior ||
-        count($writer->audit) !== 2 || count($writer->pdh->hooks) !== 2) {
+        count($writer->audit) !== 3 || count($writer->pdh->hooks) !== 3) {
         throw new LogicException('Rejected attendance writes must leave rows, audit and refresh queue unchanged');
     }
     require '/workspace/libraries/dbal/dbal.class.php';
@@ -552,10 +572,10 @@ if ($mode === 'attendee-writer') {
     $rejectedInsert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
     $rejectedUpdate = $writer->update_status(42, 17, 2, 1, 9, 17);
     if ($rejectedInsert !== false || $rejectedUpdate !== false || $connection->attempts !== 2 ||
-        count($writer->audit) !== 2 || count($writer->pdh->hooks) !== 2) {
+        count($writer->audit) !== 3 || count($writer->pdh->hooks) !== 3) {
         throw new LogicException('Strict MySQLi rejection must keep the failed-write contract');
     }
-    echo 'Production attendee writer preserved first signup and existing-row update';
+    echo 'Production attendee writer preserved insert, update and unchanged bulk signup audit';
     exit;
 }
 if (str_starts_with($mode, 'dragdrop-')) {
