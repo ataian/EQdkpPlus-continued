@@ -472,6 +472,7 @@ if ($mode === 'attendee-writer') {
     require '/workspace/core/data_handler/includes/modules/write/pdh_w_generic.class.php';
     require '/workspace/core/data_handler/includes/modules/write/calendar_raids_attendees/pdh_w_calendar_raids_attendees.class.php';
     require '/workspace/core/data_handler/includes/modules/read/calendar_raids_attendees/pdh_r_calendar_raids_attendees.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/roles/pdh_r_roles.class.php';
     $query = new class {
         public array $row = [];
         public bool $reject = false;
@@ -503,14 +504,22 @@ if ($mode === 'attendee-writer') {
     $writer->db = $query;
     $writer->time = new FixtureCalendar();
     $writer->logs = (new ReflectionClass(logs::class))->newInstanceWithoutConstructor();
-    $writer->pdh = $reader->pdh = new class($reader) {
+    $roles = new pdh_r_roles();
+    $roles->pdc = new class {
+        public function get($key): array {
+            $names = [2 => 'Fixture role 2', 3 => 'Fixture role 3'];
+            return $key === 'pdh_roles_table.roles_id' ? $names : array_map(static fn($name) => ['name' => $name], $names);
+        }
+    };
+    $roles->init();
+    $writer->pdh = $reader->pdh = new class($reader, $roles) {
         public array $hooks = [];
-        public function __construct(private pdh_r_calendar_raids_attendees $reader) {}
+        public function __construct(private pdh_r_calendar_raids_attendees $reader, private pdh_r_roles $roles) {}
         public function get($module, $field, $args) {
             return match ([$module, $field]) {
                 ['member', 'connection_id'] => [17], ['member', 'name'] => 'Fixture member',
                 ['calendar_events', 'name'] => 'Fixture raid', ['raid_groups_members', 'memberships'] => [9],
-                ['roles', 'name'] => 'Fixture role '.$args[0],
+                ['roles', 'name'] => $this->roles->get_name(...$args),
                 ['calendar_raids_attendees', 'note'], ['calendar_raids_attendees', 'status'],
                 ['calendar_raids_attendees', 'role'] => $this->reader->{'get_'.$field}(...$args),
             };
@@ -595,7 +604,9 @@ if ($mode === 'attendee-writer') {
             return match ($key) {
                 'member_id', 'subscribed_member_id' => 17,
                 'signup_status' => 2, 'signupnote' => 'Updated synthetic note', 'member_role' => 3,
-                'calendar_events' => parent::get($key, $field, $args),
+                'calendar_events' => $field === 'data'
+                    ? ['closed' => 0, 'extension' => ['calendarmode' => 'raid', 'raidmode' => 'role']]
+                    : parent::get($key, $field, $args),
                 'calendar_raids_attendees' => match ($field) {
                     'myattendees' => ['member_id' => 17], 'in_db' => true,
                     default => $this->writer->pdh->get($key, $field, $args),
@@ -636,6 +647,24 @@ if ($mode === 'attendee-writer') {
         "Calendar attendance update_note rejected (MySQLi code 1062)\n".
         "Calendar attendance update_role rejected (MySQLi code 1062)\n") {
         throw new LogicException('Strict attendance rejection lacks the expected sanitized private diagnostic');
+    }
+    $roleAudit = static fn($old) => ['calendar_log_updatedrole', [
+        '{L_ROLE}' => ['old' => $old, 'new' => 'Fixture role 3', 'flag' => 0], '{L_MEMBER}' => 'Fixture member',
+    ], 42];
+    if ($writer->audit[4] !== $roleAudit('Fixture role 2') ||
+        $roles->get_roles_dropdown() !== [2 => 'Fixture role 2', 3 => 'Fixture role 3']) {
+        throw new LogicException('Valid role change must use the current names without changing the offered roles');
+    }
+
+    $query->row['member_role'] = 21;
+    $cache->setValue($reader, [42 => [17 => $query->row]]);
+    $result = $page->update_status();
+    $cache->setValue($reader, [42 => [17 => $query->row]]);
+    $savedRow = $reader->get_myattendees(42, 31);
+    ksort($savedRow);
+    if ($result !== false || $savedRow !== $expectedRow || array_slice($writer->audit, 5) !== [$roleAudit(null)] ||
+        count($writer->pdh->hooks) !== 6 || $fixture->flushes !== 3) {
+        throw new LogicException('Replacing a retired role must save the offered role and audit the missing old label');
     }
     echo 'Production attendee writer preserved status and native same-status edits with audited success and bounded rejection';
     exit;
@@ -925,6 +954,9 @@ if ($mode === 'raid-render') {
         public int $id = 31;
         public bool $hasGuest = false;
         public bool $retiredRole = false;
+        public bool $ordinaryAttendee = false;
+        public bool $canSeeNotes = false;
+        public ?string $attendeeNote = '';
         public string $raidName = 'Fixture %s';
         private pdh_r_user $reader;
         private pdh_r_roles $roles;
@@ -976,9 +1008,9 @@ if ($mode === 'raid-render') {
                 },
                 'calendar_raids_attendees' => match ($field) {
                     'myattendees' => null,
-                    'attendees', 'chars_with_wrong_role' => $this->retiredRole ? [17 => [
-                        'member_role' => 21, 'signup_status' => 1, 'timestamp_signup' => self::START,
-                        'timestamp_change' => 0, 'note' => '', 'random_value' => 0, 'signedbyadmin' => 0,
+                    'attendees', 'chars_with_wrong_role' => ($this->retiredRole || ($field === 'attendees' && $this->ordinaryAttendee)) ? [17 => [
+                        'member_role' => $this->retiredRole ? 21 : 1, 'signup_status' => 1, 'timestamp_signup' => self::START,
+                        'timestamp_change' => 0, 'note' => $this->attendeeNote, 'random_value' => 0, 'signedbyadmin' => 0,
                     ]] : null,
                     'status' => '4',
                     'html_status' => '',
@@ -1006,6 +1038,8 @@ if ($mode === 'raid-render') {
         public function assign_block_vars($block, $values): void { $this->blocks[$block][] = $values; }
         public function decode_entity($text): string { return $text; }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function get_groups_with_active_auth($right): array { return $right === 'u_calendar_raidnotes' ? [9] : []; }
+        public function check_group($groups, $die): bool { return $this->canSeeNotes && $groups === [9]; }
         public function FolderPath($folder, $type): string { return '/workspace/tools/dev-environment/'; }
         public function decorate($type, $id, ...$args) {
             return $type === 'roles'
@@ -1014,9 +1048,9 @@ if ($mode === 'raid-render') {
         }
         public function __call($method, $args) {
             return match ($method) {
-                'aget', 'maget', 'sort', 'get_groups_with_active_auth' => [],
+                'aget', 'maget', 'sort' => [],
                 'buildlink', 'get_name', 'simpleBuild' => '',
-                'check_group', 'exists', 'isRegistered', 'get_game_settings', 'callFunc' => false,
+                'exists', 'isRegistered', 'get_game_settings', 'callFunc' => false,
                 'json_dropdown', 'dd_ajax_request' => ['', ''],
                 'add_js', 'add_rssfeed', 'callSocialPlugins', 'Collapse', 'Dialog', 'SetVars' => null,
                 default => throw new LogicException('Unexpected raid fixture method '.$method),
@@ -1067,6 +1101,22 @@ if ($mode === 'raid-render') {
         $fixture->vars['page_title'] !== 'Fixture raid 100%, 10:30 10:30' ||
         !str_contains($fixture->decorate('roles', 1), "src='/games/wow/icons/roles/2.png'")) {
         throw new LogicException('Raid display must preserve valid role icons and show retired-role characters without an icon or guest');
+    }
+    $fixture->retiredRole = false;
+    $fixture->ordinaryAttendee = true;
+    $note = 'Fixture "note" & detail';
+    foreach ([[null, true], [$note, false], [$note, true]] as [$raw, $visible]) {
+        $fixture->attendeeNote = $raw;
+        $fixture->canSeeNotes = $visible;
+        $fixture->blocks = [];
+        $raid->display();
+        $rows = $fixture->blocks['raidstatus.classes.status'];
+        $publicNote = $visible && $raw !== null ? $raw : false;
+        $tooltip = $publicNote ? htmlspecialchars('<i class="fa fa-comment"></i> Fixture \'note\' & detail') : false;
+        if (count($rows) !== 1 || $rows[0]['NOTE'] !== ($raw ?? false) ||
+            $rows[0]['NOTE_PUBLIC'] !== $publicNote || $rows[0]['NOTE_TT'] !== $tooltip) {
+            throw new LogicException('Ordinary raid roster must preserve note text and its visibility or render no note for NULL');
+        }
     }
     echo 'Native raid rendering preserved status counts, member controls, character lookup and role icons';
     exit;
