@@ -102,7 +102,10 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 
 			// add log entry
 			$log_action = $this->logs->diff($arrOld, $arrNew, $arrLang);
-			if ($arrOld !== false && $arrOld['member'] == $arrNew['member']) $log_action['{L_MEMBER}'] = $this->pdh->get('member', 'name', array($memberid));
+			if ($arrOld !== false && $arrOld['member'] == $arrNew['member']) {
+				$log_action = $log_action ?: array();
+				$log_action['{L_MEMBER}'] = $this->pdh->get('member', 'name', array($memberid));
+			}
 
 			$this->log_insert('calendar_log_charchanged', $log_action, $eventid, $this->pdh->get('calendar_events', 'name', array($eventid)), true, 'calendar');
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
