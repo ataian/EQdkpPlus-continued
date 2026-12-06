@@ -756,8 +756,8 @@ def switch_revision(revision):
         require_candidate(revision)
         if revision == prior.revision:
             return
-        READY.unlink()
         publish_checkpoint(pending, f"{prior.revision}\n{revision}\n")
+        READY.unlink()
         target.dc("stop", "--timeout", "10", "portal", "app", timeout=None, pass_fds=(lock,))
         require({name for name, item in target.resources().items() if item["State"]["Running"]} == {"db"},
                 "expected only the retained database to be running")
