@@ -48,14 +48,15 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'member'=> $this->pdh->get('member', 'name', array($memberid)),
 					'status'=> '{LA_raidevent_raid_status['.$signupstatus.']}',
 				);
-				$objQuery = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
+				$statement = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
 					'member_id'				=> $memberid,
 					'note'					=> (trim($note) != '' && $oldnote != $note) ? $note : $oldnote,
 					'timestamp_change'		=> $this->time->time,
 					'raidgroup'				=> $raidgroup,
 					'member_role'			=> $memberrole,
 					'signup_status'			=> $signupstatus,
-				))->execute($signed_memberid, $eventid);
+				));
+				$objQuery = $this->execute_status_write($statement, $signed_memberid, $eventid);
 
 				if(!$objQuery) return false;
 				$affectedID	= 0;
@@ -66,7 +67,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					$memberships = $this->pdh->get('raid_groups_members', 'memberships', array($memberid));
 					$raidgroup_new = array_shift($memberships);
 				}
-				$objQuery = $this->db->prepare("INSERT INTO __calendar_raid_attendees :p")->set(array(
+				$statement = $this->db->prepare("INSERT INTO __calendar_raid_attendees :p")->set(array(
 					'note'					=> $note,
 					'member_id'				=> $memberid,
 					'calendar_events_id'	=> $eventid,
@@ -76,7 +77,8 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'member_role'			=> $memberrole,
 					'signup_status'			=> $signupstatus,
 					'signedbyadmin'			=> $signedbyadmin
-				))->execute();
+				));
+				$objQuery = $this->execute_status_write($statement);
 
 				if(!$objQuery) return false;
 				$affectedID	= (int)$objQuery->insertId;
@@ -106,6 +108,14 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
 
 			return $affectedID;
+		}
+
+		private function execute_status_write($statement, ...$args){
+			try {
+				return $statement->execute(...$args);
+			} catch (\mysqli_sql_exception $exception) {
+				return false;
+			}
 		}
 
 		public function moderate_status($eventid, $status, $memberids){
