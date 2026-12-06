@@ -77,12 +77,12 @@ class registry {
 }
 function register($name) { return null; }
 
-require '/workspace/maintenance/includes/tasks/update_2000/update_2000.class.php';
+require '/workspace/maintenance/includes/tasks/update_2380/update_2380.class.php';
 
 $startupErrors = [];
 try {
-    $task = new update_2000();
-    if (($task->langs['english']['update_2000'] ?? null) !== 'EQdkp Plus 2.0 Migrate from 1.x') {
+    $task = new update_2380();
+    if (($task->langs['english']['update_2380'] ?? null) !== 'EQdkp Plus 2.3.8 Update') {
         throw new LogicException('Maintenance update description changed');
     }
 } catch (ErrorException $error) {
