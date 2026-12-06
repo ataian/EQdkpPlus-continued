@@ -174,7 +174,8 @@ class FixtureCalendar {
 }
 
 final class registry {
-    public static function register($name): FixtureCalendar { return new FixtureCalendar(); }
+    public static ?FixtureCalendar $raid = null;
+    public static function register($name): FixtureCalendar { return self::$raid ?? new FixtureCalendar(); }
     public static function fetch($name): FixtureCalendar { return self::register($name); }
     public static function get_const($name): string {
         return $name === 'root_path' ? '/workspace/' : '/';
@@ -185,10 +186,15 @@ class pageobject {
     public $root_path = '/workspace/';
     public $url_id = 42;
     public $in, $time, $pdh, $config, $user, $routing;
+    public $acl, $bbcode, $comments, $core, $env, $game, $hooks, $jquery, $social, $tpl;
+    public $strPath = '/raid', $SID = '?', $server_path = '/', $simple_head = '';
 
     public function __construct() {
         $this->in = $this->time = $this->pdh = $this->config = $this->user = $this->routing = new FixtureCalendar();
     }
+
+    protected function CSRFGetToken($action): string { return 'synthetic'; }
+    public function set_vars($values): void { $this->tpl->set_vars($values); }
 }
 
 $mode = $argv[1];
@@ -223,6 +229,116 @@ if (str_starts_with($mode, 'exchange')) {
 
 define('EQDKP_INC', true);
 require '/workspace/core/core.functions.php';
+if ($mode === 'raid-render') {
+    require '/workspace/core/pageobjects/calendar_pageobject.class.php';
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    require '/workspace/core/data_handler/includes/modules/read/user/pdh_r_user.class.php';
+    require '/workspace/core/html/hdropdown.class.php';
+
+    $fixture = new class extends FixtureCalendar {
+        public array $vars = [];
+        public array $characters = [];
+        public bool $hasGuest = false;
+        private pdh_r_user $reader;
+
+        public function __construct() {
+            $this->data['user_id'] = 31;
+            $this->time = self::START - 7200;
+            $this->reader = new pdh_r_user();
+            $this->reader->pdh = $this;
+        }
+
+        public function get($key, $field = '', $args = []) {
+            $extension = ['calendarmode' => 'raid', 'raidmode' => 'none', 'distribution' => [1 => 0],
+                'raid_eventid' => 12, 'raidleader' => 0, 'raid_value' => 0, 'deadlinedate' => 1, 'attendee_count' => 0];
+            return match ($key) {
+                'calendars' => $field === 'feed' ? '' : parent::get($key, $field, $args),
+                'calendar_events' => match ($field) {
+                    'id_list' => [42],
+                    'calendartype' => 1,
+                    'private_userperm' => true,
+                    'data' => ['timestamp_start' => self::START, 'timestamp_end' => self::END,
+                        'extension' => $extension, 'closed' => 0, 'notes' => '', 'creator' => 31, 'calendar_id' => 5],
+                    'extension' => $extension,
+                    'next_raid', 'prev_raid', 'raidstatus', 'transformed_raid_link', 'raid_raidgroups', 'creatorid' => 0,
+                    default => parent::get($key, $field, $args),
+                },
+                'member' => match ($field) {
+                    'connection_id' => $this->characters ?: false,
+                    'mainid' => $args === [17] ? 12 : false,
+                    default => [],
+                },
+                'user' => match ($field) {
+                    'mainchar' => $this->reader->get_mainchar($args[0]),
+                    'name' => 'Synthetic member',
+                    default => [],
+                },
+                'calendar_raids_attendees' => match ($field) {
+                    'myattendees', 'attendees' => null,
+                    'status' => '4',
+                    'html_status' => '',
+                    default => [],
+                },
+                'calendar_raids_guests' => $field === 'count' ? 0 : ($this->hasGuest ? [['status' => 1, 'name' => 'Guest']] : []),
+                'calendar_raid_guests' => $this->hasGuest ? 1 : 0,
+                'calendar_raid_status' => [0, 1, 2, 3, 4],
+                'calendar_raid_status_user' => [1, 2, 3],
+                'calendar_raid_nsfilter', 'roles' => [],
+                'article_categories' => ['social_share_buttons' => false],
+                default => parent::get($key, $field, $args),
+            };
+        }
+
+        public function assign_vars($values): void { $this->vars = $values + $this->vars; }
+        public function set_vars($values): void { $this->assign_vars($values); }
+        public function build($page, $title = '', $id = 0): string { return parent::build($page, $title, $id); }
+        public function lang($key): string { return is_array($key) ? 'Status '.$key[1] : $key; }
+        public function build_dropdown_menu($title, $items, $class): array { return $items; }
+        public function get_primary_classes($filter): array { return [1 => 'Synthetic class']; }
+        public function decode_entity($text): string { return $text; }
+        public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function __call($method, $args) {
+            return match ($method) {
+                'aget', 'maget', 'sort', 'get_groups_with_active_auth' => [],
+                'buildlink', 'decorate' => '',
+                'check_group', 'exists', 'isRegistered' => false,
+                'add_js', 'add_rssfeed', 'assign_block_vars', 'callSocialPlugins', 'Collapse', 'Dialog', 'SetVars' => null,
+                default => throw new LogicException('Unexpected raid fixture method '.$method),
+            };
+        }
+    };
+
+    registry::$raid = $fixture;
+    $listing = (new ReflectionClass(calendar_pageobject::class))->newInstanceWithoutConstructor();
+    $listing->config = $listing->in = $listing->pdh = $listing->routing = $listing->time = $listing->user = $fixture;
+    foreach ([0, 1] as $count) {
+        $fixture->hasGuest = $count === 1;
+        $events = $listing->get_json_helper(5);
+        if (count($events) !== 1 || $events[0]['editable'] ||
+            !str_contains($events[0]['rstatusdata'], 'raid_status1">Status 1: '.$count.'</div>')) {
+            throw new LogicException('Member raid listing must keep read-only status counts');
+        }
+    }
+    $fixture->hasGuest = false;
+
+    $raid = (new ReflectionClass(calendarevent_pageobject::class))->newInstanceWithoutConstructor();
+    $raid->acl = $raid->bbcode = $raid->comments = $raid->config = $raid->core = $raid->env = $raid->game = $fixture;
+    $raid->hooks = $raid->in = $raid->jquery = $raid->pdh = $raid->routing = $raid->social = $raid->time = $raid->tpl = $raid->user = $fixture;
+    $raid->display();
+    $vars = $fixture->vars;
+    if (!$vars['NO_CHAR_ASSIGNED'] || $vars['IS_SIGNEDIN'] || $vars['SUBSCRIBED_MEMBER_ID'] !== null ||
+        $vars['PLAYER_NOTE'] !== null || $vars['MENU_OPTIONS'][1]['perm'] || !$vars['MENU_OPTIONS'][5]['perm'] ||
+        !str_contains($vars['DD_RAIDGROUPS'], 'onchange=') || $vars['template_file'] !== 'calendar/viewcalraid.html' ||
+        $fixture->get('user', 'mainchar', [31]) !== false) {
+        throw new LogicException('Raid display must preserve no-character/no-signup output and member controls');
+    }
+    $fixture->characters = [17];
+    if ($fixture->get('user', 'mainchar', [31]) !== 12) {
+        throw new LogicException('Main character lookup must preserve the linked character result');
+    }
+    echo 'Native raid rendering preserved status counts, member controls and character lookup';
+    exit;
+}
 if ($mode === 'offline-tooltip') {
     if (function_exists('curl_exec') || ini_get('allow_url_fopen')) {
         throw new LogicException('Tooltip fixture needs disabled outbound transports');

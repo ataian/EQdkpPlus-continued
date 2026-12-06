@@ -152,6 +152,11 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert [event["url"] for event in events] == ["/calendarevent/Málaga synthetic appointment-45"]
     assert not native.stderr, native.stderr
 
+    raid_render = calendar("raid-render")
+    assert raid_render.stdout == "Native raid rendering preserved status counts, member controls and character lookup"
+    assert not raid_render.stderr, raid_render.stderr
+    print(raid_render.stdout)
+
     negative_regressions = {
         "exchange-no-host": subprocess.run(
             ["php", "-d", "display_errors=stderr", assets / "toolkit/calendar-data-contract.php", "exchange-no-host"],
