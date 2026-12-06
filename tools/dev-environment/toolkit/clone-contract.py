@@ -171,7 +171,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         "appointment-edit-saved": "Appointment edit invitation policy preserved",
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
         "invited-raid-groups": "[false,true,false,false,true,true,true]",
-        "attendee-writer": "Production attendee writer preserved insert, update and unchanged bulk signup audit",
+        "attendee-writer": "Production attendee writer preserved status and native same-status edits with audited success and bounded rejection",
     }
     raid_failures = {}
     for mode, expected in raid_controls.items():
@@ -269,7 +269,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     uninvited = calendar("exchange-uninvited")
     assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
     assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
-    for mode in ("exchange-reminder", "exchange-cross-session"):
+    for mode in ("exchange-reminder", "exchange-cross-session", "exchange-fold"):
         result = calendar(mode)
         components = [part.split("END:VEVENT\n", 1)[0].splitlines()
                       for part in result.stdout.split("BEGIN:VEVENT\n")[1:]]
@@ -282,6 +282,16 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
                                        "TRIGGER:-PT1H", "END:VALARM"]
         assert "SUMMARY:Guild’s A & B" in original and "Your status: Signed up" in result.stdout
         assert "Other private" not in result.stdout and not result.stderr, result.stderr
+        if mode == "exchange-fold":
+            description_at = next(index for index, line in enumerate(original) if line.startswith("DESCRIPTION:"))
+            first, continuation = original[description_at:description_at + 2]
+            assert 74 <= len(first.encode()) <= 75 and continuation == r" \n", (first, continuation)
+            escaped_break = chr(92) * 2 + "n"
+            assert first + continuation[1:] == (
+                "DESCRIPTION:Synthetic note" + escaped_break + "Your status: Signed up" +
+                escaped_break * 2 + "Signed up (1): Li" + escaped_break
+            )
+            assert "\x00" not in result.stdout
     print("Permitted exchange feeds preserve the original event and its one-hour reminder variant")
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 

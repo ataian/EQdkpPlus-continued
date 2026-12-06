@@ -108,7 +108,7 @@ class FixtureCalendar {
     public function __construct() {
         $this->data['user_id'] = match ($GLOBALS['mode'] ?? '') {
             'exchange-cross-session' => 77,
-            'exchange-reminder', 'exchange-uninvited', 'exchange-denied' => 31,
+            'exchange-reminder', 'exchange-fold', 'exchange-uninvited', 'exchange-denied' => 31,
             default => -1,
         };
         if (str_ends_with($GLOBALS['mode'] ?? '', '-group')) $this->raidInvites = [9, 8];
@@ -167,7 +167,8 @@ class FixtureCalendar {
             },
             'eventid' => 42,
             'event' => self::TITLE,
-            'member' => match ($args[0] ?? 0) { 31 => [17], 77 => [18], default => [] },
+            'member' => $GLOBALS['mode'] === 'exchange-fold' && $field === 'name' && $args === [17]
+                ? 'Li' : match ($args[0] ?? 0) { 31 => [17], 77 => [18], default => [] },
             'raid_groups_members' => $this->raidGroups()->{'get_'.$field}(...$args),
             'calendar_events' => match ($field) {
                 'id_list' => $this->eventReader()->get_id_list(...$args),
@@ -192,9 +193,14 @@ class FixtureCalendar {
             'server_name' => str_ends_with($GLOBALS['mode'], '-no-host') ? false : 'fixture.invalid',
             'timezone' => 'Europe/Berlin',
             'guildtag' => 'Synthetic',
-            'calendar_raids_attendees' => $field === 'html_status'
-                ? ((in_array($GLOBALS['mode'], ['exchange-reminder', 'exchange-cross-session'], true) && $args === [42, 31, false]) ? '1' : '')
-                : ($field === 'myattendees' && $this->existingAttendee ? ['member_id' => 17] : null),
+            'calendar_raid_status' => $GLOBALS['mode'] === 'exchange-fold' ? ['1'] : [],
+            'calendar_raids_attendees' => match ($field) {
+                'html_status' => in_array($GLOBALS['mode'], ['exchange-reminder', 'exchange-cross-session', 'exchange-fold'], true)
+                    && $args === [42, 31, false] ? '1' : '',
+                'attendees' => $GLOBALS['mode'] === 'exchange-fold' ? [17 => ['signup_status' => 1]] : null,
+                'myattendees' => $this->existingAttendee ? ['member_id' => 17] : null,
+                default => null,
+            },
             default => '',
         };
     }
@@ -504,7 +510,9 @@ if ($mode === 'attendee-writer') {
             return match ([$module, $field]) {
                 ['member', 'connection_id'] => [17], ['member', 'name'] => 'Fixture member',
                 ['calendar_events', 'name'] => 'Fixture raid', ['raid_groups_members', 'memberships'] => [9],
-                ['calendar_raids_attendees', 'note'], ['calendar_raids_attendees', 'status'] => $this->reader->{'get_'.$field}(...$args),
+                ['roles', 'name'] => 'Fixture role '.$args[0],
+                ['calendar_raids_attendees', 'note'], ['calendar_raids_attendees', 'status'],
+                ['calendar_raids_attendees', 'role'] => $this->reader->{'get_'.$field}(...$args),
             };
         }
         public function enqueue_hook($hook, $args): void { $this->hooks[] = [$hook, $args]; }
@@ -569,13 +577,61 @@ if ($mode === 'attendee-writer') {
             return $statement->prepare($sql);
         }
     };
+    $strictDB = $writer->db;
+    $diagnostic = tempnam(getcwd(), 'attendance-');
+    ini_set('error_log', $diagnostic);
     $rejectedInsert = $writer->update_status(42, 17, 2, 1, 0, 0, FixtureCalendar::NOTE);
     $rejectedUpdate = $writer->update_status(42, 17, 2, 1, 9, 17);
     if ($rejectedInsert !== false || $rejectedUpdate !== false || $connection->attempts !== 2 ||
         count($writer->audit) !== 3 || count($writer->pdh->hooks) !== 3) {
         throw new LogicException('Strict MySQLi rejection must keep the failed-write contract');
     }
-    echo 'Production attendee writer preserved insert, update and unchanged bulk signup audit';
+
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    $fixture = new class($writer) extends FixtureCalendar {
+        public int $id = 31, $flushes = 0;
+        public function __construct(private pdh_w_calendar_raids_attendees $writer) {}
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'member_id', 'subscribed_member_id' => 17,
+                'signup_status' => 2, 'signupnote' => 'Updated synthetic note', 'member_role' => 3,
+                'calendar_events' => parent::get($key, $field, $args),
+                'calendar_raids_attendees' => match ($field) {
+                    'myattendees' => ['member_id' => 17], 'in_db' => true,
+                    default => $this->writer->pdh->get($key, $field, $args),
+                },
+                'member' => $this->writer->pdh->get($key, $field, $args),
+            };
+        }
+        public function put($module, $action, $args) { return $this->writer->$action(...$args); }
+        public function process_hook_queue(): void { ++$this->flushes; }
+    };
+    $page = new class extends calendarevent_pageobject {
+        public function __construct() {}
+        public function display($mssg = false) { throw new LogicException('Same-status edit changed its response path'); }
+    };
+    $page->in = $page->pdh = $page->user = $fixture;
+    if ($page->update_status() !== false || $connection->attempts !== 4 || $query->row !== $prior ||
+        count($writer->audit) !== 3 || count($writer->pdh->hooks) !== 3 || $fixture->flushes !== 0) {
+        throw new LogicException('Strict rejection of a same-status edit must leave rows, audits and refreshes unchanged');
+    }
+
+    $writer->db = $query;
+    if ($page->update_status() !== false || $query->row !== (['note' => 'Updated synthetic note', 'member_role' => 3] + $prior) ||
+        array_column(array_slice($writer->audit, 3), 0) !== ['calendar_log_updatednote', 'calendar_log_updatedrole'] ||
+        $writer->pdh->hooks !== array_fill(0, 5, ['calendar_raid_attendees_update', [42]]) || $fixture->flushes !== 2) {
+        throw new LogicException('Successful same-status note and role changes must keep their audits and refreshes');
+    }
+    $privateLog = file_get_contents($diagnostic);
+    unlink($diagnostic);
+    if (preg_replace('/^\[[^\r\n]+?\] /m', '', $privateLog) !==
+        "Calendar attendance update_status rejected (MySQLi code 1062)\n".
+        "Calendar attendance update_status rejected (MySQLi code 1062)\n".
+        "Calendar attendance update_note rejected (MySQLi code 1062)\n".
+        "Calendar attendance update_role rejected (MySQLi code 1062)\n") {
+        throw new LogicException('Strict attendance rejection lacks the expected sanitized private diagnostic');
+    }
+    echo 'Production attendee writer preserved status and native same-status edits with audited success and bounded rejection';
     exit;
 }
 if (str_starts_with($mode, 'dragdrop-')) {
@@ -669,7 +725,7 @@ if (str_starts_with($mode, 'signup-')) {
                     'in_db' => false,
                 },
                 'user' => [23, 29],
-                'event' => '',
+                'event' => $this->mode === 'signup-single' ? 'Fixture raid 100%' : '',
                 'raid_groups_members' => parent::get($key, $field, $args),
                 default => 0,
             };
@@ -683,6 +739,9 @@ if (str_starts_with($mode, 'signup-')) {
         public function process_hook_queue(): void {}
         public function message($text, $title, $style): void { $this->messages[] = $style; }
         public function add($type, $key, $name, $link, $recipients, $title): void {
+            if ($this->mode === 'signup-single' && $title !== 'Fixture raid 100%, 10:30 10:30') {
+                throw new LogicException('Successful signup notice lost the literal percent in the raid title');
+            }
             $this->notifications[] = [$type, $key, array_values($recipients)];
         }
         public function user_date($stamp): string { return gmdate('H:i', $stamp); }
@@ -744,6 +803,7 @@ if ($mode === 'raid-render') {
         public int $id = 31;
         public bool $hasGuest = false;
         public bool $retiredRole = false;
+        public string $raidName = 'Fixture %s';
         private pdh_r_user $reader;
         private pdh_r_roles $roles;
         private game $roleGame;
@@ -768,6 +828,7 @@ if ($mode === 'raid-render') {
                 'raid_eventid' => 12, 'raidleader' => 0, 'raid_value' => 0, 'deadlinedate' => 1, 'attendee_count' => 0];
             return match ($key) {
                 'calendars' => $field === 'feed' ? '' : parent::get($key, $field, $args),
+                'event' => $field === 'name' ? $this->raidName : parent::get($key, $field, $args),
                 'calendar_events' => match ($field) {
                     'id_list' => [42],
                     'calendartype' => 1,
@@ -862,7 +923,8 @@ if ($mode === 'raid-render') {
     if (!$vars['NO_CHAR_ASSIGNED'] || $vars['IS_SIGNEDIN'] || $vars['SUBSCRIBED_MEMBER_ID'] !== null ||
         $vars['PLAYER_NOTE'] !== null || $vars['MENU_OPTIONS'][1]['perm'] || !$vars['MENU_OPTIONS'][5]['perm'] ||
         !str_contains($vars['DD_RAIDGROUPS'], 'onchange=') || $vars['template_file'] !== 'calendar/viewcalraid.html' ||
-        $fixture->get('user', 'mainchar', [31]) !== false) {
+        $fixture->get('user', 'mainchar', [31]) !== false ||
+        $vars['page_title'] !== 'Fixture raidevent_raid_show_title, 10:30 10:30') {
         throw new LogicException('Raid display must preserve no-character/no-signup output and member controls');
     }
     $fixture->characters = [17];
@@ -871,6 +933,8 @@ if ($mode === 'raid-render') {
     }
     $fixture->retiredRole = true;
     $fixture->blocks = [];
+    $fixture->vars = [];
+    $fixture->raidName = 'Fixture raid 100%';
     $raid->display();
     $retiredCategories = array_values(array_filter($fixture->blocks['raidstatus.classes'],
         static fn($category) => $category['ID'] === -9 && $category['SHOW'] && $category['COUNT'] === 1));
@@ -878,6 +942,7 @@ if ($mode === 'raid-render') {
     if (count($retiredCategories) !== 1 || count($attendees) !== 1 ||
         $retiredCategories[0]['CLASS_ICON'] !== false ||
         $attendees[0]['NAME'] !== 'Synthetic retired-role character' || $attendees[0]['GUEST'] ||
+        $fixture->vars['page_title'] !== 'Fixture raid 100%, 10:30 10:30' ||
         !str_contains($fixture->decorate('roles', 1), "src='/games/wow/icons/roles/2.png'")) {
         throw new LogicException('Raid display must preserve valid role icons and show retired-role characters without an icon or guest');
     }
