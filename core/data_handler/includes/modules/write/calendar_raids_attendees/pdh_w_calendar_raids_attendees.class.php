@@ -178,6 +178,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					$this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
 				}
 			}
+			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
 		}
 
 		public function toggle_twinks($eventid, $new_memid, $old_memid, $role){;

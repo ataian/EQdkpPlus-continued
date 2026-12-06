@@ -137,12 +137,12 @@ $(function(){
 
 	// the drag and drop stuff
 	<!-- IF IS_OPERATOR -->
-	var move_pending = false,
+	var dnd_start_container = { },
 		attendee_box_width	= $($('.guest_box, .attendee_box')[0]).width();
 	$('.guest_box, .attendee_box').draggable({
 		start: function(event, ui){
-			if(move_pending) return false;
 			$(this).css('width', attendee_box_width+'px');
+			dnd_start_container = $(this).parent();
 		},
 		stop: function(event, ui){
 			$(this).removeAttr('style');
@@ -162,73 +162,62 @@ $(function(){
 			return item_wheretodrop.indexOf(container) >= 0;
 		},
 		drop: function(event, ui) {
-			if(move_pending) return;
-			var attendee = $(ui.draggable), origin = attendee.parent(), destination = $(this);
-			var is_guest = attendee.data("is-guest") == true;
-			move_pending = true;
+			$(ui.draggable).detach().appendTo(this);
 
-			function moveFailed(){
-				system_message('{L_raidevent_dragdrop_moveerrormsg}', 'error');
-				window.setTimeout(function(){ window.location.reload(); }, 1500);
-			}
-
+			// save the status to the database
+			var is_guest = ($(ui.draggable).data("is-guest") == true) ? true : false;
 			$.post("{U_CALENDAREVENT}", {
 				ajax_dragdrop:	true,
-				classid:		attendee.data("class-id"),
-				roleid:			attendee.data("role-id"),
-				attendeeid:		is_guest ? attendee.data("guestid") : attendee.data("attendeeid"),
-				newstatus:		destination.data("status-id"),
-				newroleclass:	destination.data("class-id"),
+				classid:		$(ui.draggable).data("class-id"),
+				roleid:			$(ui.draggable).data("role-id"),
+				attendeeid:		((is_guest) ? $(ui.draggable).data("guestid") : $(ui.draggable).data("attendeeid")),
+				newstatus:		$(this).data("status-id"),
+				newroleclass:	$(this).data("class-id"),
 				isguest:		is_guest,
 				link_hash:		'{CSRF_DRAGNDROP_TOKEN}'
-			}, function(result){
-				if(!result || result.ok !== true){
-					moveFailed();
-					return;
-				}
-
-				attendee.detach().appendTo(destination);
-				// do the sorting of the attendees
-				sort_attendees();
-
-				// count class attendees
-				var max_count	= origin.data('attendee-max');
-				var start_count	= origin.find('.guest_box, .attendee_box').length;
-				var end_count	= destination.find('.guest_box, .attendee_box').length;
-
-				// replace class text
-				origin.attr('data-attendee-count', start_count).data('attendee-count', start_count);
-				origin.find('.attendee_count').text('('+start_count+'/'+max_count+')');
-				destination.attr('data-attendee-count', end_count).data('attendee-count', end_count);
-				destination.find('.attendee_count').text('('+end_count+'/'+max_count+')');
-
-				// count the guests
-				var start_guests		= origin.parent().parent().find(".guest_box").length;
-				var end_guests			= destination.parent().parent().find(".guest_box").length;
-
-				// count state attendees
-				var start_state_header	= origin.parent().parent().children('.state_header');
-				var end_state_header	= destination.parent().parent().children('.state_header');
-				max_count			= parseInt(start_state_header.data('attendee-max'));
-				start_count			= start_state_header.parent().find('.guest_box, .attendee_box').length;
-				end_count			= end_state_header.parent().find('.guest_box, .attendee_box').length;
-
-				// replace the guest text
-				var txt_noguest		= '[{L_NO_GUESTS}]';
-				var txt_oneguest	= '[{L_ONE_GUEST}]';
-				var txt_multiguests	= '[{L_MORE_GUESTS}]';
-				if(is_guest) start_state_header.find('.state_guests').text(((start_guests < 2) ? ((start_guests == 1) ? txt_oneguest : txt_noguest) : txt_multiguests.replace(/%s/g, start_guests)))
-				if(is_guest) end_state_header.find('.state_guests').text(((end_guests < 2) ? ((end_guests == 1) ? txt_oneguest : txt_noguest) : txt_multiguests.replace(/%s/g, end_guests)))
-
-				// replace the attendees text
-				start_state_header.attr('data-attendee-count', start_count).data('attendee-count', start_count);
-				start_state_header.find('.state_count').text('('+start_count+'/'+max_count+')');
-				end_state_header.attr('data-attendee-count', end_count).data('attendee-count', end_count);
-				end_state_header.find('.state_count').text('('+end_count+'/'+max_count+')');
-
-				move_pending = false;
+			}, function(data){
 				system_message('{L_raidevent_dragdrop_movesuccessmsg}', 'success');
-			}, 'json').fail(moveFailed);
+			}).fail(function() {
+				system_message('{L_raidevent_dragdrop_moveerrormsg}', 'error');
+			});
+
+			// do the sorting of the attendees
+			sort_attendees();
+
+			// count class attendees
+			max_count	= dnd_start_container.data('attendee-max');
+			start_count	= dnd_start_container.find('.guest_box, .attendee_box').length;
+			end_count	= $(this).find('.guest_box, .attendee_box').length;
+
+			// replace class text
+			dnd_start_container.attr('data-attendee-count', start_count).data('attendee-count', start_count);
+			dnd_start_container.find('.attendee_count').text('('+start_count+'/'+max_count+')');
+			$(this).attr('data-attendee-count', end_count).data('attendee-count', end_count);
+			$(this).find('.attendee_count').text('('+end_count+'/'+max_count+')');
+
+			// count the guests
+			start_guests		= dnd_start_container.parent().parent().find(".guest_box").length;
+			end_guests			= $(this).parent().parent().find(".guest_box").length;
+
+			// count state attendees
+			start_state_header	= dnd_start_container.parent().parent().children('.state_header');
+			end_state_header	= $(this).parent().parent().children('.state_header');
+			max_count			= parseInt(start_state_header.data('attendee-max'));
+			start_count			= start_state_header.parent().find('.guest_box, .attendee_box').length;
+			end_count			= end_state_header.parent().find('.guest_box, .attendee_box').length;
+
+			// replace the guest text
+			txt_noguest		= '[{L_NO_GUESTS}]';
+			txt_oneguest	= '[{L_ONE_GUEST}]';
+			txt_multiguests	= '[{L_MORE_GUESTS}]';
+			if(is_guest) start_state_header.find('.state_guests').text(((start_guests < 2) ? ((start_guests == 1) ? txt_oneguest : txt_noguest) : txt_multiguests.replace(/%s/g, start_guests)))
+			if(is_guest) end_state_header.find('.state_guests').text(((end_guests < 2) ? ((end_guests == 1) ? txt_oneguest : txt_noguest) : txt_multiguests.replace(/%s/g, end_guests)))
+
+			// replace the attendees text
+			start_state_header.attr('data-attendee-count', start_count).data('attendee-count', start_count);
+			start_state_header.find('.state_count').text('('+start_count+'/'+max_count+')');
+			end_state_header.attr('data-attendee-count', end_count).data('attendee-count', end_count);
+			end_state_header.find('.state_count').text('('+end_count+'/'+max_count+')');
 		}
 	});
 	<!-- ENDIF -->

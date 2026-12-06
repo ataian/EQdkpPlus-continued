@@ -157,7 +157,7 @@ class calendarevent_pageobject extends pageobject {
 
 	// save the drag & drop action
 	public function perform_dragndrop(){
-		$saved = false;
+		$classid = $attendeeid = $isguest = $newrole = $newstatus = '';
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
 			$classid		= $this->in->get('classid', 0);
 			$attendeeid		= $this->in->get("attendeeid", 0);
@@ -170,21 +170,18 @@ class calendarevent_pageobject extends pageobject {
 			if($classid > 0 && $attendeeid > 0){
 				if($isguest == 'true'){
 					#dragdrop_update($guestid, $role=0, $status=1)
-					$saved = $this->pdh->put('calendar_raids_guests', 'dragdrop_update', array($attendeeid, $newrole, $newstatus)) === true;
+					$this->pdh->put('calendar_raids_guests', 'dragdrop_update', array($attendeeid, $newrole, $newstatus));
 				}else{
 					#update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0)
 					$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $attendeeid));
-					$saved = $this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid)) !== false;
-					if($saved){
-						$this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
-					}
+					$result = $this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid));
+					//Send Notification
+					if($result !== false) $this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
 				}
-				if($saved) $this->pdh->process_hook_queue();
+				$this->pdh->process_hook_queue();
 			}
 		}
-		http_response_code($saved ? 200 : 409);
-		header('Content-Type: application/json; charset=UTF-8');
-		exit(json_encode(array('ok' => $saved)));
+		die('classid: '.$classid.'  / attendeeid: '.$attendeeid.' / is guest: '.$isguest.' / NEW role: '.$newrole.' / NEW status: '.$newstatus);
 	}
 
 	public function change_attendancestatus($eventid, $status){
@@ -422,7 +419,7 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator changes a char for an already signed in char
 	public function change_char(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$result = $this->pdh->put('calendar_raids_attendees', 'update_status', array(
+			$this->pdh->put('calendar_raids_attendees', 'update_status', array(
 				$this->url_id,
 				$this->in->get('charchange_char', 0),
 				$this->in->get('charchange_role', 0),
@@ -431,9 +428,6 @@ class calendarevent_pageobject extends pageobject {
 				$this->in->get('subscribed_member_id', 0),
 				''
 			));
-			if($result === false){
-				$this->core->message($this->user->lang('calendar_statuschange_title_notchanged'), $this->user->lang('error'), 'error');
-			}
 			$this->pdh->process_hook_queue();
 		}
 	}
@@ -563,8 +557,9 @@ class calendarevent_pageobject extends pageobject {
 		}
 
 		$calendar = create_ical_calendar();
-		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'],
-			$this->pdh->get('calendar_events', 'name', array($this->url_id)), $eventdata['notes'])
+		$raidEventId = $eventdata['extension']['raid_eventid'] ?? 0;
+		$summary = $raidEventId ? $this->pdh->get('event', 'name', array($raidEventId)) : '';
+		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'], $summary, $eventdata['notes'])
 			->setDtstamp(gmdate('Ymd\THis\Z', $this->time->time));
 
 		header('Content-type: text/calendar; charset=utf-8;');

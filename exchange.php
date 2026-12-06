@@ -93,9 +93,9 @@ if(registry::register('input')->get('out') != ''){
 
 			$v = create_ical_calendar();
 			$eventsfilter = match (registry::register('input')->get('type', 'raids')) {
-				'all' => false,
+				'raids' => true,
 				'appointments' => 'appointments',
-				default => true,
+				default => false,
 			};
 			$calendars = registry::register('input')->get('calendars', '');
 			$calendarIds = $calendars ? explode(',', $calendars) : false;

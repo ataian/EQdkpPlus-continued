@@ -265,9 +265,8 @@ class bnet_armory extends gen_class {
 			
 			$json		= $this->post_url($tokenurl, $tokendata, "application/x-www-form-urlencoded", array("Authorization: Basic ".$tokenheader));
 
-			$this->blnOauthChecked = true;
-			if($json === false) return false;
 			$this->set_CachedData($json, 'client_token_'.$this->_config['client_id']);
+			$this->blnOauthChecked = true;
 		}
 
 		// decode & check for errors
@@ -297,11 +296,10 @@ class bnet_armory extends gen_class {
 			// fetch the token data from API
 			$tokendata = $this->get_access_token(true);
 
-			$this->_config['access_token'] = $tokendata['access_token'] ?? false;
-			if($this->_config['access_token']){
-				$this->set_CachedData($this->_config['access_token'], 'client_token_id_'.$this->_config['client_id']);
-				$this->set_CachedData(time() + ($tokendata['expires_in'] ?? 0), 'client_token_ts_'.$this->_config['client_id']);
-			}
+			// Save the tokens to cache & _config array
+			$this->_config['access_token']		= isset($tokendata['access_token']) ? $tokendata['access_token'] : false;
+			$this->set_CachedData((isset($tokendata['access_token']) ? $tokendata['access_token'] : false), 'client_token_id_'.$this->_config['client_id']);
+			$this->set_CachedData((isset($tokendata['expires_in']) ? time() + $tokendata['expires_in'] : time()), 'client_token_ts_'.$this->_config['client_id']);
 			return $tokendata;
 		}
 		return false;

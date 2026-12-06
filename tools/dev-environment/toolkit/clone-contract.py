@@ -189,17 +189,15 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     print("Selected raid signup preserved ordinary writes and stopped denied cases at the policy boundary")
 
     for participant in ("attendee", "guest"):
-        for outcome, expected in (("saved", '{"ok":true}\n200'), ("failed", '{"ok":false}\n409')):
-            dragdrop = calendar(f"dragdrop-{participant}-{outcome}")
-            assert dragdrop.stdout == expected and not dragdrop.stderr, (participant, outcome, dragdrop)
+        dragdrop = calendar(f"dragdrop-{participant}")
+        is_guest = "true" if participant == "guest" else "false"
+        expected = f"classid: 3  / attendeeid: 17 / is guest: {is_guest} / NEW role: 2 / NEW status: 1"
+        assert dragdrop.stdout == expected and not dragdrop.stderr, (participant, dragdrop)
     raid_template = Path("/workspace/templates/base_template/calendar/viewcalraid.html").read_text()
     drop = raid_template.split("drop: function(event, ui) {", 1)[1].split("<!-- ENDIF -->", 1)[0]
-    request, callback = drop.split("}, function(result){", 1)
-    assert ".detach()" not in request
-    assert callback.index("result.ok !== true") < callback.index(".detach()") < callback.index("movesuccessmsg")
-    assert "}, 'json').fail(moveFailed)" in callback
-    assert "moveerrormsg" in request and "window.location.reload()" in request
-    print("Native drag and drop acknowledges accepted writes and reconciles failures with the server")
+    assert drop.index(".detach()") < drop.index("$.post(") < drop.index("movesuccessmsg")
+    assert ".fail(" in drop and "moveerrormsg" in drop
+    print("Native drag and drop preserves the inherited response and optimistic move")
 
     native = calendar("native")
     events = json.loads(native.stdout)["events"]

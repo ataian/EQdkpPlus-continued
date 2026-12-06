@@ -106,18 +106,15 @@ if(!class_exists('pdh_w_calendar_raids_guests')){
 		public function dragdrop_update($guestid, $role=0, $status=1){
 			$role		= ($role > 0)	? $role 	: $this->pdh->get('calendar_raids_guests', 'role', array($guestid));
 			$status		= (isset($status) && in_array($status, array(0,1,2,3,4))) ? $status : $this->pdh->get('calendar_raids_guests', 'status', array($guestid));
-			$statement = $this->db->prepare("UPDATE __calendar_raid_guests :p WHERE id=?")->set(array(
-				'status'		=> $status,
-				'role'			=> $role
-			));
 			try {
-				$objQuery = $statement->execute($guestid);
+				$this->db->prepare("UPDATE __calendar_raid_guests :p WHERE id=?")->set(array(
+					'status'		=> $status,
+					'role'			=> $role
+				))->execute($guestid);
 			} catch (\mysqli_sql_exception $exception) {
-				return false;
+				return;
 			}
-			if(!$objQuery) return false;
 			$this->pdh->enqueue_hook('guests_update', array($guestid));
-			return true;
 		}
 
 		public function delete_guest($guestid){

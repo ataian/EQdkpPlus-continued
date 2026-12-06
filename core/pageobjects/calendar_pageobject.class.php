@@ -262,15 +262,20 @@ class calendar_pageobject extends pageobject {
 					$start = $dtstart['value'];
 					$allday = ($dtstart['params']['VALUE'] ?? '') === 'DATE';
 					$end = $event->getDtend() ?: $event->getDuration(false, true);
-					if(!$end && $allday) $end = (clone $start)->modify('+1 day');
-					$format = $allday ? 'Y-m-d' : 'Y-m-d H:i';
+					$startdate = $allday ? $start->format('Y-m-d 00:00') : $start->format('Y-m-d H:i');
+					$enddate = null;
+					if($end){
+						// Legacy feed output subtracts the day field without calendar rollover.
+						$enddate = $allday ? sprintf('%s-%02d 00:00', $end->format('Y-m'), (int)$end->format('j') - 1)
+							: $end->format('Y-m-d H:i');
+					}
 
 					$event_json[] = array(
 						'eventid'		=> 0,
 						'type'			=> 'feed',
 						'title'			=> (string)$event->getSummary(),
-						'start'			=> $start->format($format),
-						'end'			=> $end ? $end->format($format) : null,
+						'start'			=> $startdate,
+						'end'			=> $enddate,
 						'allDay'		=> $allday,
 						'note'			=> nl2br(htmlspecialchars(str_ireplace('\n', "\n", (string)$event->getDescription()), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
 						'color'			=> $eventcolor.' !important',

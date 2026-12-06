@@ -289,12 +289,15 @@ if (!class_exists("comments")){
 			if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
 				return false;
 			}
-			$pages = (array)$this->pdh->get('articles', 'page_objects', array($parent));
-			$character = $object !== null && in_array('character', $pages, true);
-			if($posting && ($this->config->get('enable_comments') != 1 || (!$article['comments'] && !$character))){
+			$pages = array_unique((array)$this->pdh->get('articles', 'page_objects', array($parent)));
+			// A mixed parent's stored thread key does not identify an attachment type.
+			$attachment = $object !== null && count($pages) === 1 ? reset($pages) : null;
+			$character = $attachment === 'character';
+			$mixedThread = $object !== null && count($pages) > 1;
+			if($posting && ($this->config->get('enable_comments') != 1 || (!$article['comments'] && !$character && !$mixedThread))){
 				return false;
 			}
-			if($object !== null && in_array('calendarevent', $pages, true)){
+			if($attachment === 'calendarevent'){
 				if(!ctype_digit($object) || (int)$object < 1
 					|| !$this->pdh->get('calendar_events', 'data', array((int)$object))
 					|| !$this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $recipient ?? $this->user->id))){

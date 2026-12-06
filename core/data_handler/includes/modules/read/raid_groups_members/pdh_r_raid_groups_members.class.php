@@ -166,6 +166,7 @@ if ( !class_exists( "pdh_r_raid_groups_members" ) ){
 
 		public function get_membership_status($member_id, $group_id){
 			if(is_array($group_id)){
+				if(!isset($group_id[0])) return -1;
 				$group_id	= $group_id[0];
 			}
 			if (isset($this->raid_memberships[$member_id]) && isset($this->raid_memberships[$member_id][$group_id])){

@@ -560,12 +560,11 @@ if ($mode === 'attendee-writer') {
 }
 if (str_starts_with($mode, 'dragdrop-')) {
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
-    $guest = str_contains($mode, '-guest-');
-    $saved = str_ends_with($mode, '-saved');
-    $fixture = new class($guest, $saved) {
+    $guest = $mode === 'dragdrop-guest';
+    $fixture = new class($guest) {
         public array $writes = [], $notices = [];
         public int $flushes = 0;
-        public function __construct(private bool $guest, private bool $saved) {}
+        public function __construct(private bool $guest) {}
         public function check_auth($permission, $die): bool { return $permission === 'a_cal_revent_conf'; }
         public function get($key, $field = '', $args = []) {
             return match ($key) {
@@ -575,9 +574,9 @@ if (str_starts_with($mode, 'dragdrop-')) {
                 'calendar_raids_attendees' => 9, 'event' => '%s', 'member' => 77,
             };
         }
-        public function put($module, $action, $values): bool|int {
+        public function put($module, $action, $values): ?int {
             $this->writes[] = [$module, $action, $values];
-            return $this->saved ? ($this->guest ? true : 0) : false;
+            return $this->guest ? null : 0;
         }
         public function lang($key): string { return 'Fixture'; }
         public function date_for_user($user, $time, $format): string { return 'Fixture date'; }
@@ -591,14 +590,13 @@ if (str_starts_with($mode, 'dragdrop-')) {
         public function __construct() {}
     };
     $page->in = $page->pdh = $page->user = $page->time = $page->ntfy = $fixture;
-    register_shutdown_function(static function () use ($fixture, $guest, $saved) {
+    register_shutdown_function(static function () use ($fixture, $guest) {
         $write = $guest ? ['calendar_raids_guests', 'dragdrop_update', [17, 2, 1]]
             : ['calendar_raids_attendees', 'update_status', [42, 17, 2, 1, 9, 17]];
-        $notices = $saved && !$guest ? [['calendarevent_mod_statuschange', '42_17', 77]] : [];
-        if ($fixture->writes !== [$write] || $fixture->notices !== $notices || $fixture->flushes !== (int)$saved) {
-            throw new LogicException('Drag and drop side effects differ from the write outcome');
+        $notices = !$guest ? [['calendarevent_mod_statuschange', '42_17', 77]] : [];
+        if ($fixture->writes !== [$write] || $fixture->notices !== $notices || $fixture->flushes !== 1) {
+            throw new LogicException('Ordinary drag and drop changed its recorded effects');
         }
-        echo "\n", http_response_code();
     });
     $page->perform_dragndrop();
 }
