@@ -227,25 +227,35 @@ $viewer = new class {
 $comments->user = $viewer;
 $comments->pdh = new class($viewer) {
     public bool $published = true;
+    public bool $eventVisible = true;
     public int $discussionReads = 0, $authorReads = 0;
     public function __construct(private object $viewer) {}
     public function get($module, $field, $arguments) {
         return match ([$module, $field]) {
-            ['articles', 'data'] => ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => ''],
+            ['articles', 'data'] => in_array((string)$arguments[0], ['1', '2'], true)
+                ? ['category' => 1, 'published' => $this->published, 'show_from' => '', 'show_to' => '', 'comments' => 1]
+                : false,
+            ['articles', 'page_objects'] => (int)$arguments[0] === 2 ? ['calendarevent'] : [],
             ['article_categories', 'user_permissions'] => ['read' => $arguments === [1, 2], 'update' => false, 'change_state' => false],
             ['article_categories', 'published'] => true,
-            ['comment', 'filtered_list'] => $this->discussion(),
+            ['calendar_events', 'data'] => $arguments === [42] ? ['id' => 42] : false,
+            ['calendar_events', 'private_userperm'] => $arguments === [42, 2] && $this->eventVisible,
+            ['comment', 'filtered_list'] => $this->discussion($arguments[1]),
             ['user', 'avatar_withtooltip'] => 'Synthetic avatar',
             default => throw new LogicException('Unexpected discussion data read'),
         };
     }
-    private function discussion(): array {
+    private function discussion($key): array {
         if ($this->viewer->id !== 2 || !$this->published) {
             throw new LogicException('Unreadable parent reached the discussion data seam');
         }
         ++$this->discussionReads;
-        return [['userid' => 4, 'id' => 33, 'username' => 'Synthetic author',
-            'date' => 1, 'text' => 'Synthetic discussion note', 'replies' => []]];
+        $text = match ($key) {
+            1 => 'Synthetic discussion note',
+            '2_42' => 'Synthetic attached event note',
+            default => throw new LogicException('Thread key did not reach the discussion reader intact'),
+        };
+        return [['userid' => 4, 'id' => 33, 'username' => 'Synthetic author', 'date' => 1, 'text' => $text, 'replies' => []]];
     }
     public function geth($module, $field, $arguments): string {
         ++$this->authorReads;
@@ -270,11 +280,18 @@ $visible = $comments->Content(1, 'articles');
 if (!str_contains($visible, 'Synthetic discussion note') || !str_contains($visible, 'Synthetic discussion author')) {
     throw new LogicException('Readable parent lost its discussion or author');
 }
+$attached = $comments->Content('2_42', 'articles');
+if (!str_contains($attached, 'Synthetic attached event note') || !str_contains($attached, 'Synthetic discussion author')) {
+    throw new LogicException('Readable attached event lost its distinct discussion or author');
+}
+$comments->pdh->eventVisible = false;
+if ($comments->Content('2_42', 'articles') !== '') throw new LogicException('Denied event returned discussion HTML');
+$comments->pdh->eventVisible = true;
 $viewer->id = 3;
 if ($comments->Content(1, 'articles') !== '') throw new LogicException('Denied parent returned discussion HTML');
 $viewer->id = 2;
 $comments->pdh->published = false;
-if ($comments->Content(1, 'articles') !== '' || $comments->pdh->discussionReads !== 1 || $comments->pdh->authorReads !== 1) {
+if ($comments->Content(1, 'articles') !== '' || $comments->pdh->discussionReads !== 2 || $comments->pdh->authorReads !== 2) {
     throw new LogicException('Unreadable parent exposed discussion or author data');
 }
 echo "Article discussion preserved permitted content and author fields behind parent read rights\n";
