@@ -22,6 +22,7 @@
 class editcalendarevent_pageobject extends pageobject {
 
 	public static $shortcuts = array('email'=>'MyMailer');
+	public $values_available;
 
 	public function __construct() {
 		$handler = array(

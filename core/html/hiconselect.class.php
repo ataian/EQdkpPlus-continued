@@ -53,6 +53,7 @@ class hiconselect extends html {
 
 	public $name				= '';
 	public $disabled			= false;
+	public $todisable;
 
 	public $multiple			= true;
 	public $width				= 200;

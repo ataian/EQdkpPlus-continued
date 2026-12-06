@@ -40,7 +40,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hdatepicker extends html {
 
 	protected static $type = 'datepicker';
-	public $format, $change_fields, $onclose, $year_range, $options;
+	public $format, $change_fields, $onselect, $onclose, $year_range, $options;
 	public $timepicker;
 
 	public $name				= '';
