@@ -640,6 +640,114 @@ if ($mode === 'attendee-writer') {
     echo 'Production attendee writer preserved status and native same-status edits with audited success and bounded rejection';
     exit;
 }
+if ($mode === 'raid-logs') {
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    $fixture = new class extends FixtureCalendar {
+        public array $vars = [];
+        public function check_auth($permission, $die, $viewer = 0): bool {
+            if ($die) throw new LogicException('Authorized log viewer reached the denial path');
+            return $permission === 'a_logs_view';
+        }
+        public function get($key, $field = '', $args = []) {
+            if ($key === 'logs') {
+                if ($field !== 'filtered_id_list' || $args !== ['calendar', false, false, false, false, false, false, false, false, 42]) {
+                    throw new LogicException('Raid log handler lost its event filter');
+                }
+                return [71, 72];
+            }
+            return $key === 'event' ? 'Fixture raid 100%' : parent::get($key, $field, $args);
+        }
+        public function user_date($stamp): string { return gmdate('H:i', $stamp); }
+        public function assign_vars($values): void { $this->vars += $values; }
+        public function set_vars($values): void { $this->assign_vars($values); }
+    };
+    $page = new class extends calendarevent_pageobject {
+        public function __construct() {}
+        public function get_hptt($settings, $full, $filtered, $subs, $cache = '', $sort = 'sort') {
+            if ($settings['name'] !== 'hptt_managelogs_actions' || $full !== [71, 72] || $filtered !== $full ||
+                ($subs['%link_url%'] ?? '') !== '/workspace/manage_logs.php') {
+                throw new LogicException('Raid log table lost its rows or link context');
+            }
+            return new class {
+                public function setPageRef($path): void {
+                    if ($path !== '/raid') throw new LogicException('Unexpected raid log page reference');
+                }
+                public function get_html_table($sort, $suffix): string {
+                    if ($suffix !== '&amp;start=&logs&eventid=42&simple_head=true') {
+                        throw new LogicException('Raid log links lost their dialog scope');
+                    }
+                    return '<tr><td>Fixture log 71</td></tr><tr><td>Fixture log 72</td></tr>';
+                }
+                public function get_column_count(): int { return 4; }
+            };
+        }
+    };
+    $page->in = $page->user = $page->pdh = $page->time = $page->tpl = $page->core = $fixture;
+    $page->display_logs();
+    $vars = $fixture->vars;
+    if ($vars['LOGS_LIST'] !== '<tr><td>Fixture log 71</td></tr><tr><td>Fixture log 72</td></tr>' ||
+        $vars['LOGS_PAGINATION'] !== '' || $vars['HPTT_LOGS_COUNT'] !== 4 || $vars['S_COMMENTS'] ||
+        $vars['page_title'] !== 'Fixture raid 100%, 10:30 10:30' || $vars['template_file'] !== 'calendar/viewlogs.html') {
+        throw new LogicException('Authorized raid log dialog lost its table or title');
+    }
+    echo 'Authorized native raid log handler preserved scoped rows and title';
+    exit;
+}
+if ($mode === 'moderator-add-unsigned') {
+    abstract class gen_class {}
+    require '/workspace/core/data_handler/includes/modules/write/pdh_w_generic.class.php';
+    require '/workspace/core/data_handler/includes/modules/write/calendar_raids_attendees/pdh_w_calendar_raids_attendees.class.php';
+    require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
+    $writer = new class extends pdh_w_calendar_raids_attendees {
+        public $pdh, $user;
+        public array $attempts = [];
+        public function __construct() {}
+        public function update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0) {
+            $this->attempts[] = func_get_args();
+            return $memberid === 17 ? 51 : false;
+        }
+    };
+    $fixture = new class($writer) extends FixtureCalendar {
+        public array $notices = [];
+        public int $flushes = 0;
+        public function __construct(private pdh_w_calendar_raids_attendees $writer) {}
+        public function check_auth($permission, $die, $viewer = 0): bool { return $permission === 'a_cal_revent_conf'; }
+        public function getArray($key, $filter): array { return $key === 'memberid' ? [17, 18] : [17 => 2, 18 => 3]; }
+        public function get($key, $field = '', $args = []) {
+            return match ($key) {
+                'notsigned_raidstatus' => 1,
+                'calendar_raids_attendees' => false,
+                'calendar_events' => $field === 'extension' ? ['raid_eventid' => 12] : self::START,
+                'event' => 'Fixture raid 100%',
+                'member' => [17 => 77, 18 => 78][$args[0]],
+            };
+        }
+        public function put($module, $action, $args) { return $this->writer->$action(...$args); }
+        public function enqueue_hook($hook, $args): void {}
+        public function process_hook_queue(): void { ++$this->flushes; }
+        public function lang($key): string { return is_array($key) ? 'Signed up' : 'Fixture moderator note'; }
+        public function date_for_user($user, $time, $format): string { return 'Fixture date'; }
+        public function add($type, $key, $text, $link, $recipient, $title): void {
+            $this->notices[] = [$type, $key, $text, $recipient, $title];
+        }
+    };
+    $writer->pdh = $writer->user = $fixture;
+    $page = new class extends calendarevent_pageobject {
+        public $ntfy, $controller_path_plain = '/', $page_path = 'raid';
+        public function __construct() {}
+    };
+    $page->in = $page->pdh = $page->user = $page->time = $page->ntfy = $fixture;
+    $page->add_notsigned_chars();
+    if ($writer->attempts !== [
+        [42, 17, 2, 1, 0, 0, 'Fixture moderator note', 1], [42, 18, 3, 1, 0, 0, 'Fixture moderator note', 1],
+    ] || $fixture->flushes !== 1 || $fixture->notices !== [
+        ['calendarevent_mod_statuschange', '42_17', 'Signed up', 77, 'Fixture raid 100%, Fixture date'],
+    ]) {
+        throw new LogicException('Moderator adds must notify only the accepted attendance write');
+    }
+    echo 'Native moderator batch notified only the accepted attendance write';
+    exit;
+}
 if (str_starts_with($mode, 'dragdrop-')) {
     require '/workspace/core/pageobjects/calendarevent_pageobject.class.php';
     $guest = $mode === 'dragdrop-guest';

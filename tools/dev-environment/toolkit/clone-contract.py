@@ -172,6 +172,8 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         "appointment-edit-failed": "Appointment edit invitation policy preserved",
         "invited-raid-groups": "[false,true,false,false,true,true,true]",
         "attendee-writer": "Production attendee writer preserved status and native same-status edits with audited success and bounded rejection",
+        "raid-logs": "Authorized native raid log handler preserved scoped rows and title",
+        "moderator-add-unsigned": "Native moderator batch notified only the accepted attendance write",
     }
     raid_failures = {}
     for mode, expected in raid_controls.items():
@@ -180,6 +182,8 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
             raid_failures[mode] = (result.stdout, result.stderr)
     assert not raid_failures, raid_failures
     print(raid_controls["attendee-writer"])
+    print(raid_controls["raid-logs"])
+    print(raid_controls["moderator-add-unsigned"])
 
     signup_modes = ("signup-single", "signup-single-group", "signup-single-failed", "signup-bulk", "signup-bulk-mixed", "signup-bulk-failed",
                     "signup-single-private", "signup-bulk-private",
