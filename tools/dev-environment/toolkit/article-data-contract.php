@@ -129,15 +129,16 @@ if ($firstImage !== 'https://fixture.invalid/art.png?a=1&b=2') {
 echo "Article preview preserved the image URL with a literal ampersand in the body\n";
 
 $wrapper = '<preview-card><!-- <img src="/ignored.png"> --><img src="">'
-    . '<img src="/first.png?a=1&amp;b=2"></preview-card><img src="/second.png">';
+    . '<img src="/images/global/default-item.png?size=120&lang=en"></preview-card><img src="/second.png">';
 $firstImage = get_first_image($wrapper);
 $emptyImage = get_first_image('<preview-card></preview-card>');
-if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || $emptyImage !== '' ||
+if ($firstImage !== 'https://fixture.invalid/images/global/default-item.png?size=120&lang=en' ||
+    $emptyImage !== '' ||
     get_first_image('<img src="/eqdkp/news/thumb/Málaga.png?a=1&b=2">', true) !==
         'https://fixture.invalid/eqdkp/news/Málaga.png?a=1&b=2') {
     throw new LogicException('Article preview changed first-image selection or empty fallback');
 }
-foreach (['<p>Text</unmatched-preview>', '<img src=>'] as $malformed) {
+foreach (['<p>Text</unmatched-preview>', '<img src=>', '<p>Text &lang=en</p>', '<img src="/image.png?x=&#65=">'] as $malformed) {
     try {
         get_first_image($malformed);
         throw new LogicException('Article preview did not report unrelated malformed markup');
