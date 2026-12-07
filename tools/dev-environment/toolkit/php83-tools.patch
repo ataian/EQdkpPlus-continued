@@ -1,0 +1,9 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -1123,4 +1123,6 @@
+     engine.verify()
+     if not spec:
++        if stressfrei:
++            compose = compose_command(engine, model_name + "-tools", manifest)
+         service = "portal-tools" if verb in {"restore", "verify-restore"} else "tools"
+         require(service in model["services"], f"{verb}: configured tools service is absent")

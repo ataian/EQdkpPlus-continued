@@ -35,6 +35,8 @@ class template extends gen_class {
 	protected $caching				= false;
 	protected $root					= '';
 	protected $data_root			= '';
+	protected $base_template	= '';
+	protected $cachedir			= '';
 	protected $style_code			= '';
 	protected $root_dir				= '';
 	protected $template				= '';
@@ -784,7 +786,7 @@ class template extends gen_class {
 			$media		= (is_array($item) && isset($item['media'])) ? " media='".$item['media']."'" : '';
 			$file 		= ((is_array($item)) ? $item['file'] : $item);
 			$limiter 	= (strpos($file, '?') !== false) ? '&' : '?';
-			$output .= $before . str_replace($this->root_path, $this->server_path, $file) . $limiter . "timestamp=".$filetime.$type.$media.$after.$glue;
+			$output .= $before . str_replace($this->root_path, $this->server_path ?? '', $file) . $limiter . "timestamp=".$filetime.$type.$media.$after.$glue;
 		}
 		return substr($output, 0, -strlen($glue));
 	}

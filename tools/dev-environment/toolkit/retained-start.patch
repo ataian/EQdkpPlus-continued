@@ -1,0 +1,12 @@
+--- a/scripts/dev-runner.py
++++ b/scripts/dev-runner.py
+@@ -824,7 +824,9 @@
+                 "expected the owned read-only Portal document root")
+         # A healthy DB can be a replacement. Only the operator can reopen readiness after readback.
+         (web / ".phase1-ready").unlink(missing_ok=True)
++        if operator is not None and operator.get("RETAINED_PREPARED"):
++            return operator["start_enrolled_development"](source.name, lock)
+         return exit_status(subprocess.call(command, env=env, pass_fds=(lock,)))
+
+
+ PACKAGE_BASE = "dev-c282c876e0a70e0fa7bae4b8-tools:a30d11b40bf6319e7eee81170037aea4aaf64d3e7b307e5d4ffa75ba98af5225"

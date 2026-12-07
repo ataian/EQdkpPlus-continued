@@ -4261,6 +4261,7 @@ class Less_Mime {
 class Less_Tree {
 
 	public $cache_string;
+	public $parensInOp = false;
 
 	public function toCSS() {
 		$output = new Less_Output();
@@ -5699,7 +5700,6 @@ class Less_Tree_Expression extends Less_Tree {
 
 	public $value = array();
 	public $parens = false;
-	public $parensInOp = false;
 	public $type = 'Expression';
 
 	public function __construct( $value, $parens = null ) {

@@ -362,7 +362,7 @@ if (!class_exists("pdh_r_user")){
 
 		public function get_highest_group($user_id){
 			$arrGroups = $this->get_groups($user_id);
-			return $arrGroups[0];
+			return $arrGroups[0] ?? null;
 		}
 
 
@@ -501,6 +501,7 @@ if (!class_exists("pdh_r_user")){
 			$strAvatarType = $this->get_custom_fields($user_id, 'user_avatar_type');
 			if(!$strAvatarType || is_array($strAvatarType)) $strAvatarType = $this->config->get('avatar_default');
 			$arrAllowedTypes = $this->config->get('avatar_allowed');
+			$arrAllowedTypes = is_array($arrAllowedTypes) ? $arrAllowedTypes : array();
 
 			//Get the avatar by the user selected type
 			//If the type is allowed by admin
@@ -713,7 +714,7 @@ if (!class_exists("pdh_r_user")){
 
 		public function get_mainchar($user_id){
 			$members = $this->pdh->get('member', 'connection_id', array($user_id));
-			return $this->pdh->get('member', 'mainid', array($members[0]));
+			return $this->pdh->get('member', 'mainid', array($members[0] ?? null));
 		}
 
 		public function get_plugin_settings($user_id, $plugin = false){

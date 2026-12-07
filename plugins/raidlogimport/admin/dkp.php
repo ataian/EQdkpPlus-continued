@@ -104,8 +104,8 @@ class rli_import extends page_generic {
 			$parser = ($this->in->exists('parser')) ? $this->in->get('parser') : $this->rli->config('parser');
 			$this->rli->flush_cache();
 			if($this->in->exists('log') && $parser != 'empty') {
-				$log = trim(str_replace("&", "and", stripslashes(html_entity_decode($_POST['log']))));
-				$log = (is_utf8($log)) ? $log : utf8_encode($log);
+				$log = trim(str_replace("&", "and", stripslashes(html_entity_decode($_POST['log'] ?? ''))));
+				$log = (is_utf8($log)) ? $log : mb_convert_encoding($log, 'UTF-8', 'ISO-8859-1');
 				$this->parser->parse_string($log, $parser);
 			}
 			$this->rli->add_cache_data('progress', 'members');
@@ -246,7 +246,7 @@ class rli_import extends page_generic {
 		);
 	}
 	
-	public function process_views() {
+	public function process_views($error_out=true) {
 			
 		$this->member->display();
 		$this->raid->display();

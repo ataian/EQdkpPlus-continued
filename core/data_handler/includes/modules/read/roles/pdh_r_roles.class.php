@@ -114,11 +114,11 @@ if (!class_exists('pdh_r_roles')){
 		}
 
 		public function get_name($id){
-			return $this->roles[$id]['name'];
+			return $this->roles[$id]['name'] ?? null;
 		}
 
 		public function get_icon($id){
-			return $this->roles[$id]['icon'];
+			return $this->roles[$id]['icon'] ?? null;
 		}
 
 		public function get_html_icon($id){

@@ -10,7 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from stage import (
-    CLONE_READINESS_RUNNER, CLONE_RESTORE_RUNNER, CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, RUNNER,
+    CLONE_READINESS_RUNNER, CLONE_RESTORE_RUNNER, CLONE_REVIEW_RUNNER, FUNCTIONAL_RUNNER, PHP83_STATE_RUNNER,
+    PHP83_TOOLS_RUNNER, RETAINED_START_RUNNER, REVISION_SWITCH_RUNNER, RUNNER,
     digest, manifest, read_regular, require, verify_toolkit,
 )
 
@@ -53,7 +54,7 @@ def scope_hash(files, scope):
 
 
 def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha,
-         *, historical_logging=False):
+         *, historical_logging=False, enrollment=None, prepared_accounts=False, retained_prepared=False):
     require(bundle.resolve() == bundle and bundle.stat().st_uid == os.geteuid()
             and stat.S_IMODE(bundle.stat().st_mode) == 0o700, "expected a private artifact directory")
     render, toolkit, previous, record = (bundle / name for name in ("render", "toolkit", "rollback-render", "before"))
@@ -66,11 +67,15 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
         verify_toolkit(toolkit, corrected=True, functional=True)
         verify_toolkit(previous_toolkit, corrected=True, functional=True)
     else:
-        verify_toolkit(toolkit, corrected=True, clone_restore=True)
+        verify_toolkit(toolkit, corrected=True, php83_tools=True, revision_switch=enrollment is not None,
+                       retained_start=retained_prepared)
         prior_runner = digest(read_regular(previous_toolkit / RUNNER)[0])
         verify_toolkit(previous_toolkit, corrected=True, review2=True, functional=prior_runner == FUNCTIONAL_RUNNER,
                        clone_review=prior_runner == CLONE_REVIEW_RUNNER,
-                       clone_readiness=prior_runner == CLONE_READINESS_RUNNER, clone_restore=prior_runner == CLONE_RESTORE_RUNNER)
+                       clone_readiness=prior_runner == CLONE_READINESS_RUNNER, clone_restore=prior_runner == CLONE_RESTORE_RUNNER,
+                       php83_state=prior_runner == PHP83_STATE_RUNNER, php83_tools=prior_runner == PHP83_TOOLS_RUNNER,
+                       revision_switch=prior_runner == REVISION_SWITCH_RUNNER,
+                       retained_start=prior_runner == RETAINED_START_RUNNER)
     checkout, target = project / "src/portal", project / "dev"
 
     def git(*args):
@@ -78,7 +83,7 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
 
     require(project.resolve() == project and target.resolve() == target and target.is_dir()
             and git("rev-parse", "--show-toplevel") == str(checkout)
-            and git("branch", "--show-current") in {"dev/portal-functional-testing", "dev/portal-clone-testing", ""}
+            and git("branch", "--show-current") in {"dev/php83-security", "dev/portal-functional-testing", "dev/portal-clone-testing", ""}
             and not git("status", "--porcelain", "--untracked-files=all"),
             "candidate checkout or install location differs")
     if historical_logging:
@@ -89,7 +94,8 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
     with TemporaryDirectory(prefix="verify-render-", dir=bundle) as tmp:
         canonical = Path(tmp) / "render"
         renderer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "render.py"))
-        renderer["render"](project, checkout, commit, canonical)
+        renderer["render"](project, checkout, commit, canonical, enrollment=enrollment,
+                           prepared_accounts=prepared_accounts, retained_prepared=retained_prepared)
         require(manifest(canonical) == render_sha, "render differs from committed candidate")
         if historical_logging:
             canonical_prior = Path(tmp) / "rollback-render"
@@ -110,6 +116,8 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
         "installed_config_sha256": digest(installed_config), "installed_config_mode": installed_mode,
         "retained": {name: scope_hash({name: read_regular(target / name)}, {name}) for name in sorted(RETAINED)},
     }
+    if enrollment is not None:
+        identity["state_enrollment"] = enrollment
     expected = expected_files(toolkit, render, target, settings)
     rollback = expected_files(previous_toolkit, previous, target, settings)
     require(expected.keys() == rollback.keys(), "installer replacement scope differs")
@@ -138,7 +146,19 @@ def main(verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, r
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha = sys.argv[1:]
-        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha)
+        args = sys.argv[1:]
+        prepared_accounts = "--prepared-accounts" in args
+        if prepared_accounts:
+            args.remove("--prepared-accounts")
+        retained_prepared = "--retained-prepared" in args
+        if retained_prepared:
+            args.remove("--retained-prepared")
+        enrollment = None
+        if args[-2:-1] == ["--enrollment"]:
+            enrollment = args[-1]
+            args = args[:-2]
+        verb, project, commit, bundle, render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha = args
+        main(verb, Path(project), commit, Path(bundle), render_sha, toolkit_sha, rollback_sha, rollback_toolkit_sha,
+             enrollment=enrollment, prepared_accounts=prepared_accounts, retained_prepared=retained_prepared)
     except (AssertionError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(f"Local install readback failed: {error}")

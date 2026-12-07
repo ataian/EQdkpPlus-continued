@@ -70,6 +70,10 @@ if(!class_exists('pdh_r_comment')){
 			return $this->comments;
 		}
 
+		public function get_data($id) {
+			return $this->comments[$id] ?? false;
+		}
+
 		public function get_id_list() {
 			return array_keys($this->comments);
 		}

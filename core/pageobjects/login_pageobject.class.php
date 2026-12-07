@@ -354,7 +354,7 @@ class login_pageobject extends pageobject {
 			$intFailedLoginCountForCaptcha = 4;
 		}
 
-		if ($this->user->data['session_failed_logins'] >= $intFailedLoginCountForCaptcha){
+		if (($this->user->data['session_failed_logins'] ?? 0) >= $intFailedLoginCountForCaptcha){
 			$blnShowCaptcha = true;
 		}
 		if (!$blnShowCaptcha){

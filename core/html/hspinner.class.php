@@ -32,6 +32,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hspinner extends html {
 
 	protected static $type = 'spinner';
+	public $min, $step, $out;
 
 	public $default = 0;
 	public $size = 5;

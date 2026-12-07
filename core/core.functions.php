@@ -278,7 +278,17 @@ function sanitize($input){
 		return array_map("sanitize", $input);
 	}
 
-	return filter_var($input, FILTER_SANITIZE_STRING);
+	return sanitizeText($input);
+}
+
+function sanitizeText($input, $encodeQuotes = true){
+	$text = filter_var($input, FILTER_UNSAFE_RAW);
+	if($text === false) return false;
+
+	if($encodeQuotes) $text = strtr($text, array("'" => '&#39;', '"' => '&#34;'));
+
+	// Keep the legacy filter's recognition of tag starts followed by whitespace.
+	return strip_tags(preg_replace('/<(?=[\x09-\x0d\x20])/', '<x', $text));
 }
 
 /**
@@ -598,6 +608,32 @@ function isValidURL($url){
 }
 
 
+
+function create_ical_calendar(){
+	require_once(__DIR__.'/../libraries/icalcreator/autoload.php');
+
+	$config = registry::register('config');
+	$user = registry::fetch('user');
+	$timezone = $config->get('timezone');
+
+	$calendar = new \Kigkonsult\Icalcreator\Vcalendar(array('UNIQUE_ID' => (string) $config->get('server_name')));
+	$calendar->setXprop('X-WR-CALNAME', sprintf($user->lang('icalfeed_name'), $config->get('guildtag')));
+	$calendar->setXprop('X-WR-CALDESC', $user->lang('icalfeed_description'));
+	$calendar->setXprop('X-WR-TIMEZONE', $timezone);
+	$calendar->vtimezonePopulate($timezone, array('X-LIC-LOCATION' => $timezone));
+
+	return $calendar;
+}
+
+function add_ical_event($calendar, $start, $end, $summary, $description){
+	return $calendar->newVevent()
+		->setDtstart(gmdate('Ymd\THis\Z', $start))
+		->setDtend(gmdate('Ymd\THis\Z', $end))
+		->setSummary($summary)
+		->setDescription($description)
+		->setClass('PUBLIC')
+		->setCategories('PERSONAL');
+}
 
 // returns brightness value from 0 to 255
 function get_brightness($hex) {
@@ -993,23 +1029,24 @@ function truncate($text, $length = 100, $ending = '…', $exact = true, $conside
 }
 
 function get_first_image($strHTML, $blnGetFullImage = false){
-	if (class_exists("DOMDocument")){
-		$dom = new DOMDocument();
-		$dom->loadHTML('<html><body>'.$strHTML.'</body></html>');
-		$images = $dom->getElementsByTagName('img');
-		 foreach ($images as $image) {
-			$src = $image->getAttribute('src');
-			if ($src && strlen($src)){
-				if ($blnGetFullImage && strpos($src, 'eqdkp/news/thumb/')){
-					$src = str_replace('eqdkp/news/thumb/', 'eqdkp/news/', $src);
-				}
+	require_once __DIR__.'/../libraries/masterminds-html5/autoload.php';
 
-				if (strpos($src, '/') === 0){
-					return register('env')->httpHost.$src;
-				} else {
-					return $src;
-				}
+	$parser = new \Masterminds\HTML5();
+	// Article text may contain literal ampersands after entity decoding.
+	$fragment = preg_replace('/&(?![#a-z])/i', '&amp;', $strHTML);
+	$dom = $parser->loadHTML('<!doctype html><html><head></head><body>'.$fragment.'</body></html>');
+	if ($parser->hasErrors()){
+		// Parser messages can include article text.
+		trigger_error('Article preview HTML5 parse errors: '.count($parser->getErrors()), E_USER_WARNING);
+	}
+
+	foreach ($dom->getElementsByTagName('img') as $image) {
+		$src = $image->getAttribute('src');
+		if ($src){
+			if ($blnGetFullImage && strpos($src, 'eqdkp/news/thumb/')){
+				$src = str_replace('eqdkp/news/thumb/', 'eqdkp/news/', $src);
 			}
+			return strpos($src, '/') === 0 ? register('env')->httpHost.$src : $src;
 		}
 	}
 	return '';
@@ -1053,7 +1090,7 @@ function isFilelinkInFolder($strFilelink, $strFolder, $blnStrict=false){
 	}
 	$strFolder = str_replace(registry::get_const('root_path'), '', $strFolder);
 	
-	$strDocRoot = filter_var($_SERVER["DOCUMENT_ROOT"], FILTER_SANITIZE_STRING);
+	$strDocRoot = sanitizeText($_SERVER["DOCUMENT_ROOT"]);
 	$strDocRoot = str_replace(array('\\', '/'), DIRECTORY_SEPARATOR, $strDocRoot);
 	$strDocRoot = realpath($strDocRoot);
 	//Sometimes, the Document Root is wrong, e.g. on Uberspace
@@ -1415,7 +1452,7 @@ function anonymize_ipaddress($ip, $byteCount=1){
   * @return array Unserialized Array
   */
  function unserialize_noclasses($string){
- 	$arrData = unserialize($string, array('allowed_classes' => false));
+	$arrData = unserialize($string ?? '', array('allowed_classes' => false));
  	if(is_object($arrData)) return false;
  	return $arrData;
  }

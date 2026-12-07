@@ -345,7 +345,7 @@ Class AesCtr extends Aes
 	 */
 	private static function urs($a, $b)
 	{
-		$a &= 0xffffffff;
+		$a = (int) $a & 0xffffffff;
 		$b &= 0x1f; // (bounds check)
 		if ($a & 0x80000000 && $b > 0) { // if left-most bit set
 			$a = ($a >> 1) & 0x7fffffff; //   right-shift one bit & clear left-most bit

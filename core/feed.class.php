@@ -99,7 +99,7 @@ if (!class_exists("feed")) {
 		}
 
 		private function addCDATA($text){
-			return "<![CDATA[".$text."]]>";
+			return "<![CDATA[".str_replace("]]>", "]]]]><![CDATA[>", $text)."]]>";
 		}
 
 		private function specialchars($strString){

@@ -129,7 +129,7 @@ abstract class rli_parser {
 					}
 				}
 			}
-			if(strpos((string)$val, 'function:') !== false) {
+			if(is_string($val) && strpos($val, 'function:') !== false) {
 				$func = str_replace('function:', '', $val);
 				$back = call_user_func($func, $xml->name, $back);
 			}

@@ -32,7 +32,9 @@ class core extends gen_class {
 		public $description		= '';				// Description of the page, relevant for META-Tags
 		public $page_path		= [];				// Page path, relevant for breadcrumb
 		public $page_image		= '';				// Preview-Image, relevant for META-Tags
+		public $image			= '';				// Article preview for social metadata
 		public $body_class		= '';
+		public $portal_layout;
 		private $notifications	= false;			// Flag if notifications have been done
 		private $cache = array();
 		/**

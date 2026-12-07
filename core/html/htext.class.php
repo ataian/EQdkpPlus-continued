@@ -40,6 +40,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class htext extends html {
 
 	protected static $type = 'text';
+	public $options;
 
 	public $name				= '';
 	public $readonly			= false;

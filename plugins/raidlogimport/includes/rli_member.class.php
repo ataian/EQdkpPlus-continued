@@ -39,6 +39,12 @@ if(!class_exists('rli_member')) {
 		private $updown = array(false,false);
 		private $rpos = array();
 		private $boss_data = array();
+		private $raids_positioned;
+		private $px_time;
+		private $height;
+		private $bosses_done;
+		private $tpl_assignments;
+		private $timescalefile;
 		public $raid_members = array();
 		public $name_ids = array();
 
@@ -333,8 +339,8 @@ if(!class_exists('rli_member')) {
 					} else {
 						$raid_list = '<td>'.((new hmultiselect('members['.$key.'][raid_list]', array('options' => $this->raid->raidlist(), 'value' => $member['raid_list'], 'id' => 'members_'.$key.'_raidlist')))->output()).'</td>';
 					}
-					$att_begin = ((isset($member['att_begin']) AND $member['att_begin']) OR (!isset($member['att_begin']) AND $a['begin'])) ? 'checked="checked"' : '';
-					$att_end = ((isset($member['att_end']) AND $member['att_end']) OR (!isset($member['att_end']) AND $a['end'])) ? 'checked="checked"' : '';
+					$att_begin = !empty($member['att_begin']) ? 'checked="checked"' : '';
+					$att_end = !empty($member['att_end']) ? 'checked="checked"' : '';
 					//js deletion
 					if(!$this->rli->config('no_del_warn')) {
 						$options = array(
@@ -420,11 +426,6 @@ if(!class_exists('rli_member')) {
 
 ", 'docready');
 				
-				$this->returnJScache['autocomplete'][$id] = 'var jquiac_'.$id.' = ['.$js_array.'];
-						$("#'.$ids.'").autocomplete({
-							source: jquiac_'.$id.'
-						});';
-				
 		if($this->config('member_display') == 1){
 			$this->tpl->add_js("
 				var header_height = 0;
@@ -484,7 +485,7 @@ if(!class_exists('rli_member')) {
 		}
 
 		public function insert() {
-			$arrToignore = preg_split("/[\s,]+/", $this->config('ignore_dissed'));
+			$arrToignore = preg_split("/[\s,]+/", $this->config('ignore_dissed') ?? '');
 			
 			
 			foreach($this->members as $member) {
@@ -555,14 +556,13 @@ if(!class_exists('rli_member')) {
 		}
 	
 		private function create_memberraids() {
+			$startsAtZero = ($this->raid->get_attendance_raids(true)['begin'] ?? null) === 0;
+			$hasStartRaid = $startsAtZero && array_key_exists(0, $this->raid->get_data());
 			foreach($this->members as &$member) {
 				$member['raid_list'] = $this->raid->get_memberraids($member['times']);
-				$a = $this->raid->get_attendance($member['times']);
-				if(isset($a['begin']) AND !in_array($globalattraids['begin'], $member['raid_list'])) {
-					$member['raid_list'][] = $globalattraids['begin'];
-				}
-				if(isset($a['end']) AND !in_array($globalattraids['end'], $member['raid_list'])) {
-					$member['raid_list'][] = $globalattraids['end'];
+				// The legacy null selection matched this separate start row in the form.
+				if($hasStartRaid && !in_array(0, $member['raid_list'], true)) {
+					$member['raid_list'][] = 0;
 				}
 			}
 		}

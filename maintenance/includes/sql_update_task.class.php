@@ -28,6 +28,7 @@ require_once(registry::get_const('root_path') . 'maintenance/includes/task.aclas
 class sql_update_task extends task {
 
 	public $sqls = array();
+	public $langs = array();
 	public $plugin_path = '';
 	public $game_path = '';
 

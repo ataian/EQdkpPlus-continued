@@ -43,14 +43,9 @@ class urlfetcher  extends gen_class {
 
 	public function __construct($method=false){
 		$this->useragent = 'EQDKP-PLUS ('.EQDKP_PROJECT_URL.')';
-		if($method){
-			$this->method = $method;
-		}else{
-			foreach($this->methods as $methods){
-				if(!$this->check_function($methods)){
-					continue;
-				}
-				$this->method = $methods;
+		foreach($method ? array($method) : $this->methods as $candidate){
+			if($this->check_function($candidate)){
+				$this->method = $candidate;
 				break;
 			}
 		}
@@ -71,7 +66,7 @@ class urlfetcher  extends gen_class {
 		$this->responseHeader	= "";
 		$this->responseBody		= 0;
 		
-		$this->method = ($this->method) ? $this->method : 'fopen';
+		if(!$this->method) return false;
 		if (!$conn_timeout) $conn_timeout = $this->conn_timeout;
 		if (!$timeout) $timeout = $this->timeout;
 		$this->pdl->log('urlfetcher', 'fetch url: '.$geturl.' method: '.$this->method);
@@ -93,7 +88,7 @@ class urlfetcher  extends gen_class {
 			$data = http_build_query($data, '', '&');
 		}
 		
-		$this->method = ($this->method) ? $this->method : 'fopen';
+		if(!$this->method) return false;
 		if (!$conn_timeout) $conn_timeout = $this->conn_timeout;
 		if (!$timeout) $timeout = $this->timeout;
 		$this->pdl->log('urlfetcher', 'post url: '.$url.' method: '.$this->method);
@@ -339,12 +334,13 @@ class urlfetcher  extends gen_class {
 
 	private function check_function($method){
 		switch($method){
-			case 'curl':			$func_ex = 'curl_init';			break;
-			case 'file_gets':		$func_ex = 'file_get_contents';	break;
-			case 'fopen':			$func_ex = 'fgets';				break;
-			default: $func_ex =$method;
+			case 'curl':
+				return function_exists('curl_init') && function_exists('curl_exec');
+			case 'file_gets':
+				return ini_get('allow_url_fopen') && function_exists('file_get_contents');
+			default:
+				return false;
 		}
-		return (function_exists($func_ex)) ? true : false;
 	}
 
 	private function parseHeaders( $mixHeaders )

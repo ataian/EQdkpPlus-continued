@@ -40,7 +40,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers",
+          "source": "@INSTALL@/helpers",
           "target": "/opt/project-dev",
           "read_only": true,
           "bind": {
@@ -92,7 +92,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers",
+          "source": "@INSTALL@/helpers",
           "target": "/opt/project-dev",
           "read_only": true,
           "bind": {
@@ -101,7 +101,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/restore",
+          "source": "@STATE@/restore",
           "target": "/opt/portal-restore",
           "bind": {
             "create_host_path": false
@@ -112,22 +112,22 @@
     "portal": {
       "image": "@PORTAL_IMAGE@",
       "labels": {
-        "org.stressfrei.candidate": "@CANDIDATE@"
+        "org.stressfrei.candidate": "@LIVE_REVISION@"
       },
       "command": [
-        "/bin/sh",
-        "/opt/project-dev/portal.sh"
+        "apache2-foreground",
+        "-D",
+        "STRESSFREI_INGRESS"
       ],
       "pull_policy": "never",
       "depends_on": {
-        "db": {
-          "condition": "service_healthy"
+        "app": {
+          "condition": "service_started"
         }
       },
       "networks": [
         "default",
-        "api",
-        "db"
+        "web"
       ],
       "dns": [
         "127.0.0.1"
@@ -149,19 +149,68 @@
       "ports": [
         {
           "host_ip": "127.0.0.1",
-          "published": "18083",
+          "published": "@PORT@",
           "target": 80,
           "protocol": "tcp",
           "mode": "ingress"
         }
       ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@INSTALL@/helpers/apache.conf",
+          "target": "/etc/apache2/sites-enabled/000-default.conf",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "app": {
+      "image": "@PORTAL_IMAGE@",
+      "labels": {
+        "org.stressfrei.candidate": "@LIVE_REVISION@"
+      },
+      "command": [
+        "/bin/sh",
+        "/opt/project-dev/portal.sh"
+      ],
+      "pull_policy": "never",
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        }
+      },
+      "networks": [
+        "web",
+        "api",
+        "db"
+      ],
+      "dns": [
+        "127.0.0.1"
+      ],
+      "cap_drop": [
+        "NET_RAW"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/run",
+        "/tmp"
+      ],
+      "logging": {
+        "driver": "none"
+      },
       "secrets": [
         "portal_app"
       ],
       "volumes": [
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "source": "@STATE@/synthetic-runtime",
           "target": "/opt/stressfrei-synthetic",
           "read_only": true,
           "bind": {
@@ -179,7 +228,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers",
+          "source": "@INSTALL@/helpers",
           "target": "/opt/project-dev",
           "read_only": true,
           "bind": {
@@ -188,7 +237,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers/apache.conf",
+          "source": "@INSTALL@/helpers/apache.conf",
           "target": "/etc/apache2/sites-enabled/000-default.conf",
           "read_only": true,
           "bind": {
@@ -197,7 +246,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/web",
+          "source": "@STATE@/web",
           "target": "/var/www/html",
           "read_only": true,
           "bind": {
@@ -206,7 +255,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/web/data",
+          "source": "@STATE@/web/data",
           "target": "/var/www/html/data",
           "bind": {
             "create_host_path": false
@@ -214,7 +263,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers/portal.ini",
+          "source": "@INSTALL@/helpers/portal.ini",
           "target": "/usr/local/etc/php/conf.d/zz-phase1.ini",
           "read_only": true,
           "bind": {
@@ -283,7 +332,7 @@
       "volumes": [
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/synthetic-runtime",
+          "source": "@STATE@/synthetic-runtime",
           "target": "/opt/stressfrei-synthetic",
           "read_only": true,
           "bind": {
@@ -292,7 +341,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/.local/portal-state/db",
+          "source": "@STATE@/db",
           "target": "/var/lib/mysql",
           "bind": {
             "create_host_path": false
@@ -300,7 +349,7 @@
         },
         {
           "type": "bind",
-          "source": "@PROJECT@/dev/helpers/db-init",
+          "source": "@INSTALL@/helpers/db-init",
           "target": "/docker-entrypoint-initdb.d",
           "read_only": true,
           "bind": {
@@ -324,20 +373,25 @@
     "default": {
       "driver": "bridge",
       "enable_ipv6": false
+    },
+    "web": {
+      "driver": "bridge",
+      "internal": true,
+      "enable_ipv6": false
     }
   },
   "secrets": {
     "portal_root": {
-      "file": "@PROJECT@/.local/portal-state/credentials/root"
+      "file": "@STATE@/credentials/root"
     },
     "portal_import": {
-      "file": "@PROJECT@/.local/portal-state/credentials/import.cnf"
+      "file": "@STATE@/credentials/import.cnf"
     },
     "portal_app": {
-      "file": "@PROJECT@/.local/portal-state/credentials/app.cnf"
+      "file": "@STATE@/credentials/app.cnf"
     },
     "portal_root_client": {
-      "file": "@PROJECT@/.local/portal-state/credentials/root.cnf"
+      "file": "@STATE@/credentials/root.cnf"
     }
   }
 }

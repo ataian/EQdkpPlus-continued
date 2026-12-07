@@ -22,6 +22,7 @@
 class editcalendarevent_pageobject extends pageobject {
 
 	public static $shortcuts = array('email'=>'MyMailer');
+	public $values_available;
 
 	public function __construct() {
 		$handler = array(
@@ -272,6 +273,7 @@ class editcalendarevent_pageobject extends pageobject {
 				$this->in->get('private', 0),
 			));
 
+			$this->pdh->process_hook_queue();
 			// send the notification for a event invitiation
 			if($invited_users > 0 && $raidid > 0){
 				$this->notify_invitations($raidid, $invited_users);
@@ -358,6 +360,8 @@ class editcalendarevent_pageobject extends pageobject {
 			));
 		}else{
 			$withtime			= ($this->in->get('allday') == '1') ? 0 : 1;
+			$previous = $this->pdh->get('calendar_events', 'extension', array($this->url_id));
+			$current_invited_users = (array)($previous['invited'] ?? array());
 			$invited_users		= $this->in->getArray('invited', 'int');
 			$invited_usergroup	= $this->in->getArray('invited_usergroup', 'int');
 			if(is_array($invited_usergroup) && count($invited_usergroup) > 0){
@@ -384,8 +388,8 @@ class editcalendarevent_pageobject extends pageobject {
 				$this->in->get('private', 0),
 			));
 
-			// send notifications to newly invited users & remove notification for removed users
-			$current_invited_users	= $this->pdh->get('calendar_events', 'extension', array($this->url_id, 'invited'));
+			// Invitation access is checked against the saved event.
+			$this->pdh->process_hook_queue();
 			if($current_invited_users !== $invited_users){
 				// the new users
 				$invite_new_users	= array_diff($invited_users, $current_invited_users);

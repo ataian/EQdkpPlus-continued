@@ -25,7 +25,7 @@ if ( !defined('EQDKP_INC') ){
 if (!class_exists("environment")) {
 	class environment extends gen_class {
 
-		public $protocol, $ip, $ip_anonymized, $useragent, $request, $request_page, $request_query, $ssl, $current_page, $server_name, $server_path, $httpHost, $phpself, $link, $agent, $path, $is_ajax, $referer;
+		public $eqdkp_request_page, $protocol, $ip, $ip_anonymized, $useragent, $request, $request_page, $request_query, $ssl, $current_page, $server_name, $server_path, $httpHost, $phpself, $link, $agent, $path, $is_ajax, $referer;
 
 		public function __construct() {
 			$this->ip 				= $this->get_ipaddress();
@@ -233,7 +233,7 @@ if (!class_exists("environment")) {
 
 			$path_info = !empty($_SERVER['PATH_INFO']) ? $_SERVER['PATH_INFO'] : (!empty($_SERVER['ORIG_PATH_INFO']) ? $_SERVER['ORIG_PATH_INFO'] : '');
 			if (!strlen($path_info)) return '';
-			return filter_var($path_info, FILTER_SANITIZE_STRING);
+			return sanitizeText($path_info);
 		}
 
 		public function is_ajax(){
@@ -242,7 +242,7 @@ if (!class_exists("environment")) {
 
 		public function get_referer(){
 			if (!isset($_SERVER['HTTP_REFERER'])) return '';
-			$ref = filter_var($_SERVER['HTTP_REFERER'], FILTER_SANITIZE_STRING);
+			$ref = sanitizeText($_SERVER['HTTP_REFERER']);
 			$ref = str_replace(array($this->buildlink(), 'index.php/'), '', $ref);
 			return $ref;
 		}
@@ -337,7 +337,7 @@ if (!class_exists("environment")) {
 		 * @return mixed
 		 */
 		function get_operating_system(){
-			return filter_var($_SERVER["SERVER_SOFTWARE"], FILTER_SANITIZE_STRING);;
+			return sanitizeText($_SERVER["SERVER_SOFTWARE"]);
 		}
 
 		/**
@@ -616,7 +616,7 @@ if (!class_exists("environment")) {
 		}
 
 		public function get_protocol(){
-			return filter_var($_SERVER["SERVER_PROTOCOL"], FILTER_SANITIZE_STRING);
+			return sanitizeText($_SERVER["SERVER_PROTOCOL"]);
 		}
 
 		/**
@@ -646,7 +646,7 @@ if (!class_exists("environment")) {
 
 		//Returns Default Lang as default
 		public function get_browser_language(){
-			$usersprache = explode(",", $_SERVER["HTTP_ACCEPT_LANGUAGE"]);
+			$usersprache = explode(",", $_SERVER["HTTP_ACCEPT_LANGUAGE"] ?? '');
 			$usersprache = explode(";", $usersprache[0]);
 
 			if(strlen($usersprache[0]) == "5") {

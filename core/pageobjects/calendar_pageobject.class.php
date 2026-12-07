@@ -44,6 +44,11 @@ class calendar_pageobject extends pageobject {
 	// sign into multiple raids in the raid list
 	public function mass_signin(){
 		$eventids = $this->in->getArray('selected_ids', 'int');
+		$memberId = $this->in->get('member_id', 0);
+		$userChars = $this->pdh->get('member', 'connection_id', array($this->user->id));
+		if($memberId <= 0 || !is_array($userChars) || !in_array($memberId, $userChars)){
+			return;
+		}
 		if(is_array($eventids)){
 		    $signupstatus	= $this->in->get('member_signupstatus', 0);
 		    $arrConfirmRaidgroups	= $this->config->get('calendar_raid_confirm_raidgroupchars');
@@ -53,10 +58,13 @@ class calendar_pageobject extends pageobject {
 		        }
 		    }
 		   
-			$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($this->in->get('member_id', 0)));
+			$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($memberId));
 
 			foreach($eventids as $eventid){
 				$eventdata = $this->pdh->get('calendar_events', 'data', array($eventid));
+				if(!$eventdata || !$this->pdh->get('calendar_events', 'private_userperm', array($eventid, $this->user->id))){
+					continue;
+				}
 
 				if ($eventdata['extension']['raidmode'] == 'role' && (int)$myrole == 0){
 					continue;
@@ -65,10 +73,11 @@ class calendar_pageobject extends pageobject {
 				// Build the Deadline
 				$deadlinedate	= $eventdata['timestamp_start']-($eventdata['extension']['deadlinedate'] * 3600);
 				$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($eventid, $this->user->id));
-				$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($eventid, $mystatus['member_id']));
+				$oldMemberId = $mystatus['member_id'] ?? 0;
+				$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($eventid, $oldMemberId));
 
 				$deadlinepassed	= ($deadlinedate < $this->time->time) ? true : false;
-				if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $mystatus['member_id'] > 0){
+				if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $oldMemberId > 0){
 					if($mysignedstatus != 4 && $eventdata['timestamp_end'] > $this->time->time){
 						if($signupstatus > $mysignedstatus || ($signupstatus == 2 && $mysignedstatus == 3)){
 							$deadlinepassed	= false;
@@ -79,14 +88,13 @@ class calendar_pageobject extends pageobject {
 					continue;
 				}
 
-				$oldmemberdata = $this->pdh->get('calendar_raids_attendees', 'myattendees', array($eventid, $this->user->data['user_id']));
 				$this->pdh->put('calendar_raids_attendees', 'update_status', array(
 					$eventid,
-					$this->in->get('member_id', 0),
+					$memberId,
 					$myrole,
 					$signupstatus,
 					$this->in->get('raidgroup', 0),
-					(($oldmemberdata['member_id'] > 0) ? $oldmemberdata['member_id'] : 0),
+					$oldMemberId,
 					$this->in->get('member_note'),
 				));
 			}
@@ -150,7 +158,7 @@ class calendar_pageobject extends pageobject {
 
 	public function export_tooltip(){
 		// first, lets generate the link
-		$exportlink		= $this->env->link.'exchange.php?out=icalfeed&module=calendar&key='.$this->user->data['exchange_key'];
+		$exportlink		= $this->env->link.'exchange.php?out=icalfeed&module=calendar&key='.($this->user->data['exchange_key'] ?? '');
 		$exporttypes	= (new hdropdown('type', array('options' => array(
 							'raids'			=> $this->user->lang(array('calendar_export_types', 0)),
 							'appointments'	=> $this->user->lang(array('calendar_export_types', 1)),
@@ -224,40 +232,54 @@ class calendar_pageobject extends pageobject {
 
 			// the event is a feed URL
 			if(isValidURL($feedurl)){
-				require_once($this->root_path.'libraries/icalcreator/iCalcreator.php');
-				$vcalendar = new vcalendar(array( 'url' => $feedurl ));
-				if( TRUE === $vcalendar->parse()){
-					$vcalendar->sort();
-					while($comp = $vcalendar->getComponent('vevent')){
-						$startdate		= $comp->getProperty('dtstart', 1);
-						$enddate		= $comp->getProperty('dtend', 1);
+				// Respect the instance's stream policy and the schemes accepted by the previous loader.
+				$feedurl = preg_replace('#^webcal://#i', 'http://', $feedurl);
+				if(!ini_get('allow_url_fopen') || !preg_match('#^https?://#i', $feedurl)){
+					return $event_json;
+				}
 
-						// set the date for the events
-						$allday			= (isset($enddate['hour']) && isset($startdate['hour'])) ? false : true;
-						if($allday){
-							$startdate_out	= sprintf("%04d", $startdate['year']).'-'.sprintf("%02d", $startdate['month']).'-'.sprintf("%02d", $startdate['day']).' 00:00';
-							$enddate_out	= sprintf("%04d", $enddate['year']).'-'.sprintf("%02d", $enddate['month']).'-'.sprintf("%02d", $enddate['day']-1).' 00:00';
-						}else{
-							$startdate_out	= sprintf("%04d", $startdate['year']).'-'.sprintf("%02d", $startdate['month']).'-'.sprintf("%02d", $startdate['day']).' '.((isset($startdate['hour'])) ? sprintf("%02d", $startdate['hour']).':'.sprintf("%02d", $startdate['min']) : '00:00');
-							$enddate_out	= sprintf("%04d", $enddate['year']).'-'.$enddate['month'].'-'.$enddate['day'].' '.((isset($enddate['hour'])) ? $enddate['hour'].':'.$enddate['min'] : '00:00');
-						}
+				$content = @file_get_contents($feedurl);
+				if($content === false || $content === '') return $event_json;
 
-						// build the event colours
-						$eventcolor		= $this->pdh->get('calendars', 'color', $calender_id);
-						$eventcolor_txt	= (get_brightness($eventcolor) > 130) ? 'black' : 'white';
+				require_once($this->root_path.'libraries/icalcreator/autoload.php');
+				$vcalendar = new \Kigkonsult\Icalcreator\Vcalendar();
+				try {
+					$vcalendar->parse($content, preserveCustomTimezoneWallTime: true)->sort();
+				} catch (Exception) {
+					return $event_json;
+				}
 
-						$event_json[] = array(
-							'eventid'		=> 0,
-							'title'			=> $comp->getProperty( 'summary', 1),
-							'start'			=> $startdate_out,
-							'end'			=> $enddate_out,
-							'allDay'		=> $allday,
-							'note'			=> str_replace('\n', "<br />", ($comp->getProperty('description', 1))),
-							'color'			=> $eventcolor.' !important',
-							'textColor'		=> $eventcolor_txt.' !important',
-							'className'		=> 'calendarevent_'.$calender_id,
-						);
+				$eventcolor = $this->pdh->get('calendars', 'color', $calender_id);
+				$eventcolor_txt = (get_brightness($eventcolor) > 130) ? 'black' : 'white';
+
+				while($event = $vcalendar->getComponent('Vevent')){
+					$dtstart = $event->getDtstart(true);
+					if(!$dtstart) continue;
+
+					$start = $dtstart['value'];
+					// The legacy feed view needs an explicit end to present a timed slot.
+					$end = $event->getDtend();
+					$allday = !$end || ($dtstart['params']['VALUE'] ?? '') === 'DATE';
+					$startdate = $allday ? $start->format('Y-m-d 00:00') : $start->format('Y-m-d H:i');
+					$enddate = null;
+					if($end){
+						// Legacy feed output subtracts the day field without calendar rollover.
+						$enddate = $allday ? sprintf('%s-%02d 00:00', $end->format('Y-m'), (int)$end->format('j') - 1)
+							: $end->format('Y-m-d H:i');
 					}
+
+					$event_json[] = array(
+						'eventid'		=> 0,
+						'type'			=> 'feed',
+						'title'			=> (string)$event->getSummary(),
+						'start'			=> $startdate,
+						'end'			=> $enddate,
+						'allDay'		=> $allday,
+						'note'			=> nl2br(htmlspecialchars(str_ireplace('\n', "\n", (string)$event->getDescription()), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
+						'color'			=> $eventcolor.' !important',
+						'textColor'		=> $eventcolor_txt.' !important',
+						'className'		=> 'calendarevent_'.$calender_id,
+					);
 				}
 			}else{
 				// it is not a feed, do the math!
@@ -300,7 +322,7 @@ class calendar_pageobject extends pageobject {
 								foreach($raidcal_status as $raidcalstat_id){
 									if($raidcalstat_id != 4){
 										$actcount  = ((isset($attendees[$raidcalstat_id])) ? count($attendees[$raidcalstat_id]) : 0);
-										$actcount += (is_array($guests[$raidcalstat_id]) ? count($guests[$raidcalstat_id]) : 0);
+										$actcount += count($guests[$raidcalstat_id] ?? array());
 										$rstatusdata .= '<div class="raid_status'.$raidcalstat_id.'">'.$this->user->lang(array('raidevent_raid_status', $raidcalstat_id)).': '.$actcount.'</div>';
 									}
 								}
@@ -316,7 +338,7 @@ class calendar_pageobject extends pageobject {
 								'eventid'		=> $calid,
 								'editable'		=> ($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission($calid)) ? true : false,
 								'title'			=> $this->in->decode_entity($this->pdh->get('calendar_events', 'name', array($calid))),
-								'url'			=> (!is_utf8($str)) ? utf8_encode($this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid)) : $this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid),
+								'url'			=> $this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid),
 								'start'			=> $this->time->date('Y-m-d H:i', $this->pdh->get('calendar_events', 'time_start', array($calid))),
 								'end'			=> $this->time->date('Y-m-d H:i', $this->pdh->get('calendar_events', 'time_end', array($calid))),
 								'closed'		=> ($this->pdh->get('calendar_events', 'raidstatus', array($calid)) == 1) ? true : false,
@@ -338,7 +360,7 @@ class calendar_pageobject extends pageobject {
 								'type'			=> 'event',
 								'eventid'		=> $calid,
 								'editable'		=> ($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission($calid)) ? true : false,
-								'url'			=> (!is_utf8($str)) ? utf8_encode($this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid)) : $this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid),
+								'url'			=> $this->routing->build('calendarevent', $this->pdh->get('calendar_events', 'name', array($calid)), $calid),
 								'title'			=> $this->pdh->get('calendar_events', 'name', array($calid)),
 								'start'			=> $this->time->date('Y-m-d H:i', $this->pdh->get('calendar_events', 'time_start', array($calid))),
 								'end'			=> $this->time->date('Y-m-d H:i', $this->pdh->get('calendar_events', 'time_end', array($calid, $alldayevents))),

@@ -29,6 +29,7 @@ if (!class_exists("comments")){
 		public $count = array();
 		public $userPerm = true;
 		public $isAdmin = false;
+	public $UserID, $version, $page, $attach_id;
 		public $showReplies = false;
 		private $id = '';
 		private $showFormForGuests=false;
@@ -114,12 +115,20 @@ if (!class_exists("comments")){
 				'reply_to'	=> $this->in->get('reply_to', 0),
 				'permission'=> ($this->UserID && $this->userPerm),
 			);
+			if($data['page'] === 'articles' && (!$data['permission'] || !$this->canAccessArticleDiscussion($data['attach_id'], true))){
+				return;
+			}
+			if($data['page'] === 'userwall' && (!$data['permission'] || !$this->canAccessUserWall($data['attach_id'], true))){
+				return;
+			}
 
 			//Hooks
 			$data = $this->hooks->process('comments_save', $data, true);
 
 			if($data['permission']){
 				$intCommentId = $this->pdh->put('comment', 'insert', array($data['attach_id'], $data['user_id'], $data['comment'], $data['page'], $data['reply_to']));
+				if(!$intCommentId) return;
+				$this->pdh->process_hook_queue();
 
 				$intToUserID = (int)$data['attach_id'];
 				$intFromUserId = (int)$data['user_id'];
@@ -235,16 +244,19 @@ if (!class_exists("comments")){
 		// HTML Output Code
 		// ---------------------------------------------------------
 		public function Show(){
+			$wall = $this->page === 'userwall';
+			if($wall && !$this->canAccessUserWall($this->attach_id)) return '';
+			$canWriteWall = !$wall || $this->canAccessUserWall($this->attach_id, true);
 			$this->JScode();
 			$html	= '<div id="plusComments'.$this->id.'"><div id="htmlCommentTable'.$this->id.'">';
 			$html	.= $this->Content($this->attach_id, $this->page);
 			$html	.= '</div>';
-			if ($this->showReplies){
+			if ($this->showReplies && $canWriteWall){
 				$html .= $this->ReplyForm($this->attach_id, $this->page);
 			}
 
 			// the line for the comment to be posted
-			if(($this->user->is_signedin() && $this->userPerm) || ($this->showFormForGuests && !$this->user->is_signedin())){
+			if($canWriteWall && (($this->user->is_signedin() && $this->userPerm) || ($this->showFormForGuests && !$this->user->is_signedin()))){
 				$html .= $this->Form($this->attach_id, $this->page);
 			} else {
 				$html .= '<div id="comment_data'.$this->id.'"><input type="hidden" name="attach_id" value="'.$this->attach_id.'"/>
@@ -257,7 +269,61 @@ if (!class_exists("comments")){
 		// ---------------------------------------------------------
 		// Generate the Content
 		// ---------------------------------------------------------
+		public function canAccessArticleDiscussion($attachid, $posting = false, $recipient = null){
+			// The article reader needs the parent ID; comment storage keeps the full route key.
+			[$parent, $object] = array_pad(explode('_', (string)$attachid, 2), 2, null);
+			if(!ctype_digit($parent) || (int)$parent < 1){
+				return false;
+			}
+			$parent = (int)$parent;
+			$article = $this->pdh->get('articles', 'data', array($parent));
+			if(!$article || !$this->pdh->get('article_categories', 'published', array($article['category']))){
+				return false;
+			}
+			$viewer = (int)($this->user->data['session_perm_id'] ?? 0);
+			$permissions = $this->pdh->get('article_categories', 'user_permissions',
+				array($article['category'], $recipient ?? ($viewer > 0 ? $viewer : $this->user->id)));
+			$published = $article['published']
+				&& ($article['show_from'] == '' || $article['show_from'] <= $this->time->time)
+				&& ($article['show_to'] == '' || $article['show_to'] >= $this->time->time);
+			if(!$permissions['read'] || (!$published && !$permissions['update'] && !$permissions['change_state'])){
+				return false;
+			}
+			$pages = array_unique((array)$this->pdh->get('articles', 'page_objects', array($parent)));
+			// A mixed parent's stored thread key does not identify an attachment type.
+			$attachment = $object !== null && count($pages) === 1 ? reset($pages) : null;
+			$character = $attachment === 'character';
+			$mixedThread = $object !== null && count($pages) > 1;
+			if($posting && ($this->config->get('enable_comments') != 1 || (!$article['comments'] && !$character && !$mixedThread))){
+				return false;
+			}
+			if($attachment === 'calendarevent'){
+				if(!ctype_digit($object) || (int)$object < 1
+					|| !$this->pdh->get('calendar_events', 'data', array((int)$object))
+					|| !$this->pdh->get('calendar_events', 'private_userperm', array((int)$object, $recipient ?? $this->user->id))){
+					return false;
+				}
+			}
+			// The character page shows its discussion independently of the article's comment flag.
+			return !$character || (ctype_digit($object) && (int)$object > 0 && $this->pdh->get('member', 'name', array((int)$object)) != '');
+		}
+
+		private function canAccessUserWall($attachid, $posting = false){
+			if(!ctype_digit((string)$attachid) || (int)$attachid < 1 || !$this->user->check_auth('u_userlist', false)) return false;
+			$owner = (int)$attachid;
+			return !in_array($owner, (array)$this->config->get('special_user'))
+				&& $this->pdh->get('user', 'data', array($owner))
+				&& $this->pdh->get('user', 'check_privacy', array($owner, 'priv_wall_posts_read'))
+				&& (!$posting || ($this->user->is_signedin()
+					&& $this->pdh->get('user', 'check_privacy', array($owner, 'priv_wall_posts_write'))));
+		}
+
 		public function Content($attachid, $page, $blnShowReplies=false){
+			if($page === 'articles' && !$this->canAccessArticleDiscussion($attachid)){
+				return '';
+			}
+			if($page === 'userwall' && !$this->canAccessUserWall($attachid)) return '';
+			$canWriteWall = $page !== 'userwall' || $this->canAccessUserWall($attachid, true);
 			$i				= 0;
 			$comments		= $this->pdh->get('comment', 'filtered_list', array($page, $attachid));
 			$myrootpath		= $this->server_path;
@@ -271,7 +337,7 @@ if (!class_exists("comments")){
 			$html	.= '<div class="boxHeader"><h1>'.$this->user->lang('comments').'</h1></div>';
 			$html	.= '<div class="boxContent">';
 
-			if(($this->user->is_signedin() && $this->userPerm) || ($this->showFormForGuests && !$this->user->is_signedin())){
+			if($canWriteWall && (($this->user->is_signedin() && $this->userPerm) || ($this->showFormForGuests && !$this->user->is_signedin()))){
 				if(count($comments) > 5) $html .= '<div><a href="javascript:tinyMCE.get(\'comment_textarea_'.$this->id.'\').focus().scrollIntoView();"  #comment_data'.$this->id.'" class="button floatRight" style="margin-bottom: 5px;"><i class="fa fa-comment"></i> '.$this->user->lang('comment_write').'</a><br /><br /><div class="clear"></div></div>';
 			}
 
@@ -337,7 +403,7 @@ if (!class_exists("comments")){
 							$j++;
 						}
 					}
-					if (($this->showReplies || $blnShowReplies) && $this->user->is_signedin()){
+					if (($this->showReplies || $blnShowReplies) && $this->user->is_signedin() && $canWriteWall){
 						$out[] .= '<div class="comment_reply_container">
 										<button class="reply-trigger"><i class="fa fa-reply"></i>'.$this->user->lang('reply').'</button>
 										<div class="reply-form-container">

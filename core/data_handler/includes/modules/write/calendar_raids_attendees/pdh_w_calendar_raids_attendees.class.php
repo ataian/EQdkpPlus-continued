@@ -31,6 +31,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update');
 		}
 
+		// Return the new row ID, zero for a successful update, or false on failure.
 		public function update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0){
 			$memberrole = ($memberrole>0) ? $memberrole : 0;
 			if($signed_memberid > 0){
@@ -47,23 +48,26 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'member'=> $this->pdh->get('member', 'name', array($memberid)),
 					'status'=> '{LA_raidevent_raid_status['.$signupstatus.']}',
 				);
-				$objQuery = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
+				$statement = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
 					'member_id'				=> $memberid,
 					'note'					=> (trim($note) != '' && $oldnote != $note) ? $note : $oldnote,
 					'timestamp_change'		=> $this->time->time,
 					'raidgroup'				=> $raidgroup,
 					'member_role'			=> $memberrole,
 					'signup_status'			=> $signupstatus,
-				))->execute($signed_memberid, $eventid);
+				));
+				$objQuery = $this->execute_attendance_write(__FUNCTION__, $statement, $signed_memberid, $eventid);
 
-				$affectedID	= false;
+				if(!$objQuery) return false;
+				$affectedID	= 0;
 			}else{
 				$rand_value		= random_integer(1,100);
 				$raidgroup_new	= 0;
 				if((int)$raidgroup == 0){
-					$raidgroup_new = array_shift($this->pdh->get('raid_groups_members', 'memberships', array($memberid)));
+					$memberships = $this->pdh->get('raid_groups_members', 'memberships', array($memberid));
+					$raidgroup_new = array_shift($memberships);
 				}
-				$objQuery = $this->db->prepare("INSERT INTO __calendar_raid_attendees :p")->set(array(
+				$statement = $this->db->prepare("INSERT INTO __calendar_raid_attendees :p")->set(array(
 					'note'					=> $note,
 					'member_id'				=> $memberid,
 					'calendar_events_id'	=> $eventid,
@@ -73,9 +77,12 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 					'member_role'			=> $memberrole,
 					'signup_status'			=> $signupstatus,
 					'signedbyadmin'			=> $signedbyadmin
-				))->execute();
+				));
+				$objQuery = $this->execute_attendance_write(__FUNCTION__, $statement);
 
-				$affectedID	= $objQuery->insertId;
+				if(!$objQuery) return false;
+				$affectedID	= (int)$objQuery->insertId;
+				if($affectedID < 1) return false;
 
 				// old & new array for comparison
 				$arrNew = array(
@@ -95,12 +102,24 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 
 			// add log entry
 			$log_action = $this->logs->diff($arrOld, $arrNew, $arrLang);
-			if ($arrOld['member'] == $arrNew['member']) $log_action['{L_MEMBER}'] = $this->pdh->get('member', 'name', array($memberid));
+			if ($arrOld !== false && $arrOld['member'] == $arrNew['member']) {
+				$log_action = $log_action ?: array();
+				$log_action['{L_MEMBER}'] = $this->pdh->get('member', 'name', array($memberid));
+			}
 
 			$this->log_insert('calendar_log_charchanged', $log_action, $eventid, $this->pdh->get('calendar_events', 'name', array($eventid)), true, 'calendar');
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
 
 			return $affectedID;
+		}
+
+		private function execute_attendance_write($action, $statement, ...$args){
+			try {
+				return $statement->execute(...$args);
+			} catch (\mysqli_sql_exception $exception) {
+				error_log('Calendar attendance '.$action.' rejected (MySQLi code '.$exception->getCode().')');
+				return false;
+			}
 		}
 
 		public function moderate_status($eventid, $status, $memberids){
@@ -153,6 +172,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 		}
 
 		public function add_notsigned($eventid, $memberids, $status, $roles=false){
+			$accepted = array();
 			if(is_array($memberids)){
 				foreach($memberids as $realmemids){
 					// check if the attendee is already in the database
@@ -160,10 +180,12 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 
 					// do the update
 					$role = (isset($roles[$realmemids])) ? $roles[$realmemids] : '';
-					$this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
+					$result = $this->update_status($eventid, $realmemids, $role, $status, 0, $oldmemberid, $this->user->lang('raidevent_raid_adminnote'), 1);
+					if($result !== false) $accepted[] = $realmemids;
 				}
 			}
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
+			return $accepted;
 		}
 
 		public function toggle_twinks($eventid, $new_memid, $old_memid, $role){;
@@ -207,9 +229,10 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 
 		public function update_note($eventid, $memberid, $note){
 			$old_note = $this->pdh->get('calendar_raids_attendees', 'note', array($eventid, $memberid));
-			$objQuery = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
+			$statement = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
 				'note'		=> $note
-			))->execute($memberid, $eventid);
+			));
+			if(!$this->execute_attendance_write(__FUNCTION__, $statement, $memberid, $eventid)) return false;
 
 			$log_action = $this->logs->diff(array($old_note), array($note), array("{L_NOTE}"));
 			if($log_action) {
@@ -217,13 +240,15 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 				$this->log_insert('calendar_log_updatednote', $log_action, $eventid, $this->pdh->get('calendar_events', 'name', array($eventid)), true, 'calendar');
 			}
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
+			return true;
 		}
 
 		public function update_role($eventid, $memberid, $role){
 			$old_role = $this->pdh->get('calendar_raids_attendees', 'role', array($eventid, $memberid));
-			$objQuery = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
+			$statement = $this->db->prepare("UPDATE __calendar_raid_attendees :p WHERE member_id=? AND calendar_events_id=?")->set(array(
 				'member_role'		=> $role
-			))->execute($memberid, $eventid);
+			));
+			if(!$this->execute_attendance_write(__FUNCTION__, $statement, $memberid, $eventid)) return false;
 
 			$log_action = $this->logs->diff(array($this->pdh->get('roles', 'name', array($old_role))), array($this->pdh->get('roles', 'name', array($role))), array("{L_ROLE}"));
 			if($log_action) {
@@ -231,6 +256,7 @@ if(!class_exists('pdh_w_calendar_raids_attendees')){
 				$this->log_insert('calendar_log_updatedrole', $log_action, $eventid, $role, true, 'calendar');
 			}
 			$this->pdh->enqueue_hook('calendar_raid_attendees_update', array($eventid));
+			return true;
 		}
 
 		public function confirm_all($eventid){

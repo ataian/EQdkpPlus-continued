@@ -43,6 +43,7 @@ class htooltip extends html {
 	public $content = '';
 	public $label = '';
 	public $usediv = false;
+	public $class = '';
 
 	private $contfunc = true;
 	private $all_opts = array('contfunc', 'name', 'my', 'at', 'classes', 'width', 'class');

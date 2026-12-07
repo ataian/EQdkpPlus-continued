@@ -31,6 +31,7 @@ if ( !class_exists( "pdh_r_member" ) ) {
 		public $cmfields		= array();
 		public $preset_lang		= array();
 		public $otherChars;
+		public $member_connections, $member_user, $data_points;
 
 		public $hooks = array(
 			'adjustment_update',
@@ -816,7 +817,7 @@ if ( !class_exists( "pdh_r_member" ) ) {
 		}
 
 		public function get_defaultrole($member_id, $blnReturnDatabaseValue=false){
-			$member_defaultrole	= $this->data[$member_id]['defaultrole'];
+			$member_defaultrole	= $this->data[$member_id]['defaultrole'] ?? null;
 			if($member_defaultrole > 0 || $blnReturnDatabaseValue){
 				return $member_defaultrole;
 			}else{

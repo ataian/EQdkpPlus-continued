@@ -84,7 +84,7 @@ if ( !class_exists( "pdh_w_member" ) ) {
 				}
 			//add new member
 			} else {
-				$data['mainid'] = ($takechar) ? $this->pdh->get('member','mainchar',array($this->user->data['user_id'])) : $data['mainid'];
+				$data['mainid'] = ($takechar) ? $this->pdh->get('member','mainchar',array($this->user->data['user_id'])) : ($data['mainid'] ?? 0);
 				if(empty($data['profiledata'])) $data['profiledata'] = $this->profilefields($data);
 				if(empty($data['mainid'])) $data['mainid'] = 0;
 			}
@@ -92,9 +92,10 @@ if ( !class_exists( "pdh_w_member" ) ) {
 			//dont allow chars without a name
 			if(empty($data['name'])) return false;
 
+			$rankid = $data['rankid'] ?? null;
 			$querystr = array(
 				'member_name'		=> trim($data['name']),
-				'member_rank_id'	=> (!empty($data['rankid']) || $data['rankid'] === '0' || $data['rankid'] === 0) ? $data['rankid'] : $this->pdh->get('rank', 'default', array()),
+				'member_rank_id'	=> (!empty($rankid) || $rankid === '0' || $rankid === 0) ? $rankid : $this->pdh->get('rank', 'default', array()),
 				'member_main_id'	=> $data['mainid'],
 				'member_status'		=> isset($data['status']) ? $data['status'] : 1,
 				'notes'				=> !empty($data['notes']) ? $data['notes'] : '',
@@ -157,7 +158,7 @@ if ( !class_exists( "pdh_w_member" ) ) {
 				//Add defaultrole if there is only one role for the class
 				$arrUnserializedProfiledata = json_decode($data['profiledata'], true);
 				
-				$arrRoles = $this->pdh->get('roles', 'memberroles', array($arrUnserializedProfiledata[$this->game->get_primary_class(true)]));
+				$arrRoles = $this->pdh->get('roles', 'memberroles', array($arrUnserializedProfiledata[$this->game->get_primary_class(true)] ?? null));
 				
 				$arrRoleIDs = array_keys($arrRoles);
 				if (count($arrRoleIDs) == 1) $querystr['defaultrole'] = $arrRoleIDs[0];
@@ -176,7 +177,7 @@ if ( !class_exists( "pdh_w_member" ) ) {
 							'name'			=> $querystr['member_name'],
 							'rank'			=> $this->pdh->get('rank', 'name', array($querystr['member_rank_id'])),
 							'main'			=> $this->pdh->get('member', 'name', array($querystr['member_main_id'])),
-							'status'		=> $querystr['status'],
+							'status'		=> null, // The creation audit has historically recorded a null status.
 							'notes'			=> $querystr['notes'],
 							'picture'		=> $querystr['picture'],
 					);

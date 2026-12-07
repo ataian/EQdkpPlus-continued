@@ -50,6 +50,7 @@ if (!class_exists('pdh_r_calendar_raids_attendees')){
 		);
 
 		private $attendees;
+		public $lastraid, $attendee_status;
 		private $attendees_fromto;
 
 		public $hooks = array(

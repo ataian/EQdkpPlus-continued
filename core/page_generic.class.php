@@ -42,6 +42,7 @@ if(!class_exists('page_generic')){
 
 		protected $url_id = false;
 		protected $simple_head = '';
+		public $simple_head_url, $url_id_ext;
 		protected $action = '';
 		protected $pre_check = '';
 		protected $url_id_type = 'string';

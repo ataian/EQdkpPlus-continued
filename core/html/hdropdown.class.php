@@ -45,9 +45,11 @@ class hdropdown extends html {
 	protected static $type = 'dropdown';
 
 	public $name = '';
+	public $options, $todisable;
 	public $disabled = false;
 	public $tolang = false;
 	public $class = 'input';
+	public $js = '';
 	public $options_only = false;
 	public $no_key = false;
 	public $format = false;

@@ -40,6 +40,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class htextarea extends html {
 
 	protected static $type = 'textarea';
+	public $options, $class;
 
 	public $name				= '';
 	public $rows				= 5;

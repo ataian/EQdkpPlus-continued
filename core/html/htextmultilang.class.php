@@ -39,6 +39,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class htextmultilang extends html {
 
 	protected static $type = 'text';
+	public $size;
 
 	public $name				= '';
 	public $readonly			= false;

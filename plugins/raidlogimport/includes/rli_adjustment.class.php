@@ -32,6 +32,8 @@ if(!class_exists('rli_adjustment')) {
 	);
 	public static $dependencies = array('rli');
 
+	public $adjs;
+
 	public function __construct() {
 		$this->adjs = $this->rli->get_cache_data('adj');
 		if($this->in->exists('adjs')) $this->load_adjs();

@@ -104,7 +104,7 @@ class auth extends user {
 				$arrResult = $objQuery->fetchAssoc();
 			}
 
-			$this->data = $arrResult;
+			$this->data = $arrResult ?: array();
 			if (!isset($this->data['user_id'])){
 				$this->data['user_id'] = ANONYMOUS;
 			}

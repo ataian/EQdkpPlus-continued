@@ -132,7 +132,7 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 
 		}
 
-		public function get_id_list($raids_only=false, $start_date = 0, $end_date = PHP_INT_MAX, $idfilter=false, $filter=false){
+		public function get_id_list($raids_only=false, $start_date = 0, $end_date = PHP_INT_MAX, $idfilter=false, $filter=false, $viewerId=0){
 			$ids = array();
 
 			if(($start_date != 0) || ($end_date != PHP_INT_MAX)){
@@ -176,7 +176,7 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 								}
 
 								// remove private events if no permission for it
-								if(!$this->get_private_userperm($row['id'])){ continue; }
+								if(!$this->get_private_userperm($row['id'], $viewerId)){ continue; }
 								$ids[] = $row['id'];
 							}
 						}
@@ -191,7 +191,7 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 							}
 
 							// remove private events if no permission for it
-							if(!$this->get_private_userperm($row['id'])){ continue; }
+							if(!$this->get_private_userperm($row['id'], $viewerId)){ continue; }
 							$ids[] = $row['id'];
 						}
 					}
@@ -206,7 +206,7 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 						if(is_array($idfilter) && !in_array($this->get_calendar_id($id), $idfilter)) unset($ids[$key]);
 
 						// remove private events if no permission for it
-						if(!$this->get_private_userperm($id)) unset($ids[$key]);
+						if(!$this->get_private_userperm($id, $viewerId)) unset($ids[$key]);
 					}
 				}elseif(is_array($idfilter)){
 					foreach($ids as $key => $id) {
@@ -379,10 +379,10 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 		public function get_private_userperm($id, $userid=0){
 			$extension	= $this->get_extension($id);
 			if($this->get_private($id) > 0){
-				$userid		= ($userid > 0) ? $userid : $this->user->data['user_id'];
+				$userid		= ($userid !== 0) ? $userid : $this->user->data['user_id'];
 				if((isset($extension['calendarmode']) && $extension['calendarmode'] == 'raid')){
 					$owner		= $this->get_creatorid($id);
-					$raidgroup	= $extension['invited_raidgroup'];
+					$raidgroup	= $extension['invited_raidgroup'] ?? array();
 					$myattendees	= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($id, $userid));
 					$is_in_raidgroup	= $this->pdh->get('raid_groups_members', 'user_is_in_groups', array($userid, $raidgroup));
 					return ($owner ==  $userid || (is_array($myattendees) && $myattendees['member_id'] > 0) || $is_in_raidgroup) ? true : false;
@@ -461,7 +461,8 @@ if ( !class_exists( "pdh_r_calendar_events" ) ) {
 		}
 
 		public function get_notes($id, $bbcode2html=false){
-			return 	($bbcode2html) ?  $this->bbcode->toHTML($this->events[$id]['notes']) : $this->bbcode->remove_bbcode($this->events[$id]['notes']);
+			$note = $this->events[$id]['notes'] ?? '';
+			return ($bbcode2html) ? $this->bbcode->toHTML($note) : $this->bbcode->remove_bbcode($note);
 		}
 
 		public function get_html_notes($id){

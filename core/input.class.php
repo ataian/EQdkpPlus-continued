@@ -80,7 +80,7 @@ class input extends gen_class {
 			case 'double':
 			case 'string':
 			case 'noencquotes':
-			default:					$out = FILTER_SANITIZE_STRING;
+			default:					$out = FILTER_CALLBACK;
 		}
 		return $out;
 	}
@@ -101,15 +101,12 @@ class input extends gen_class {
 		return $out;
 	}
 
-	private function _options($type){
-		switch($type){
-			case 'noencquotes' : $out = array('flags' => FILTER_FLAG_NO_ENCODE_QUOTES);
-				break;
+	private function _options($type, $filter){
+		if($filter !== FILTER_CALLBACK) return array();
 
-			default: $out = array();
-		}
-
-		return $out;
+		return array('options' => $type === 'noencquotes'
+			? static fn($value) => sanitizeText($value, false)
+			: 'sanitizeText');
 	}
 
 
@@ -125,7 +122,7 @@ class input extends gen_class {
 		$retval = $default;
 
 		foreach($keys as &$key) {
-		$key = preg_replace('/[^0-9A-Za-z_]/', '', filter_var($key, FILTER_SANITIZE_STRING));	//clean the key
+		$key = preg_replace('/[^0-9A-Za-z_]/', '', sanitizeText($key));	//clean the key
 		}
 		unset($key);
 		$allkey = "['".implode("']['", $keys)."']";		//build the key string
@@ -156,8 +153,8 @@ class input extends gen_class {
 	public function get($key, $default='', $owntype=''){
 		$type = $this->_getType($default, $owntype);
 		$filter = $this->_getFilter($type);
-		$options = $this->_options($type);
-		$cache_name = md5($filter.'.'.serialize($options));
+		$options = $this->_options($type, $filter);
+		$cache_name = $filter . ($type === 'noencquotes' ? ':plain' : '');
 
 		if($this->_caching && isset($this->_cache[$cache_name][$key])){
 			$out = $this->_cache[$cache_name][$key];
@@ -197,7 +194,12 @@ class input extends gen_class {
 			$checkarr = is_array($key) ? $_POST : ((isset($_POST[$key])) ? $_POST[$key] : false);
 		}
 		$valarr		= is_array($type) ? $type : $this->_getType(false, $type);
-		return (!$checkarr) ? array() : filter_var_array($checkarr, $this->_getFilter($valarr));
+		if(!$checkarr) return array();
+
+		$filter = $this->_getFilter($valarr);
+		return $filter === FILTER_CALLBACK
+			? sanitize(filter_var_array($checkarr, FILTER_UNSAFE_RAW))
+			: filter_var_array($checkarr, $filter);
 	}
 
 	/**
@@ -244,7 +246,7 @@ class input extends gen_class {
 		$type = $this->_getType($default, '');
 		$filter = $this->_getFilter($type);
 
-		$out		= filter_input(INPUT_COOKIE, $key, $filter, $this->_options($type));
+		$out		= filter_input(INPUT_COOKIE, $key, $filter, $this->_options($type, $filter));
 		$out		= ($out === false || $out === NULL || $out === '') ? $default : $out;
 
 		return (isset($filter) && $filter != '') ? $this->_convert($out, $type) : $out;
@@ -254,7 +256,7 @@ class input extends gen_class {
 		$type = $this->_getType($default, '');
 		$filter = $this->_getFilter($type);
 
-		$out		= filter_input(INPUT_SESSION, $key, $filter, $this->_options($type));
+		$out		= filter_input(INPUT_SESSION, $key, $filter, $this->_options($type, $filter));
 		$out		= ($out === false || $out === NULL || $out === '') ? $default : $out;
 
 		return (isset($filter) && $filter != '') ? $this->_convert($out, $type) : $out;

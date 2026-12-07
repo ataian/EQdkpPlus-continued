@@ -40,6 +40,7 @@ class hcheckbox extends html {
 	public $name = '';
 	public $disabled = false;
 	public $class = '';
+	public $options, $inputid;
 
 	public function output() {
 		$out = '';

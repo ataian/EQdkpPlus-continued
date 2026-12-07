@@ -837,7 +837,7 @@ class DateTimeLocale extends DateTime {
 		}
 	}
 
-	public function format($format) {
+	public function format(string $format): string {
 		if(is_array(registry::fetch('language')->get(self::$language, 'time_daynames')) && count(registry::fetch('user')->lang('time_daynames', false, false, self::$language)) > 1){
 			$arrSearch = array_merge(self::$english_days, self::$english_days_short, self::$english_months);
 			$arrReplace = array_merge(registry::fetch('user')->lang('time_daynames', false, false, self::$language), registry::fetch('user')->lang('time_daynames_short', false, false, self::$language), registry::fetch('user')->lang('time_monthnames', false, false, self::$language));
@@ -854,7 +854,7 @@ class DateTimeLocale extends DateTime {
 		}
 	}
 
-	public static function createFromFormat($format, $string, $timezone=null) {
+	public static function createFromFormat(string $format, string $string, ?DateTimeZone $timezone = null): DateTime|false {
 		if(is_array(registry::fetch('user')->lang('time_daynames', false, false, self::$language)) && count(registry::fetch('user')->lang('time_daynames', false, false, self::$language)) > 1){
 			$arrReplace = array_merge(self::$english_days, self::$english_days_short, self::$english_months);
 			$arrSearch = array_merge(registry::fetch('user')->lang('time_daynames', false, false, self::$language), registry::fetch('user')->lang('time_daynames_short', false, false, self::$language), registry::fetch('user')->lang('time_monthnames', false, false, self::$language));

@@ -27,6 +27,7 @@ if (!class_exists('pdh_r_calendar_raids_templates')){
 	class pdh_r_calendar_raids_templates extends pdh_r_generic{
 
 		private $rctemplates;
+		public $guests;
 		public $hooks = array(
 			'calendar_templates_update',
 		);

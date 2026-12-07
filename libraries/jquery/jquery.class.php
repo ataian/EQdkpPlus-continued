@@ -27,11 +27,12 @@ if (!class_exists("jquery")) {
 	class jquery extends gen_class {
 		public static $shortcuts = array('puf'=> 'urlfetcher');
 
+		public $path;
 		private $ce_loaded				= false;
 		private $language_set			= array();
 		private $dyndd_counter			= 0;
 		private $file_browser			= array();
-		private $returnJScache			= false;
+		private $returnJScache			= array();
 		private $inits					= array(
 			'colorpicker'		=> false,
 			'starrating'		=> false,
@@ -149,7 +150,7 @@ if (!class_exists("jquery")) {
 
 		public function get_jscode($module='all', $id=0){
 			if($module == 'all'){
-				return $this->returnJScache;
+				return $this->returnJScache ?: false;
 			}else{
 				return (isset($this->returnJScache[$module][$id])) ? $this->returnJScache[$module][$id] : false;
 			}
@@ -578,7 +579,7 @@ if (!class_exists("jquery")) {
 				$ids = $id;
 			}
 
-			if(is_array($myarray) && count($myarray) > 0){
+			if(is_array($myarray)){
 				foreach($myarray as $k => $v){
 					$myarray[$k] = $this->sanitize($v, true);
 				}
@@ -767,7 +768,7 @@ if (!class_exists("jquery")) {
 				}
 			}
 
-			if(!$returnJS){
+			if(!$returnJS && !isset($options['return_function'])){
 				$this->tpl->add_js($this->returnJScache['calendar'][$name], 'docready');
 			}
 
@@ -1534,7 +1535,7 @@ if (!class_exists("jquery")) {
 		public function imageUploader($type, $inputid, $imgname, $imgpath, $options=array(), $storageFolder=false){
 			$this->fileBrowser($type, 'image', $storageFolder);
 
-			$default_img_svg	= str_replace('.png', '.svg', $options['noimgfile']);
+			$default_img_svg	= str_replace('.png', '.svg', $options['noimgfile'] ?? '');
 			$imgpreview			= (isset($imgname) && is_file($imgpath.$imgname)) ? $imgpath.$imgname : $this->root_path.((isset($options['noimgfile'])) ? ((file_exists($this->root_path.$default_img_svg)) ? $default_img_svg : $options['noimgfile']) : 'images/global/default-image.svg');
 			list($previmgwidth, $previmgheight, $previmgtype, $previmgattr) = getimagesize($imgpreview);
 

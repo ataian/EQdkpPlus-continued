@@ -23,6 +23,11 @@ class calendarevent_pageobject extends pageobject {
 
 	public static $shortcuts = array('email'=>'MyMailer', 'social' => 'socialplugins');
 
+	public $members, $unsigned, $twinks;
+	public $attendees_raw, $attendees, $attendees_count, $guests;
+	public $raidcategories, $charswithdeletedroles;
+	public $mystatus, $raidgroup_dd, $raidstatus, $raidstatus_full;
+
 	public function __construct() {
 		$handler = array(
 			'closedstatus'	=> array(
@@ -56,6 +61,14 @@ class calendarevent_pageobject extends pageobject {
 		return $this->pdh->get('calendar_events', 'check_operatorperm', array($this->url_id, $userid));
 	}
 
+	private function format_event_title($name){
+		try {
+			return sprintf($name, $this->user->lang('raidevent_raid_show_title'));
+		} catch (\ValueError | \ArgumentCountError $exception) {
+			return $name;
+		}
+	}
+
 	public function display_logs(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission() || 	$this->user->check_auth('a_logs_view', false)){
 		} else $this->user->check_auth('a_something');
@@ -81,23 +94,30 @@ class calendarevent_pageobject extends pageobject {
 						array('name' => 'loguser',		'sort' => true, 'th_add' => 'width="100" class="hiddenSmartphone"', 'td_add' => 'class="hiddenSmartphone"'),
 				),
 		);
-		$hptt				= $this->get_hptt($hptt_psettings, $view_list, $view_list, array('%link_url%' => $this->root_path.'manage_logs.php', '%link_url_suffix%' => '', md5($strFilterSuffix)));
+		$hptt				= $this->get_hptt($hptt_psettings, $view_list, $view_list, array('%link_url%' => $this->root_path.'manage_logs.php', '%link_url_suffix%' => ''));
 
 		$page_suffix		= '&amp;start='.$this->in->get('start', 0).'&logs&eventid='.$this->url_id.'&simple_head=true';
-		$sort_suffix		= $this->SID.'&amp;sort='.$this->in->get('sort');
 		$hptt->setPageRef($this->strPath);
 		$logs_list 			= $hptt->get_html_table($this->in->get('sort',''), $page_suffix);
 
 
 		$this->tpl->assign_vars(array(
 			'LOGS_LIST'				=> $logs_list,
-			'LOGS_PAGINATION'		=> generate_pagination($this->strPath.$this->SID.$sort_suffix.$strFilterSuffix, $actionlog_count, 100, $this->in->get('start', 0)),
+			'LOGS_PAGINATION'		=> '',
 			'HPTT_LOGS_COUNT'		=> $hptt->get_column_count(),
 			'S_COMMENTS'			=> false,
 		));
 
+		$title = $this->user->lang('view_logs');
+		if($this->pdh->get('calendar_events', 'private_userperm', array($this->url_id))){
+			$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
+			if(isset($eventdata['extension']['raid_eventid'], $eventdata['timestamp_start'])){
+				$title = $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])))
+					.', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+			}
+		}
 		$this->core->set_vars(array(
-			'page_title'		=> sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true),
+			'page_title'		=> $title,
 			'template_file'		=> 'calendar/viewlogs.html',
 			'header_format'		=> $this->simple_head,
 			'display'			=> true
@@ -152,6 +172,7 @@ class calendarevent_pageobject extends pageobject {
 
 	// save the drag & drop action
 	public function perform_dragndrop(){
+		$classid = $attendeeid = $isguest = $newrole = $newstatus = '';
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
 			$classid		= $this->in->get('classid', 0);
 			$attendeeid		= $this->in->get("attendeeid", 0);
@@ -168,9 +189,9 @@ class calendarevent_pageobject extends pageobject {
 				}else{
 					#update_status($eventid, $memberid, $memberrole='', $signupstatus='', $raidgroup=0, $signed_memberid=0, $note='', $signedbyadmin=0)
 					$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $attendeeid));
-					$this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid));
+					$result = $this->pdh->put('calendar_raids_attendees', 'update_status', array($this->url_id, $attendeeid, $newrole, $newstatus, $raidgroup, $attendeeid));
 					//Send Notification
-					$this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
+					if($result !== false) $this->notify_statuschange($this->url_id, array($attendeeid), $newstatus);
 				}
 				$this->pdh->process_hook_queue();
 			}
@@ -189,7 +210,7 @@ class calendarevent_pageobject extends pageobject {
 	public function role_ajax(){
 		$tmp_classID	= $this->pdh->get('member', 'classid', array($this->in->get('requestid')));
 		$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']));
-		$myrole			= ($mystatus['member_role'] > 0) ? $mystatus['member_role'] : $this->pdh->get('member', 'defaultrole', array($this->in->get('requestid')));
+		$myrole			= (($mystatus['member_role'] ?? 0) > 0) ? $mystatus['member_role'] : $this->pdh->get('member', 'defaultrole', array($this->in->get('requestid')));
 		$ddroles		= $this->pdh->get('roles', 'memberroles', array($tmp_classID));
 
 		// hide the role if null and such stuff
@@ -212,6 +233,11 @@ class calendarevent_pageobject extends pageobject {
 
 	// user changes his status for that raid
 	public function update_status(){
+		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
+		if(!$eventdata || !$this->pdh->get('calendar_events', 'private_userperm', array($this->url_id, $this->user->id))){
+			message_die($this->user->lang('calendar_page_private'));
+		}
+
 		//Check Member-IDs
 		$intNewMemberID = $this->in->get('member_id', 0);
 		$intOldMemberID = $this->in->get('subscribed_member_id', 0);
@@ -219,13 +245,12 @@ class calendarevent_pageobject extends pageobject {
 		$intSignupStatus = $this->in->get('signup_status', 4);
 
 		$arrUserChars = $this->pdh->get('member', 'connection_id', array($this->user->id));
-		if(!in_array($intNewMemberID, $arrUserChars)) message_die('Member-ID not valid');
+		if(!is_array($arrUserChars) || !in_array($intNewMemberID, $arrUserChars)) message_die('Member-ID not valid');
 		if($intOldMemberID !== 0 && !in_array($intOldMemberID, $arrUserChars)) message_die('Member-ID not valid');
 
 		//Get the Old Member from the Database
 		$mystatus = $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->id));
-		if(!$mystatus || !isset($mystatus['member_id'])) $mystatus['member_id'] = 0;
-		$intOldMemberID = $mystatus['member_id'];
+		$intOldMemberID = $mystatus['member_id'] ?? 0;
 
 
 		// check if the user is already in the database for that event and skip if already existing (avoid reload-cheating)
@@ -234,22 +259,22 @@ class calendarevent_pageobject extends pageobject {
 			if($this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $intNewMemberID)) == $intSignupStatus){
 				// check if the note changed
 				if($this->pdh->get('calendar_raids_attendees', 'note', array($this->url_id, $intNewMemberID)) != $strSignUpNote){
-					$this->pdh->put('calendar_raids_attendees', 'update_note', array(
+					$updated = $this->pdh->put('calendar_raids_attendees', 'update_note', array(
 							$this->url_id,
 							$intNewMemberID,
 							$strSignUpNote
-							));
-							$this->pdh->process_hook_queue();
+					));
+					if($updated) $this->pdh->process_hook_queue();
 				}
 
 				// check if the role changed
 				if($this->pdh->get('calendar_raids_attendees', 'role', array($this->url_id, $intNewMemberID)) != $this->in->get('member_role', 0)){
-					$this->pdh->put('calendar_raids_attendees', 'update_role', array(
+					$updated = $this->pdh->put('calendar_raids_attendees', 'update_role', array(
 							$this->url_id,
 							$intNewMemberID,
 							$this->in->get('member_role', 0)
 					));
-					$this->pdh->process_hook_queue();
+					if($updated) $this->pdh->process_hook_queue();
 				}
 				return false;
 			}
@@ -269,19 +294,17 @@ class calendarevent_pageobject extends pageobject {
 		}
 
 		$myrole = ($this->in->get('member_role', 0) > 0) ? $this->in->get('member_role', 0) : $this->pdh->get('member', 'defaultrole', array($intNewMemberID));
-		$eventdata = $this->pdh->get('calendar_events', 'data', array($this->url_id));
 		if ($eventdata['extension']['raidmode'] == 'role' && (int)$myrole == 0){
 			return false;
 		}
 
 		// Build the Deadline
 		$deadlinedate	= $eventdata['timestamp_start']-($eventdata['extension']['deadlinedate'] * 3600);
-		$mystatus		= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->id));
-		$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $mystatus['member_id']));
+		$mysignedstatus	= $this->pdh->get('calendar_raids_attendees', 'status', array($this->url_id, $intOldMemberID));
 
 		// check the deadline
 		$deadlinepassed	= ($deadlinedate < $this->time->time) ? true : false;
-		if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $mystatus['member_id'] > 0){
+		if($deadlinepassed && $this->config->get('calendar_raid_allowstatuschange') == '1' && $intOldMemberID > 0){
 			if($mysignedstatus != 4 && $eventdata['timestamp_end'] > $this->time->time){
 				if($intSignupStatus > $mysignedstatus || ($intSignupStatus == 2 && $mysignedstatus == 3)){
 					$deadlinepassed	= false;
@@ -315,8 +338,11 @@ class calendarevent_pageobject extends pageobject {
 					$strSignUpNote,
 			));
 
-			//A new row was inserted, otherwise $intAffectedID = false
-			if($intAffectedID){
+			if($intAffectedID === false){
+				$this->display();
+				return;
+			}
+			if($intAffectedID > 0){
 				//There are other user attendees
 				if(count($arrAttendeeIDs)){
 					//Delete the new added row
@@ -327,12 +353,12 @@ class calendarevent_pageobject extends pageobject {
 
 			//Send Notification to Raidlead, Creator and Admins
 			$raidleaders_chars	= ($eventdata['extension']['raidleader'] > 0) ? $eventdata['extension']['raidleader'] : array();
-			$arrSendTo			= $this->pdh->get('member', 'userid', array($raidleaders_chars));
+			$arrSendTo			= $this->pdh->get('member', 'userid', array($raidleaders_chars)) ?: array();
 			$arrSendTo[] 		= $this->pdh->get('calendar_events', 'creatorid', array($this->url_id));
 			$arrAdmins 			= $this->pdh->get('user', 'users_with_permission', array('a_cal_revent_conf'));
 			$arrSendTo			= array_merge($arrSendTo, $arrAdmins);
 			$arrSendTo			= array_unique($arrSendTo);
-			$strEventTitle		= sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+			$strEventTitle		= $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
 			if (!in_array($this->user->id, $arrSendTo)) $this->ntfy->add('calendarevent_char_statuschange', $this->url_id.'_'.$intNewMemberID, $this->pdh->get('member', 'name', array($intNewMemberID)), $this->controller_path_plain.$this->page_path.$this->SID, $arrSendTo, $strEventTitle);
 
 			$message = array(
@@ -391,7 +417,7 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator add an unsigned char to the raid
 	public function add_notsigned_chars(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$this->pdh->put('calendar_raids_attendees', 'add_notsigned', array(
+			$accepted = $this->pdh->put('calendar_raids_attendees', 'add_notsigned', array(
 				$this->url_id,
 				$this->in->getArray('memberid', 'int'),
 				$this->in->get('notsigned_raidstatus', 1),
@@ -399,8 +425,7 @@ class calendarevent_pageobject extends pageobject {
 			));
 			$this->pdh->process_hook_queue();
 
-			// notify attendees
-			$this->notify_statuschange($this->url_id, $this->in->getArray('memberid', 'int'), $this->in->get('notsigned_raidstatus'));
+			$this->notify_statuschange($this->url_id, $accepted, $this->in->get('notsigned_raidstatus'));
 		}
 	}
 
@@ -423,12 +448,12 @@ class calendarevent_pageobject extends pageobject {
 	// moderator/operator changes the note for an already signed in char
 	public function change_note(){
 		if($this->user->check_auth('a_cal_revent_conf', false) || $this->check_permission()){
-			$this->pdh->put('calendar_raids_attendees', 'update_note', array(
+			$updated = $this->pdh->put('calendar_raids_attendees', 'update_note', array(
 				$this->url_id,
 				$this->in->get('subscribed_member_id', 0),
 				$this->in->get('notechange_note', ''),
 			));
-			$this->pdh->process_hook_queue();
+			if($updated) $this->pdh->process_hook_queue();
 		}
 	}
 
@@ -475,7 +500,7 @@ class calendarevent_pageobject extends pageobject {
 		$attendees = array_unique($attendees);
 		foreach($attendees as $attuserid){
 			if($attuserid == false) continue;
-			$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+			$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 			if ($status == 'open') {
 				$this->ntfy->add('calenderevent_opened', $eventID, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			} else {
@@ -492,7 +517,7 @@ class calendarevent_pageobject extends pageobject {
 			foreach($a_attendees as $attendeeid){
 				$attuserid		= $this->pdh->get('member', 'userid', array($attendeeid));
 				if($attuserid == false) continue;
-				$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+				$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 				$this->ntfy->add('calendarevent_mod_statuschange', $eventID.'_'.$attendeeid, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			}
 		}
@@ -507,7 +532,7 @@ class calendarevent_pageobject extends pageobject {
 			foreach($a_attendees as $attendeeid){
 				$attuserid		= $this->pdh->get('member', 'userid', array($attendeeid));
 				if($attuserid == false) continue;
-				$strEventTitle	= sprintf($this->pdh->get('event', 'name', array($eventextension['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
+				$strEventTitle	= $this->format_event_title($this->pdh->get('event', 'name', array($eventextension['raid_eventid']))).', '.$this->time->date_for_user($attuserid, $this->pdh->get('calendar_events', 'time_start', array($eventID)), true);
 				$this->ntfy->add('calendarevent_mod_groupchange', $eventID.'_'.$attendeeid, $strStatus, $this->controller_path_plain.$this->page_path.$this->SID, $attuserid, $strEventTitle);
 			}
 		}
@@ -536,38 +561,24 @@ class calendarevent_pageobject extends pageobject {
 
 	// generate an ical file for that raid
 	public function generate_ical(){
-		$eventdata	= $this->pdh->get('calendar_events', 'data', array($this->url_id));
-		require($this->root_path.'libraries/icalcreator/iCalcreator.php');
-		$v = new vcalendar;
-		$v->setConfig('unique_id', $this->config->get('server_name'));
-		$v->setProperty('x-wr-calname',	sprintf(registry::fetch('user')->lang('icalfeed_name'), registry::register('config')->get('guildtag')));
-		$v->setProperty('X-WR-CALDESC',	registry::fetch('user')->lang('icalfeed_description'));
-		// set the timezone - required by some clients
-		$timezone 	= registry::register('config')->get('timezone');
-		$v->setProperty( "X-WR-TIMEZONE", $timezone);
-		iCalUtilityFunctions::createTimezone( $v, $timezone, array( "X-LIC-LOCATION" => $timezone));
-
-		// Generate the vevents...
-		$e = new vevent;
-		$e->setProperty('dtstart',		array("timestamp" => $eventdata['timestamp_start'].'Z'));
-		$e->setProperty('dtend',		array("timestamp" => $eventdata['timestamp_end'].'Z'));
-		$e->setProperty('dtstamp',		array("timestamp" => $this->time->time));
-		$e->setProperty('summary',		$this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])));
-		$e->setProperty('description',	$eventdata['notes']);
-		$e->setProperty('class',		'PUBLIC');
-		$e->setProperty('categories',	'PERSONAL');
-		$v->setComponent($e);
-
-		// Save or Output the ICS File..
-		if($icsfile == true){
-			$v->setConfig('filename', $icsfile);
-			$v->saveCalendar();
-		}else{
-			header('Content-type: text/calendar; charset=utf-8;');
-			header('Content-Disposition: filename=raidevent-'.$eventdata['timestamp_start'].'.ics');
-			echo $v->createCalendar();
-			exit;
+		$eventdata = $this->url_id ? $this->pdh->get('calendar_events', 'data', array($this->url_id)) : array();
+		if(!$eventdata){
+			redirect($this->routing->build('calendar', false, false, true, true));
 		}
+		if(!$this->pdh->get('calendar_events', 'private_userperm', array($this->url_id))){
+			message_die($this->user->lang('calendar_page_private'));
+		}
+
+		$calendar = create_ical_calendar();
+		$raidEventId = $eventdata['extension']['raid_eventid'] ?? 0;
+		$summary = $raidEventId ? $this->pdh->get('event', 'name', array($raidEventId)) : '';
+		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'], $summary, $eventdata['notes'])
+			->setDtstamp(gmdate('Ymd\THis\Z', $this->time->time));
+
+		header('Content-type: text/calendar; charset=utf-8;');
+		header('Content-Disposition: filename=raidevent-'.$eventdata['timestamp_start'].'.ics');
+		echo $calendar->createCalendar();
+		exit;
 	}
 
 	// the main page display
@@ -671,6 +682,7 @@ class calendarevent_pageobject extends pageobject {
 
 		// check if there are members with deleted/unavailable roles
 		$this->charswithdeletedroles = array();
+		$guestswithdeletedroles = array();
 		if(isset($eventdata['extension']['raidmode']) && $eventdata['extension']['raidmode'] == 'role'){
 			$available_roles	= array_keys($this->raidcategories);
 			$charswithwrongrole	= $this->pdh->get('calendar_raids_attendees', 'chars_with_wrong_role', array($this->url_id, $available_roles));
@@ -682,11 +694,12 @@ class calendarevent_pageobject extends pageobject {
 			$guestswithwrongrole	= $this->pdh->get('calendar_raids_guests', 'chars_with_wrong_role', array($this->url_id, $available_roles));
 			if(is_array($guestswithwrongrole) && count($guestswithwrongrole) > 0){
 				$this->raidcategories[-9]		= 'DeletedRole';
-				$this->guestswithdeletedroles	= array_keys($guestswithwrongrole);
+				$guestswithdeletedroles	= array_keys($guestswithwrongrole);
 			}
 		}
 
-		$this->mystatus			= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']));
+		$this->mystatus			= $this->pdh->get('calendar_raids_attendees', 'myattendees', array($this->url_id, $this->user->data['user_id']))
+			?? array('member_id' => null, 'signup_status' => null, 'note' => null);
 		$shownotes_ugroups		= $this->acl->get_groups_with_active_auth('u_calendar_raidnotes');
 		$this->raidgroup_dd		= $this->pdh->aget('raid_groups', 'name', false, array($this->pdh->get('raid_groups', 'id_list')));
 
@@ -835,7 +848,7 @@ class calendarevent_pageobject extends pageobject {
 					'MAX'			=> ($eventdata['extension']['raidmode'] == 'none' && $eventdata['extension']['distribution'][$classid] == 0) ? '' : '/'.(($classid == '-9') ? '&infin;' : ((isset($eventdata['extension']['distribution'][$classid])) ? $eventdata['extension']['distribution'][$classid] : 0)),
 					'MAXCOUNT'		=> (isset($eventdata['extension']['distribution'][$classid])) ? $eventdata['extension']['distribution'][$classid] : 0,
 					'COUNT'			=> $classcount,
-					'SHOW'			=> ($classid > 0 || ($classid == -9 && isset($this->attendees[$statuskey][$classid]) && count($this->attendees[$statuskey][$classid]) > 0) || ($classid == 0 && $eventdata['extension']['distribution'][$classid] > 0) || count($this->guestswithdeletedroles)) ? true : false,
+					'SHOW'			=> ($classid > 0 || ($classid == -9 && isset($this->attendees[$statuskey][$classid]) && count($this->attendees[$statuskey][$classid]) > 0) || ($classid == 0 && $eventdata['extension']['distribution'][$classid] > 0) || count($guestswithdeletedroles)) ? true : false,
 				));
 
 				// The characters
@@ -915,7 +928,9 @@ class calendarevent_pageobject extends pageobject {
 							);
 						}
 						// put the data to the template engine
-						$sanitized_note	= str_replace('"', "'", $memberdata['note']);
+						$note			= $memberdata['note'] ?? '';
+						$has_note		= (bool) trim($note);
+						$show_note		= $has_note && $this->user->check_group($shownotes_ugroups, false);
 						$raidgroup		= $this->pdh->get('calendar_raids_attendees', 'raidgroup', array($this->url_id, $memberid));
 						$this->tpl->assign_block_vars('raidstatus.classes.status', array(
 							'MEMBERID'			=> $memberid,
@@ -929,9 +944,9 @@ class calendarevent_pageobject extends pageobject {
 							'GROUPS'			=> (new hdropdown('groupchange_group', array('options' => $this->raidgroup_dd, 'value' => $raidgroup)))->output(),
 							'TOOLTIP'			=> htmlentities(implode('<br />', $membertooltip), ENT_COMPAT | ENT_HTML401 | ENT_QUOTES, 'UTF-8'),
 							'ADMINNOTE'			=> ($memberdata['signedbyadmin']) ? true : false,
-							'NOTE'				=> (trim($memberdata['note'])) ? $memberdata['note'] : false,
-							'NOTE_PUBLIC'		=> ((trim($memberdata['note']) && $this->user->check_group($shownotes_ugroups, false)) ? $memberdata['note'] : false),
-							'NOTE_TT'			=> ((trim($memberdata['note']) && $this->user->check_group($shownotes_ugroups, false)) ? htmlspecialchars('<i class="fa fa-comment"></i> '.$sanitized_note) : false),
+							'NOTE'				=> $has_note ? $note : false,
+							'NOTE_PUBLIC'		=> $show_note ? $note : false,
+							'NOTE_TT'			=> $show_note ? htmlspecialchars('<i class="fa fa-comment"></i> '.str_replace('"', "'", $note)) : false,
 							'RAIDGROUP_TT'		=> ($raidgroup > 0) ? htmlspecialchars('<i class="fa fa-users"> '.$this->pdh->get('raid_groups', 'name', array($raidgroup))) : false,
 							'GROUPCOLOR'		=> $this->pdh->get('raid_groups', 'color', array($raidgroup)),
 							'DD_CHARS'			=> $charchangemenu['chars'],
@@ -942,10 +957,10 @@ class calendarevent_pageobject extends pageobject {
 					}
 				}
 
-				if($classid == -9 && count($this->guestswithdeletedroles)){
-					foreach($this->guests[$statuskey] as $a_classid => $a_guests){
+				if($classid == -9 && count($guestswithdeletedroles)){
+					foreach($this->guests[$statuskey] ?? array() as $a_classid => $a_guests){
 						foreach($a_guests as $guestid=>$guestsdata){
-							if(in_array($guestid,$this->guestswithdeletedroles)){
+							if(in_array($guestid,$guestswithdeletedroles)){
 								$this->guests[$statuskey][-9][$guestid] =$guestsdata;
 							}
 						}
@@ -1159,7 +1174,7 @@ class calendarevent_pageobject extends pageobject {
 		$intCategoryID = registry::get_const('categoryid');
 		$arrCategory = $this->pdh->get('article_categories', 'data', array($intCategoryID));
 
-		$strPageTitle = sprintf($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid'])), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
+		$strPageTitle = $this->format_event_title($this->pdh->get('event', 'name', array($eventdata['extension']['raid_eventid']))).', '.$this->time->user_date($eventdata['timestamp_start']).' '.$this->time->user_date($eventdata['timestamp_start'], false, true);
 
 		// tooltip for transformed raid events with more details
 		$tooltip_transformedraid	 = '';
@@ -1290,7 +1305,7 @@ class calendarevent_pageobject extends pageobject {
 
 		$eventdata	= $this->pdh->get('calendar_events', 'data', array($this->url_id));
 		#d($eventdata);
-		$strPageTitle = sprintf($this->pdh->get('calendar_events', 'name', array($this->url_id)), $this->user->lang('raidevent_raid_show_title')).', '.$this->time->user_date($eventdata['timestamp_start']).(($eventdata['allday'] == 1) ? ', '.$this->user->lang('calendar_allday') : ' '.$this->time->user_date($eventdata['timestamp_start'], false, true));
+		$strPageTitle = $this->format_event_title($this->pdh->get('calendar_events', 'name', array($this->url_id))).', '.$this->time->user_date($eventdata['timestamp_start']).(($eventdata['allday'] == 1) ? ', '.$this->user->lang('calendar_allday') : ' '.$this->time->user_date($eventdata['timestamp_start'], false, true));
 
 		// set the userstatus to zero
 		$userstatus		= array();

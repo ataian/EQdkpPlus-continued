@@ -46,6 +46,7 @@ class hplacepicker extends htext {
 	public $after_txt			= '';
 	public $placepicker_withmap	= false;
 	public $js					= '';
+	public $out;
 
 	public function output() {
 		$this->out = "";

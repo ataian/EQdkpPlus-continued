@@ -82,8 +82,9 @@ if ( !defined('EQDKP_INC') ){
 
 			//register_shutdown_function(array($this, "catch_fatals"));
 			if($this->do_file_logging) {
-				$this->logfile_info = unserialize(@file_get_contents($this->logfile_folder.'info.data'), array('allowed_classes' => false));
-				if (is_array($this->logfile_info)){
+				$logfile_info = unserialize(@file_get_contents($this->logfile_folder.'info.data'), array('allowed_classes' => false));
+				if (is_array($logfile_info)){
+					$this->logfile_info = $logfile_info;
 					foreach($this->logfile_info as $error_type => $data) {
 						$file = $this->logfile_folder.$error_type.'.log';
 						$max_key = max(array_keys($data));
@@ -306,7 +307,7 @@ if ( !defined('EQDKP_INC') ){
 			}
 			if(is_array($trace)){
 				foreach($trace as $ddata) {
-					$text .=	'File: '.$ddata['file'].', Line: '.$ddata['line'].', Function: '.$ddata['function'];
+					$text .=	'File: '.($ddata['file'] ?? '').', Line: '.($ddata['line'] ?? '').', Function: '.$ddata['function'];
 					if(isset($ddata['object'])) $text .= ', Object: '.get_class($ddata['object']);
 					$text .= "\n";
 				}

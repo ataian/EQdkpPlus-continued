@@ -28,6 +28,7 @@ class portal extends gen_class {
 	private $lang_inits	= array();
 	private $objs		= array();
 	private $loaded 	= array();
+	public $isAdmin;
 
 	protected $apiLevel		= 20;	//API Level of Portal Class
 

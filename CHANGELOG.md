@@ -1,0 +1,13 @@
+# Changelog
+
+## [2.3.40] - 2026-12-06
+
+### Fixed
+
+- Preserve Portal's legacy input and display text representations on PHP 8.3.
+- Replace the two legacy iCalcreator distributions and migrate Portal calendar feeds and downloads.
+- Apply event visibility checks to single-event and attendance exports and use the exchange key owner for feed selection.
+- Declare template cache fields and preserve literal article text in RSS XML.
+- Use the existing UTF-8 route for native calendar event links.
+- Advance the stored core version with its repository reset under the existing database rights.
+- Keep raid tooltips usable without outbound transports and allow calendar exports without a configured server name.

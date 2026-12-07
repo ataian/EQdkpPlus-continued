@@ -34,6 +34,10 @@ if(!class_exists('rli_raid')) {
 		private $data = array();
 		private $raids = array();
 		private $hour_count = 0;
+		private $diff;
+		private $event_drop;
+		private $diff_drop;
+		private $bk_list;
 		public $raidevents = array();
 		public $raidlist = array();
 		public $real_ids = array();
@@ -119,7 +123,7 @@ if(!class_exists('rli_raid')) {
 				}
 				// one raid per hour
 				if( $this->config('raidcount') & 1 ) {
-					for($i = $zone['enter']; $i<=$zone['leave']; $i+=3600)
+					for($i = $zone['enter']; $i<$zone['leave']; $i+=3600)
 					{
 						$this->raids[$key]['begin'] = $i;
 						$this->raids[$key]['end'] = (($i+3600) > $zone['leave']) ? $zone['leave'] : $i+3600;
@@ -358,7 +362,7 @@ if(!class_exists('rli_raid')) {
 							);
 						}
 					}
-					$this->tpl->add_js("boss_keys[".$ky."] = ".($xy+1).";", 'docready');
+					$this->tpl->add_js("boss_keys[".$ky."] = ".(($xy ?? 0)+1).";", 'docready');
 					$this->tpl->assign_block_vars('raids.bosskills', array(
 						'BK_SELECT'	=> (new hdropdown('raids['.$ky.'][bosskills][99][id]', array('options' => $this->bk_list, 'value' => 0, 'id' => 'a'.unique_id())))->output(),
 						'BK_DATE'	=> '<input type="text" name="raids['.$ky.'][bosskills][99][date]" id="raids_'.$ky.'_boss_99_date" size="15" class="bk_date" />',
@@ -793,7 +797,7 @@ if(!class_exists('rli_raid')) {
 		private function get_bosskills($begin, $end) {
 			$bosskills = array();
 			$b = 0;
-			foreach ($this->data['bosskills'] as $bosskill) {
+			foreach (($this->data['bosskills'] ?? array()) as $bosskill) {
 				if($begin <= $bosskill['time'] AND $bosskill['time'] <= $end) {
 					$bosskills[$b]['time'] = $bosskill['time'];
 					$bosskills[$b]['diff'] = $bosskill['diff'];

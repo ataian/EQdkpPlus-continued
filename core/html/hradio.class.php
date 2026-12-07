@@ -37,6 +37,7 @@ include_once(registry::get_const('root_path').'core/html/html.aclass.php');
 class hradio extends html {
 
 	protected static $type = 'radio';
+	public $options;
 
 	public $name			= '';
 	public $disabled		= false;
