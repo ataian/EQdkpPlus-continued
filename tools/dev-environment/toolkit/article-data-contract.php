@@ -155,6 +155,53 @@ if (set_error_handler($previewErrorHandler) !== $previewErrorHandler) {
 restore_error_handler();
 echo "HTML5 article preview selected the first image without wrapper warnings and reported malformed markup\n";
 
+require '/workspace/core/socialplugins.class.php';
+$categories->categories[1]['description'] = htmlspecialchars($wrapper);
+set_error_handler($previewErrorHandler);
+try {
+    foreach ([[true, false], [true, true], [false, false]] as [$enabled, $useLogo]) {
+        $social = new class extends socialplugins {
+            public $config, $user, $pfh, $tpl, $env;
+            public $root_path = '/workspace/';
+        };
+        $social->config = new class($enabled) {
+            public function __construct(private bool $enabled) {}
+            public function get($key) { return $key === 'sp_opengraph_tags' ? $this->enabled : ''; }
+        };
+        $social->user = new class {
+            public $style = ['template_path' => 'eqdkp_bfa'];
+            public function removeSIDfromString($request) { return $request; }
+        };
+        $social->pfh = new class {
+            public function FolderPath(...$args) { return '/workspace/templates/eqdkp_bfa/images/'; }
+        };
+        $social->tpl = new class {
+            public string $metadata = '';
+            public function add_meta($tag) { $this->metadata .= $tag; }
+        };
+        $social->env = (object) [
+            'link' => 'https://fixture.invalid/',
+            'httpHost' => 'https://fixture.invalid',
+            'request' => '/index.php?c=1',
+        ];
+        $categoryImage = $social->getFirstImage(xhtml_entity_decode($categories->get_description(1)));
+        if ($categoryImage !== $firstImage) {
+            throw new LogicException('Category description selected a different image');
+        }
+        $social->callSocialPlugins('Category preview', '', $useLogo ? $emptyImage : $categoryImage);
+        preg_match('/<meta property="og:image" content="([^"]*)"\s*\/>/', $social->tpl->metadata, $match);
+        $expectedImage = $useLogo
+            ? 'https://fixture.invalid/templates/eqdkp_bfa/images/logo.svg'
+            : $categoryImage;
+        if (($match[1] ?? null) !== ($enabled ? $expectedImage : null)) {
+            throw new LogicException('Open Graph preview, logo fallback or disabled state changed');
+        }
+    }
+} finally {
+    restore_error_handler();
+}
+echo "Category description, Open Graph preview, logo fallback and disabled metadata passed\n";
+
 $input = new input();
 $input->_caching = false;
 $legacy = filter_id('string');

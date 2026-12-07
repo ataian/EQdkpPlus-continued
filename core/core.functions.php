@@ -1029,25 +1029,24 @@ function truncate($text, $length = 100, $ending = '…', $exact = true, $conside
 }
 
 function get_first_image($strHTML, $blnGetFullImage = false){
-	if (class_exists("DOMDocument")){
-		$dom = new DOMDocument();
-		// Article text may contain literal ampersands after entity decoding.
-		$fragment = preg_replace('/&(?![#a-z])/i', '&amp;', $strHTML);
-		$dom->loadHTML('<html><body>'.$fragment.'</body></html>');
-		$images = $dom->getElementsByTagName('img');
-		 foreach ($images as $image) {
-			$src = $image->getAttribute('src');
-			if ($src && strlen($src)){
-				if ($blnGetFullImage && strpos($src, 'eqdkp/news/thumb/')){
-					$src = str_replace('eqdkp/news/thumb/', 'eqdkp/news/', $src);
-				}
+	require_once __DIR__.'/../libraries/masterminds-html5/autoload.php';
 
-				if (strpos($src, '/') === 0){
-					return register('env')->httpHost.$src;
-				} else {
-					return $src;
-				}
+	$parser = new \Masterminds\HTML5();
+	// Article text may contain literal ampersands after entity decoding.
+	$fragment = preg_replace('/&(?![#a-z])/i', '&amp;', $strHTML);
+	$dom = $parser->loadHTML('<!doctype html><html><head></head><body>'.$fragment.'</body></html>');
+	if ($parser->hasErrors()){
+		// Parser messages can include article text.
+		trigger_error('Article preview HTML5 parse errors: '.count($parser->getErrors()), E_USER_WARNING);
+	}
+
+	foreach ($dom->getElementsByTagName('img') as $image) {
+		$src = $image->getAttribute('src');
+		if ($src){
+			if ($blnGetFullImage && strpos($src, 'eqdkp/news/thumb/')){
+				$src = str_replace('eqdkp/news/thumb/', 'eqdkp/news/', $src);
 			}
+			return strpos($src, '/') === 0 ? register('env')->httpHost.$src : $src;
 		}
 	}
 	return '';
