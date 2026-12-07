@@ -5,6 +5,17 @@ if (PHP_SAPI !== 'cli') {
 }
 
 define('EQDKP_INC', true);
+class registry {
+    public static function register($name, $params = []) {
+        if ($name !== 'env') throw new LogicException('Unexpected preview service');
+        return (object) ['httpHost' => 'https://fixture.invalid'];
+    }
+
+    public static function fetch($name, $params = []) {
+        if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
+        return new class { public function shortcodeToImage($text) { return $text; } };
+    }
+}
 abstract class pdh_r_generic {}
 abstract class gen_class {
     public function __get($name) {
@@ -119,31 +130,21 @@ if ($firstImage !== 'https://fixture.invalid/art.png?a=1&b=2') {
 }
 echo "Article preview preserved the image URL with a literal ampersand in the body\n";
 
-$wrapperWarnings = [];
-set_error_handler(static function (int $level, string $message) use (&$wrapperWarnings): bool {
-    if ($level !== E_WARNING || !str_starts_with($message, 'DOMDocument::loadHTML(): ')) return false;
-    $wrapperWarnings[] = $message;
-    return true;
-});
-try {
-    $firstImage = get_first_image('<preview-card><img src="https://fixture.invalid/first.png?a=1&amp;b=2"></preview-card>'
-        . '<img src="https://fixture.invalid/second.png">');
-    $emptyImage = get_first_image('<preview-card></preview-card>');
-} finally {
-    restore_error_handler();
-}
-if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || $emptyImage !== '') {
+$wrapper = '<preview-card><!-- <img src="/ignored.png"> --><img src="">'
+    . '<img src="/first.png?a=1&amp;b=2"></preview-card><img src="/second.png">';
+$firstImage = get_first_image($wrapper);
+$emptyImage = get_first_image('<preview-card></preview-card>');
+if ($firstImage !== 'https://fixture.invalid/first.png?a=1&b=2' || $emptyImage !== '' ||
+    get_first_image('<img src="/eqdkp/news/thumb/Málaga.png?a=1&b=2">', true) !==
+        'https://fixture.invalid/eqdkp/news/Málaga.png?a=1&b=2') {
     throw new LogicException('Article preview changed first-image selection or empty fallback');
 }
-if (count($wrapperWarnings) !== 2) {
-    throw new LogicException('Article preview did not deliver the custom element parser warnings');
-}
-foreach (['<p>Text</unmatched-preview>', '<font-face><p>Text</p></font-face>'] as $malformed) {
+foreach (['<p>Text</unmatched-preview>', '<img src=>'] as $malformed) {
     try {
         get_first_image($malformed);
         throw new LogicException('Article preview did not report unrelated malformed markup');
     } catch (ErrorException $error) {
-        if ($error->getSeverity() !== E_WARNING || !str_starts_with($error->getMessage(), 'DOMDocument::loadHTML(): ')) {
+        if (!in_array($error->getSeverity(), [E_WARNING, E_USER_WARNING], true)) {
             throw $error;
         }
     }
@@ -152,7 +153,7 @@ if (set_error_handler($previewErrorHandler) !== $previewErrorHandler) {
     throw new LogicException('Article preview did not restore the caller error handler');
 }
 restore_error_handler();
-echo "Article preview preserves custom element image selection and delivers parser warnings\n";
+echo "HTML5 article preview selected the first image without wrapper warnings and reported malformed markup\n";
 
 $input = new input();
 $input->_caching = false;
@@ -244,12 +245,6 @@ echo "Settings changed username and email availability matched before/after filt
 
 require '/workspace/core/comments.class.php';
 require '/workspace/core/notifications.class.php';
-class registry {
-    public static function fetch($name, $params = []) {
-        if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
-        return new class { public function shortcodeToImage($text) { return $text; } };
-    }
-}
 $comments = new class extends comments {
     public $pdh, $user, $bbcode, $routing, $time, $in, $hooks, $ntfy, $config;
     public $server_path = '/', $SID = '';
