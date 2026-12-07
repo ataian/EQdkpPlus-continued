@@ -1194,6 +1194,11 @@ class Tokenizer
         // Failing to match ; means unconsume the entire string.
         $this->scanner->unconsume($this->scanner->position() - $start);
 
+        // HTML attributes keep a semicolonless named reference before "=" literal.
+        if (self::CONFORMANT_HTML === $this->mode && $inAttribute && isset($cname) && '=' === $tok) {
+            return '&';
+        }
+
         $this->parseError('Expected &ENTITY;, got &ENTITY%s (no trailing ;) ', $tok);
 
         return '&';
