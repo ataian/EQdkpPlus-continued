@@ -1,14 +1,17 @@
 """Install or roll back the logging correction on the retained pre-import clone."""
 
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import runpy
+import secrets
 import stat
 import subprocess
 import sys
+from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
@@ -276,12 +279,191 @@ class Release:
         self.verify_install(revision)
 
 
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def recover_prepared_publication(operators):
+    dev, _ = operators[0]
+    receipt = dev.prepared_release_receipt()
+    pending = receipt.with_suffix(".recovering")
+    committed = os.path.lexists(receipt)
+    if os.path.lexists(pending):
+        require(not committed and dev.read_checkpoint(pending) == dev.prepared_release_proof(),
+                "pair recovery receipt differs")
+    elif committed:
+        dev.verify_prepared_release()
+    else:
+        return
+    published = []
+    for ops, bound in operators:
+        if os.path.lexists(ops.READY):
+            require(stat.S_IMODE(owned_file(ops.READY).st_mode) == 0o444
+                    and ops.READY.read_text() == bound.revision, "committed readiness differs")
+            published.append(ops.READY)
+    if committed:
+        receipt.rename(pending)
+    # Withdraw ordinary reopen authorization before touching either live gate.
+    sync_directory(receipt.parent)
+    for path in published:
+        path.unlink()
+        sync_directory(path.parent)
+
+
+def publish_prepared_pair(operators):
+    dev, _ = operators[0]
+    receipt = dev.prepared_release_receipt()
+    pending = receipt.with_suffix(".recovering")
+    files = [(ops, ops.READY, bound.revision, 0o444) for ops, bound in operators]
+    require(not any(os.path.lexists(path) for _, path, _, _ in files), "both Portals must be closed")
+    require(not os.path.lexists(receipt), "pair release must be withdrawn before fresh publication")
+    with ExitStack() as staging:
+        staged = []
+        for ops, path, value, mode in files:
+            directory = staging.enter_context(TemporaryDirectory(dir=ops.PRIVATE))
+            checkpoint = Path(directory) / path.name
+            ops.publish_checkpoint(checkpoint, value, mode)
+            staged.append((checkpoint, path))
+        if os.path.lexists(pending):
+            require(dev.read_checkpoint(pending) == dev.prepared_release_proof(), "pair recovery receipt differs")
+            pending.rename(receipt)
+        else:
+            dev.publish_checkpoint(receipt, dev.prepared_release_proof())
+        dev.verify_prepared_release()
+        with receipt.open("rb") as stream:
+            os.fsync(stream.fileno())
+        sync_directory(receipt.parent)
+        # A visible gate always has a committed pair receipt, even if the second link never runs.
+        for checkpoint, path in staged:
+            os.link(checkpoint, path)
+
+
+def verify_prepared_pair(operators, selector, original_settings, *, closed):
+    for ops, bound in operators:
+        if closed:
+            ops.verify_closed_runtime(bound)
+        else:
+            bound.readback()
+            ops.safe_state(bound)
+            ops.verify_prepared_layouts(bound)
+        ops.verify_original_auth_settings(bound, original_settings)
+        ops.verify_prepared_cleanup_totals(bound)
+        container = ops.verify_database(bound).splitlines()[0]
+        protected = ops.verify_signin_pair_receipt(ops.verify_prepared_receipts(bound))
+        require(ops.account_rows_digest(bound, container, without_remembered=True) == protected,
+                "protected account, factor or permission data differs")
+        require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_users WHERE {ops.SIGNIN_KEYS}; "
+                          f"SELECT COUNT(*) FROM eqdkp10_sessions WHERE {selector};",
+                          container=container) == ["0", "0"], "prepared sign-in readback differs")
+        ops.report_revision(bound, ops.retained_evidence(bound))
+
+
+def retire_prepared_pair(operators, selector, imported_count, original_settings):
+    proofs = []
+    for ops, bound in operators:
+        ops.verify_original_auth_settings(bound, original_settings)
+        pending = os.path.lexists(ops.CACHE / ops.SIGNIN_PENDING)
+        proof = (ops.recover_signin_retirement(bound, selector) if pending
+                 else ops.plan_signin_retirement(bound, selector, imported_count))
+        proofs.append(proof)
+    require(proofs[0][0] != proofs[1][0] and tuple(proofs[0][1:3]) == tuple(proofs[1][1:3]),
+            "retained targets or original protected rows differ")
+    return {str(ops.PORT): (proof if len(proof) == 3 else
+                            ops.retire_prepared_signin(bound, selector, imported_count, proof))
+            for (ops, bound), proof in zip(operators, proofs, strict=True)}
+
+
+def prepared_pair(project, bundle, binding, action):
+    private_directory(bundle)
+    require(bundle.parent == project / ".local" and stat.S_IMODE(owned_file(binding).st_mode) == 0o600,
+            "expected the private staged comparison bundle and binding")
+    checkout = project / "src/portal"
+    revision = subprocess.check_output(["git", "-C", checkout, "rev-parse", "--verify", "HEAD"]).decode().strip()
+    renderer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "render.py"))
+    names = ("render", "toolkit", "rollback-render", "rollback-toolkit")
+    publication.main("readback", project, revision, bundle, *(manifest(bundle / name) for name in names),
+                     enrollment=renderer["PREPARED_ENROLLMENT"], prepared_accounts=True, retained_prepared=True)
+    require(json.loads(read_regular(project / "dev/dev.json")[0])["engine"]
+            == json.loads(read_regular(binding)[0]), "retained engine binding differs")
+    reference = project / ".local/php83-main/runtime"
+    with TemporaryDirectory(dir=bundle) as directory:
+        canonical = Path(directory) / "reference"
+        renderer["render"](project, checkout, revision, canonical, reference_port=18084,
+                           prepared_accounts=True, retained_prepared=True)
+        require(manifest(canonical) == manifest(reference) == manifest(bundle / "reference"),
+                "installed reference differs from the staged comparison")
+
+    operators = []
+    for runtime in (project / "dev", reference):
+        helper = runtime / "helpers/stressfrei/portal_ops.py"
+        sys.path.insert(0, str(helper.parent))
+        try:
+            ops = SimpleNamespace(**runpy.run_path(str(helper)))
+        finally:
+            sys.path.pop(0)
+        require(ops.RETAINED_PREPARED and ops.INSTALL_REVISION == revision,
+                "installed comparison operator revision differs")
+        ops.require_candidate()
+        operators.append((ops, ops.Bound()))
+    (dev, _), (ref, _) = operators
+    require(dev.PORT == 18083 and ref.PORT == 18084 and dev.PRIVATE != ref.PRIVATE
+            and dev.CACHE != ref.CACHE and dev.signin_pair_receipt() == ref.signin_pair_receipt(),
+            "retained comparison scope differs")
+
+    with ExitStack() as locks:
+        for ops, bound in operators:
+            locks.enter_context(bound.lifecycle(project))
+            ops.require_owned()
+            if not ops.REFERENCE:
+                ops.require_selection(bound.revision)
+        source = dev.resolve_input(project / "database", dev.ARCHIVE_HASH)
+        worker = runpy.run_path(str(project / "dev/helpers/stressfrei/restore.py"))
+        with source.open("rb") as stream:
+            compressed = worker["archive"](stream, dev.ARCHIVE_HASH)
+        original_settings = worker["original_auth_settings"](compressed)
+        salt = secrets.token_hex(16)
+        imported = worker["imported_session_selectors"](compressed, salt.encode())
+        literals = ",".join(f"'{value}'" for value in sorted(imported))
+        selector = f"SHA2(CONCAT('{salt}',HEX(session_id),':',session_start),256) IN ({literals})"
+        if action == "release-prepared-pair":
+            recover_prepared_publication(operators)
+        if action != "readback-prepared-pair":
+            require(not any(os.path.lexists(ops.READY) for ops, _ in operators), "both Portals must be closed")
+            for ops, _ in operators:
+                connection = http.client.HTTPConnection("127.0.0.1", ops.PORT, timeout=5)
+                try:
+                    connection.request("GET", "/")
+                    require(connection.getresponse().status == 403, "retained public readiness must be closed")
+                finally:
+                    connection.close()
+        if action == "retire-prepared-pair":
+            require(not os.path.lexists(dev.signin_pair_receipt()), "sign-in retirement already recorded")
+            pair = retire_prepared_pair(operators, selector, len(imported), original_settings)
+            dev.resolve_input(project / "database", dev.ARCHIVE_HASH)
+            dev.publish_checkpoint(dev.signin_pair_receipt(), json.dumps(pair))
+            print("Both one-time retirements verified while closed. Original Portal archive pin reverified")
+        else:
+            release = action == "release-prepared-pair"
+            verify_prepared_pair(operators, selector, original_settings, closed=release)
+            dev.resolve_input(project / "database", dev.ARCHIVE_HASH)
+            if release:
+                publish_prepared_pair(operators)
+            print("Both retained databases, protected rows, exact global authentication and factor settings, sign-in retirement, layouts and cleanup verified")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     try:
         verb, bundle, binding = sys.argv[1:]
-        require(verb in {"capture", "apply", "rollback"}, "expected capture, apply or rollback")
         project = Path(__file__).resolve().parents[5]
+        if verb in {"retire-prepared-pair", "readback-prepared-pair", "release-prepared-pair"}:
+            prepared_pair(project, Path(bundle), Path(binding), verb)
+            sys.exit(0)
+        require(verb in {"capture", "apply", "rollback"}, "unknown retained release action")
         release = Release(project, Path(bundle), Path(binding))
         if verb == "capture":
             release.verify_publication("capture")

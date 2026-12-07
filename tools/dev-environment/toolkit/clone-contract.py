@@ -1,6 +1,7 @@
 """Portless controls for the local Portal clone."""
 
 import gzip
+import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
@@ -28,6 +29,20 @@ except Rejected:
 else:
     raise AssertionError("restore accepted a global setting")
 print("Clone dump syntax and session directive controls passed")
+
+session_id = b"a" * 40
+salt = b"synthetic-session-selector"
+salt = b"fixture-salt"
+source = gzip.compress(b"CREATE TABLE `eqdkp10_sessions` (\n  `session_id` CHAR(40),\n"
+                       b"  `session_start` INT\n) ENGINE=InnoDB;\n"
+                       b"INSERT INTO `eqdkp10_sessions` VALUES ('" + session_id + b"',123);\n")
+def selector_identity(timestamp):
+    return hashlib.sha256(salt + session_id.hex().upper().encode() + b":" + timestamp).hexdigest()
+
+
+assert restore.imported_session_selectors(source, salt) == {selector_identity(b"123")}
+assert selector_identity(b"124") not in restore.imported_session_selectors(source, salt)
+print("Session retirement selects the source row identity without selecting a new row with different creation time")
 
 
 def rejected(call, reason, *args):
@@ -88,7 +103,12 @@ with TemporaryDirectory() as directory:
     credentials.mkdir()
     ready = private / "ready"
     ready.touch()
-    with patch.object(portal_ops, "PRIVATE", private), patch.object(portal_ops, "READY", ready):
+    with patch.multiple(portal_ops, PRIVATE=private, READY=ready, PREPARED_ACCOUNTS=True):
+        bound = Mock()
+        for provision in (portal_ops.provision_importer, portal_ops.provision_member):
+            rejected(provision, "prepared account mode does not provision users", bound)
+        bound.sql.assert_not_called()
+    with patch.multiple(portal_ops, PRIVATE=private, READY=ready, PREPARED_ACCOUNTS=False):
         portal_ops.provision_importer(Mock(sql=Mock(return_value=["2"])))
     browser = credentials / "browser.json"
     assert 0 < len(json.loads(browser.read_text())["password"]) <= password_limit, "importer password exceeds login field"

@@ -32,11 +32,21 @@ RESTORE = PRIVATE / "restore"
 CANDIDATE = "@CANDIDATE@"
 INSTALL_REVISION = "@INSTALL_REVISION@"
 SWITCH_ENABLED = "@SWITCH_ENABLED@" == "1"
+PREPARED_ACCOUNTS = "@ACCOUNT_SETUP@" == "preserve"
+RETAINED_PREPARED = "@RETAINED_SETUP@" == "1"
+RETAINED_SELECTOR_140 = "0518ba5a22fa0b2845fecaaea681c82d713b12f6"
+RETAINED_SELECTOR_142 = "d58abbbad5ae54e164447078f489cd5eebd1de8f"
+RETAINED_SELECTOR_144 = "5227f493c2fb04c6de0c684ea7b96bfd2ea1d770"
 MODEL = "@MODEL_ID@"
 PORTAL_IMAGE = "@PORTAL_IMAGE@"
 DB_IMAGE = "mariadb:10.11"
 DATA_FOLDER = "@DATA_FOLDER@"
 RAID_HASH = "8c041dc55f3906206a32088529a20e2a9afd93655024d1b049f4a9f87ae92624"
+CLEANUP_HASH = "214dea548d66345725aae4b5b678c314532cb1fb177190db43d772f115d172e3"
+ACCOUNT_TABLES = (
+    "eqdkp10_users", "eqdkp10_auth_users", "eqdkp10_auth_groups", "eqdkp10_auth_options",
+    "eqdkp10_groups_user", "eqdkp10_groups_users", "eqdkp10_member_user", "eqdkp10_user_profilefields",
+)
 EXTERNAL_WIDGETS = "p.path IN ('wowprogress','latestposts') AND p.plugin=''"
 HIDDEN_WIDGET = "a:0:{}"
 READY = PRIVATE / "web/.phase1-ready"
@@ -53,6 +63,8 @@ API_VALUES = (
     "SELECT config_value FROM eqdkp10_config WHERE config_plugin='core' AND config_name IN (" + API_KEYS + ")"
 )
 NEW_API_KEY = "LOWER(HEX(RANDOM_BYTES(16)))"
+CRON_EXECUTION = ("SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) "
+                  "FROM eqdkp10_cronjobs ORDER BY id;")
 
 
 def run(argv, *, data=None, timeout=60, expected=0):
@@ -252,7 +264,7 @@ class Bound:
     def sql(self, sql, *, container=None):
         client = ("mariadb", "--defaults-extra-file=/run/secrets/portal_root_client",
                   "--protocol=socket", "--database=" + DATABASE, "--batch", "--skip-column-names",
-                  "--raw", "--skip-reconnect")
+                  "--raw", "--skip-reconnect", "--skip-force")
         if container is None:
             result = self.dc("exec", "-T", "db", *client, data=sql.encode(), timeout=40)
         else:
@@ -520,7 +532,10 @@ def isolation(bound):
         finally:
             bound.docker("network", "rm", network)
         require_no_canary(bound, label)
-    write(CACHE / "canary-complete", CANDIDATE)
+    if RETAINED_PREPARED:
+        keep_checkpoint(CACHE / "canary-complete", CANDIDATE)
+    else:
+        write(CACHE / "canary-complete", CANDIDATE)
     print("Synthetic cross-network TCP and DNS controls verified; exact canary absent")
 
 
@@ -535,7 +550,7 @@ def settings():
     }
 
 
-def safe_state(bound):
+def verify_safe_settings(bound):
     config = settings()
     clauses = " OR ".join(f"(config_name='{key}' AND BINARY config_value='{value}')" for key, value in config.items())
     valid = bound.sql(
@@ -547,11 +562,17 @@ def safe_state(bound):
     )
     require(valid == [str(len(config)), "1", "0", "0", "OFF\t0\t0\t0"], "safe configuration did not verify")
     verify_hidden_widgets(bound)
-    verify_api_credentials(bound)
     verify_instance_config(bound)
     verify_mounted_file(bound, "portal.ini", "/usr/local/etc/php/conf.d/zz-phase1.ini")
     bound.dc("exec", "-T", "app", "/bin/sh", "-ec",
              "test ! -x /usr/sbin/sendmail && test ! -x /usr/sbin/exim4 && test ! -x /usr/sbin/postfix")
+
+
+def safe_state(bound):
+    verify_safe_settings(bound)
+    verify_account_setup(bound)
+    if RETAINED_PREPARED and os.path.lexists(READY):
+        verify_prepared_release()
 
 
 def credential_fingerprints(bound):
@@ -579,6 +600,62 @@ def verify_api_credentials(bound):
     current = credential_fingerprints(bound)
     require(len(current) == len(set(current)) and set(current).isdisjoint(old),
             "shared or inherited API credential remains")
+
+
+def verify_prepared_receipts(bound):
+    require(not os.path.lexists(CACHE / "retired-api-fingerprints.json"),
+            "API retirement evidence conflicts with prepared accounts")
+    original = read_storage_checkpoint("prepared-accounts-original", r"[a-f0-9]{64}")
+    cleaned = read_storage_checkpoint("prepared-accounts-cleanup", r"[a-f0-9]{64}")
+    require(original == cleaned, "prepared account cleanup evidence differs")
+    require(read_checkpoint(CACHE / "prepared-cleanup-attempted") == verify_database(bound),
+            "prepared cleanup target changed")
+    if os.path.lexists(READY) or os.path.lexists(CACHE / "safe-settings-complete"):
+        require(read_storage_checkpoint("prepared-accounts-started", r"[a-f0-9]{64}") == original,
+                "prepared account startup evidence differs")
+    return original
+
+
+def verify_account_setup(bound):
+    if not PREPARED_ACCOUNTS:
+        verify_api_credentials(bound)
+        return
+    original = verify_prepared_receipts(bound)
+    if RETAINED_PREPARED:
+        verify_signin_pair_receipt(original)
+
+
+def signin_pair_receipt():
+    return CACHE.parent / "stressfrei-php83" / "prepared-signin-retired"
+
+
+def prepared_release_receipt():
+    return signin_pair_receipt().with_name("prepared-release-" + INSTALL_REVISION)
+
+
+def prepared_release_proof():
+    return hashlib.sha256(read_checkpoint(signin_pair_receipt()).encode()).hexdigest()
+
+
+def verify_prepared_release():
+    receipt = prepared_release_receipt()
+    require(os.path.lexists(receipt), "fresh closed-pair verification is required")
+    require(read_checkpoint(receipt) == prepared_release_proof(), "prepared pair verification receipt differs")
+
+
+def verify_signin_pair_receipt(original):
+    receipt = signin_pair_receipt()
+    require(os.path.lexists(receipt), "prepared sign-in retirement is required")
+    pair = json.loads(read_checkpoint(receipt))
+    require(isinstance(pair, dict) and set(pair) == {"18083", "18084"},
+            "prepared sign-in retirement evidence differs")
+    identity, source, protected = pair[str(PORT)]
+    peer = pair["18084" if PORT == 18083 else "18083"]
+    require(identity == database_checkpoint() and source == original
+            and re.fullmatch(r"[a-f0-9]{64}", protected)
+            and peer[0] != identity and peer[1:] == [source, protected],
+            "prepared sign-in retirement evidence differs")
+    return protected
 
 
 def retire_api_credentials(bound):
@@ -675,6 +752,46 @@ def require_selection(revision):
     require_owned()
 
 
+def verify_enrolled_start(bound):
+    container, schema = database_checkpoint().splitlines()
+    db = bound.resources().get("db")
+    require(db and db["Id"] == container, "enrolled development database container is absent or replaced")
+    config_hash = db["Config"]["Labels"].get("com.docker.compose.config-hash", "")
+    require(re.fullmatch(r"[a-f0-9]{64}", config_hash)
+            and bound.dc("config", "--hash", "db").decode().split() == ["db", config_hash],
+            "Compose would change the enrolled development database")
+    image = bound.docker("image", "inspect", "--format", "{{.Id}}", DB_IMAGE).decode().strip()
+    require(re.fullmatch(r"sha256:[a-f0-9]{64}", image) and db["Image"] == image,
+            "enrolled development database image differs")
+    if db["State"]["Running"]:
+        verify_database(bound)
+    else:
+        require(stopped_storage_identity(bound)[1] == schema, "stopped enrolled development schema differs")
+    return db
+
+
+def start_enrolled_development(revision, lock):
+    require(RETAINED_PREPARED and not REFERENCE and not os.path.lexists(READY),
+            "enrolled development start requires closed readiness")
+    bound = Bound(revision)
+    db = verify_enrolled_start(bound)
+    container = db["Id"]
+    if not db["State"]["Running"]:
+        bound.docker("start", container)
+        deadline = time.monotonic() + 40
+        while True:
+            current = bound.resources().get("db", {})
+            require(current.get("Id") == container and current["State"]["Running"],
+                    "enrolled development database changed during start")
+            if current["State"]["Health"]["Status"] == "healthy":
+                break
+            require(time.monotonic() < deadline, "enrolled development database did not become healthy")
+            time.sleep(1)
+    verify_enrolled_start(bound)
+    bound.dc("up", "-d", "--no-build", "--no-deps", "--", "app", "portal", timeout=None, pass_fds=(lock,))
+    return 0
+
+
 def link_directories(files):
     return {parent for path in files for parent in path.parents if parent != Path(".")}
 
@@ -712,6 +829,9 @@ def retained_evidence(bound):
     records = (CACHE / "retained-db", CACHE / "archive-counts-complete", CACHE / "safe-settings-complete",
                *(RESTORE / name for name in ("isolation-approved", "restore-attempted", "import-complete",
                                               "comparison-complete")))
+    if PREPARED_ACCOUNTS:
+        records += tuple(CACHE / name for name in ("prepared-accounts-original", "prepared-accounts-cleanup",
+                                                   "prepared-cleanup-attempted", "prepared-accounts-started"))
     evidence = []
     for path in records:
         info = path.lstat()
@@ -868,6 +988,7 @@ def arm(bound):
 
 
 def activate(bound):
+    require(not RETAINED_PREPARED, "retained prepared setup cannot replay activation")
     require((RESTORE / "comparison-complete").is_file()
             and (CACHE / "archive-counts-complete").read_text() == CANDIDATE
             and not os.path.lexists(READY), "restore comparison is required")
@@ -887,13 +1008,17 @@ def activate(bound):
     require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_cronjobs WHERE id IN ({selected});") == [str(len(cron))],
             "a system task could register itself during the first request")
     values = ", ".join(f"('{key}','core','{value}')" for key, value in settings().items()) + ",('mode','pdc','none')"
-    hide_external_widgets(bound)
-    retire_api_credentials(bound)
+    if PREPARED_ACCOUNTS:
+        cleanup_prepared_archive(bound)
+        hide_external_widgets(bound)
+        accounts = ""
+    else:
+        hide_external_widgets(bound)
+        retire_api_credentials(bound)
+        accounts = ("UPDATE eqdkp10_users SET user_password='clone-disabled',user_login_key=NULL,"
+                    "user_email_confirmkey=NULL,auth_account=''; DELETE FROM eqdkp10_sessions; ")
     bound.sql(
-        "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; "
-        "UPDATE eqdkp10_users SET user_password='clone-disabled',user_login_key=NULL,"
-        "user_email_confirmkey=NULL,auth_account=''; "
-        "DELETE FROM eqdkp10_sessions; "
+        "UPDATE eqdkp10_cronjobs SET active=0, extern=0, ajax=0; " + accounts +
         "INSERT INTO eqdkp10_config (config_name,config_plugin,config_value) VALUES " + values +
         " ON DUPLICATE KEY UPDATE config_value=VALUES(config_value); "
         "DROP USER 'portal_import'@'%'; "
@@ -902,20 +1027,31 @@ def activate(bound):
     )
     safe_state(bound)
     verify_database(bound)
-    write(CACHE / "safe-settings-complete", CANDIDATE)
-    write(READY, CANDIDATE, 0o444)
+    if PREPARED_ACCOUNTS:
+        verify_prepared_startup(bound)
+        verify_prepared_layouts(bound)
+    publish_checkpoint(CACHE / "safe-settings-complete", CANDIDATE)
+    publish_checkpoint(READY, CANDIDATE, 0o444)
     print("Safe portal configuration verified")
 
 
-def verify_reopen(bound):
+def verify_closed_runtime(bound):
     require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
             "closed state with verified safe configuration is required")
     bound.readback()
     if SWITCH_ENABLED:
         verify_document_links(document_sources(bound.revision))
     verify_database(bound)
+    if PREPARED_ACCOUNTS:
+        verify_prepared_layouts(bound)
     safe_state(bound)
     verify_database(bound)
+
+
+def verify_reopen(bound):
+    if RETAINED_PREPARED:
+        verify_prepared_release()
+    verify_closed_runtime(bound)
 
 
 def reopen(bound):
@@ -956,6 +1092,9 @@ def run_restore(bound, verb, worker, lock):
         print("Restore stream completed on the verified database")
     else:
         verify_archived_counts(bound, container, hostname)
+        if PREPARED_ACCOUNTS:
+            baseline = account_rows_digest(bound, container)
+            publish_checkpoint(CACHE / "prepared-accounts-original", baseline)
         require(verify_database(bound) == identity, "verified database identity differs after archive readback")
         write(CACHE / "archive-counts-complete", CANDIDATE)
         write(RESTORE / "comparison-complete", "")
@@ -963,6 +1102,7 @@ def run_restore(bound, verb, worker, lock):
 
 
 def restore_snapshot(verb, worker):
+    require(not RETAINED_PREPARED, "retained prepared setup cannot replay restore")
     require(verb in {"restore", "verify-restore"}, "unsupported restore action")
     require_candidate()
     require_owned()
@@ -1013,7 +1153,366 @@ def verify_archived_counts(bound, container, hostname):
             "verified archive database or row counts differ")
 
 
+def fingerprint_query(bound, container, table, *, omit=None, where=""):
+    names = bound.sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                      f"WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' ORDER BY ORDINAL_POSITION;",
+                      container=container)
+    require(names and all(re.fullmatch(r"[a-z0-9_]+", name) for name in names),
+            "protected table schema did not verify")
+    if omit:
+        require(omit in names, "expected sign-in field is missing")
+        names.remove(omit)
+    values = ",".join(f"HEX(CAST(`{name}` AS BINARY))" for name in names)
+    return names, f"SELECT SHA2(JSON_ARRAY({values}),256) AS fingerprint FROM `{table}` {where}"
+
+
+def row_fingerprints(bound, container, table, *, omit=None, where=""):
+    names, query = fingerprint_query(bound, container, table, omit=omit, where=where)
+    rows = bound.sql(query + " ORDER BY BINARY fingerprint;", container=container)
+    require(all(re.fullmatch(r"[a-f0-9]{64}", row) for row in rows), "protected row readback failed")
+    return [table, names, rows]
+
+
+def account_config_query(without_remembered):
+    protected_config = API_KEYS + (",'auth_method','login_method'" if without_remembered else "")
+    return ("SELECT SHA2(JSON_ARRAY(config_name,HEX(config_value)),256) FROM eqdkp10_config "
+            f"WHERE config_plugin='core' AND config_name IN ({protected_config}) ORDER BY BINARY config_name")
+
+
+def digest_account_rows(rows, keys):
+    digest = hashlib.sha256()
+    for table_rows in rows:
+        digest.update(json.dumps(table_rows).encode())
+    require(all(re.fullmatch(r"[a-f0-9]{64}", key) for key in keys), "protected API configuration readback failed")
+    digest.update(json.dumps(keys).encode())
+    return digest.hexdigest()
+
+
+def account_rows_digest(bound, container, *, without_remembered=False):
+    rows = (row_fingerprints(bound, container, table,
+                             omit="user_login_key" if without_remembered and table == "eqdkp10_users" else None)
+            for table in ACCOUNT_TABLES)
+    return digest_account_rows(rows, bound.sql(account_config_query(without_remembered) + ";", container=container))
+
+
+def verify_original_accounts(bound):
+    identity = verify_database(bound)
+    container = identity.splitlines()[0]
+    original = read_storage_checkpoint("prepared-accounts-original", r"[a-f0-9]{64}")
+    require(account_rows_digest(bound, container) == original and verify_database(bound) == identity,
+            "imported account or permission rows changed")
+    return identity, original
+
+
+def verify_global_factor_setting(bound):
+    require(bound.sql("SELECT COUNT(*) FROM eqdkp10_config WHERE config_plugin='core' "
+                      "AND config_name='login_method' AND REPLACE(config_value,CHAR(92),'') LIKE '%twofactor%';") == ["0"],
+            "pinned global factor setting differs")
+
+
+def verify_original_auth_settings(bound, expected):
+    names = {name: None if value == "NULL" else value
+             for name, value in (row.split("\t", 1) for row in bound.sql(
+                 "SELECT config_name,COALESCE(HEX(config_value),'NULL') FROM eqdkp10_config "
+                 "WHERE config_plugin='core' AND (config_name IN ('auth_method','login_method') "
+                 "OR LOWER(config_name) LIKE '%twofactor%');"))}
+    for name in ("auth_method", "login_method"):
+        require((name in names, names.get(name)) == (name in expected, expected.get(name)),
+                f"pinned original {name} presence or value differs")
+        names.pop(name, None)
+    require(names == {name: value for name, value in expected.items() if "twofactor" in name.lower()},
+            "pinned original factor setting presence or value differs")
+    verify_global_factor_setting(bound)
+
+
+SIGNIN_PENDING = "prepared-signin-retiring"
+SIGNIN_KEYS = "user_login_key IS NOT NULL AND BINARY user_login_key<>''"
+SIGNIN_TABLES = (*ACCOUNT_TABLES, "eqdkp10_config", "eqdkp10_styles", "eqdkp10_portal",
+                 "eqdkp10_portal_layouts", "eqdkp10_sessions")
+SIGNIN_ENGINES = ("(SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+                  f"AND TABLE_NAME IN ({','.join(repr(table) for table in SIGNIN_TABLES)}) AND ENGINE='InnoDB')"
+                  f"={len(SIGNIN_TABLES)}")
+SIGNIN_TRANSACTION = ("SET SESSION group_concat_max_len=16777216; "
+                      "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; START TRANSACTION; ")
+
+
+def session_rows_digest(bound, container, where=""):
+    rows = row_fingerprints(bound, container, "eqdkp10_sessions", where=where)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def verify_prepared_cleanup_totals(bound):
+    require(bound.sql("SELECT COUNT(*) FROM eqdkp10_styles WHERE style_id=16; "
+                      "SELECT COUNT(*) FROM eqdkp10_styles; SELECT COUNT(*) FROM eqdkp10_portal; "
+                      "SELECT COUNT(*) FROM eqdkp10_portal WHERE id IN (34,42,47,65); "
+                      "SELECT COUNT(*) FROM eqdkp10_users u LEFT JOIN eqdkp10_styles s ON s.style_id=u.user_style "
+                      "WHERE s.style_id IS NULL;") == ["1", "1", "19", "0", "0"],
+            "prepared cleanup counts or deletion references differ")
+
+
+def plan_signin_retirement(bound, selector, imported_count):
+    require(RETAINED_PREPARED and PREPARED_ACCOUNTS and not os.path.lexists(READY),
+            "sign-in retirement requires the closed retained comparison")
+    require(not os.path.lexists(CACHE / SIGNIN_PENDING) and not os.path.lexists(signin_pair_receipt()),
+            "sign-in retirement already attempted")
+    retained_evidence(bound)
+    original = verify_prepared_receipts(bound)
+    identity, measured = verify_original_accounts(bound)
+    require(measured == original and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
+            "verified prepared startup is required")
+    bound.readback()
+    verify_safe_settings(bound)
+    verify_prepared_layouts(bound)
+    verify_global_factor_setting(bound)
+    container = identity.splitlines()[0]
+    verify_prepared_cleanup_totals(bound)
+    require(bound.sql(f"SELECT {SIGNIN_ENGINES};", container=container) == ["1"],
+            "sign-in retirement requires transactional tables")
+    require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_sessions WHERE {selector};", container=container)
+            == [str(imported_count)], "imported sessions do not match the pinned original")
+    return (identity, original, *signin_preimage(bound, container, selector, original))
+
+
+def recover_signin_retirement(bound, selector):
+    require(RETAINED_PREPARED and not os.path.lexists(READY), "sign-in retirement requires closed readiness")
+    identity, original, protected, local_sessions, snapshots = json.loads(read_checkpoint(CACHE / SIGNIN_PENDING))
+    require(verify_database(bound) == identity and verify_prepared_receipts(bound) == original,
+            "sign-in retirement target or original evidence changed")
+    container = identity.splitlines()[0]
+    require(account_rows_digest(bound, container, without_remembered=True) == protected,
+            "protected account, factor or permission data changed")
+    require(bound.sql(f"SELECT COUNT(*) FROM eqdkp10_users WHERE {SIGNIN_KEYS}; "
+                      f"SELECT COUNT(*) FROM eqdkp10_sessions WHERE {selector};", container=container) == ["0", "0"]
+            and session_rows_digest(bound, container) == local_sessions,
+            "retirement did not complete or unrelated sessions changed; keep readiness closed")
+    queries = signin_queries(bound, container, selector)
+    require(signin_readback(bound, container, (signin_snapshot(after) for _, after in queries))
+            == [after for _, after in snapshots], "committed sign-in snapshot differs")
+    verify_prepared_layouts(bound)
+    verify_global_factor_setting(bound)
+    verify_prepared_cleanup_totals(bound)
+    return [identity, original, protected]
+
+
+def signin_snapshot(projection):
+    names, query = projection
+    columns = ":".join(names) + ":"
+    return (f"(SELECT IF(OCTET_LENGTH(bytes)=64*rows_seen,SHA2(CONCAT('{columns}',bytes),256),NULL) FROM "
+            "(SELECT COALESCE(GROUP_CONCAT(fingerprint ORDER BY BINARY fingerprint SEPARATOR ''),'') AS bytes,"
+            f"COUNT(*) AS rows_seen FROM ({query}) AS fingerprints) AS packed)")
+
+
+def signin_queries(bound, container, selector):
+    queries = []
+    for table in SIGNIN_TABLES:
+        before = fingerprint_query(bound, container, table)
+        after = before
+        if table == "eqdkp10_users":
+            after = fingerprint_query(bound, container, table, omit="user_login_key")
+        elif table == "eqdkp10_sessions":
+            after = (before[0], before[1] + f" WHERE ({selector}) IS NOT TRUE")
+        queries.append((before, after))
+    return queries
+
+
+def signin_readback(bound, container, queries):
+    rows = bound.sql(SIGNIN_TRANSACTION + " ".join(f"SELECT {query};" for query in queries) + " COMMIT;",
+                     container=container)
+    require(all(re.fullmatch(r"[a-f0-9]{64}", row) for row in rows), "sign-in snapshot did not verify")
+    return rows
+
+
+def signin_preimage(bound, container, selector, original):
+    queries = signin_queries(bound, container, selector)
+    selects = [query + " ORDER BY BINARY fingerprint" for pair in queries for _, query in pair]
+    selects += [account_config_query(False), account_config_query(True)]
+    # Collect the legacy receipt inputs and the native preimage in the same consistent read.
+    rows = bound.sql(SIGNIN_TRANSACTION + " ".join(query + "; SELECT 'end';" for query in selects) + " COMMIT;",
+                     container=container)
+    groups = [[]]
+    for row in rows:
+        if row == "end":
+            groups.append([])
+        else:
+            require(re.fullmatch(r"[a-f0-9]{64}", row), "sign-in snapshot did not verify")
+            groups[-1].append(row)
+    require(len(groups) == len(selects) + 1 and not groups[-1], "sign-in snapshot shape differs")
+    before_rows = [[table, before[0], groups[2*i]]
+                   for i, (table, (before, _)) in enumerate(zip(SIGNIN_TABLES, queries, strict=True))]
+    after_rows = [[table, after[0], groups[2*i+1]]
+                  for i, (table, (_, after)) in enumerate(zip(SIGNIN_TABLES, queries, strict=True))]
+    account_count = len(ACCOUNT_TABLES)
+    require(digest_account_rows(before_rows[:account_count], groups[-3]) == original,
+            "admitted original account or permission rows changed")
+    protected = digest_account_rows(after_rows[:account_count], groups[-2])
+    local_sessions = hashlib.sha256(json.dumps(after_rows[-1]).encode()).hexdigest()
+
+    def fingerprint(rows):
+        _, names, hashes = rows
+        data = ":".join(names) + ":" + "".join(hashes)
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    return protected, local_sessions, [(fingerprint(before), fingerprint(after))
+                                       for before, after in zip(before_rows, after_rows, strict=True)]
+
+
+def retire_prepared_signin(bound, selector, imported_count, before):
+    require(RETAINED_PREPARED and not os.path.lexists(READY), "sign-in retirement requires closed readiness")
+    identity, _, _, _, snapshots = before
+    require(verify_database(bound) == identity, "sign-in retirement target changed")
+    container = identity.splitlines()[0]
+    hostname = read_checkpoint(RESTORE / "isolation-approved")
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid enrolled sign-in server")
+    queries = signin_queries(bound, container, selector)
+    require(all(re.fullmatch(r"[a-f0-9]{64}", value) for pair in snapshots for value in pair),
+            "planned sign-in snapshot differs")
+    admitted = " AND ".join(f"{signin_snapshot(initial)}='{expected}'"
+                            for (initial, _), (expected, _) in zip(queries, snapshots, strict=True))
+    # After deleting the admitted imports, the full session table must be the planned other-session set.
+    queries[-1] = (queries[-1][0], queries[-1][0])
+    unchanged = " AND ".join(f"{signin_snapshot(after)}='{expected}'"
+                             for (_, after), (_, expected) in zip(queries, snapshots, strict=True))
+    guard = (f"BINARY DATABASE()='{DATABASE}' AND BINARY @@hostname='{hostname}' "
+             "AND BINARY CURRENT_USER()='root@localhost' AND @@global.event_scheduler='OFF'")
+    publish_checkpoint(CACHE / SIGNIN_PENDING, json.dumps(before))
+    results = bound.sql(
+        f"SET @signin_gate=IF({guard},'DO 0','invalid sign-in retirement target'); "
+        "PREPARE signin_gate FROM @signin_gate; EXECUTE signin_gate; DEALLOCATE PREPARE signin_gate; "
+        + SIGNIN_TRANSACTION +
+        f"SET @signin_match=IF({admitted},1,0); "
+        f"SET @signin_admission=IF(@signin_match=1 AND {SIGNIN_ENGINES} AND "
+        f"(SELECT COUNT(*) FROM eqdkp10_sessions WHERE {selector})={imported_count},"
+        "'DO 0','invalid sign-in retirement preimage'); "
+        "PREPARE signin_admission FROM @signin_admission; EXECUTE signin_admission; DEALLOCATE PREPARE signin_admission; "
+        f"SET @original_keys=(SELECT COUNT(*) FROM eqdkp10_users WHERE {SIGNIN_KEYS}); "
+        f"UPDATE eqdkp10_users SET user_login_key='' WHERE {SIGNIN_KEYS}; SET @retired_keys=ROW_COUNT(); "
+        f"DELETE FROM eqdkp10_sessions WHERE {selector}; SET @retired_sessions=ROW_COUNT(); "
+        f"SET @signin_result=IF(@retired_keys=@original_keys AND @retired_sessions={imported_count} "
+        f"AND (SELECT COUNT(*) FROM eqdkp10_users WHERE {SIGNIN_KEYS})=0 AND {unchanged},"
+        "'DO 0','invalid sign-in retirement result'); "
+        "PREPARE signin_result FROM @signin_result; EXECUTE signin_result; DEALLOCATE PREPARE signin_result; "
+        "SELECT @retired_keys,@retired_sessions; "
+        "COMMIT;", container=container)
+    require(len(results) == 1 and re.fullmatch(rf"[0-9]+\t{imported_count}", results[0]),
+            "sign-in retirement counts differ")
+    proof = recover_signin_retirement(bound, selector)
+    keys, sessions = results[0].split("\t")
+    print(f"{PORT}: retired remembered-login fields ({keys}) and imported sessions ({sessions}); other protected rows matched")
+    return proof
+
+
+def verify_prepared_layouts(bound):
+    modules = bound.sql("SELECT id FROM eqdkp10_portal WHERE id NOT IN (34,42,47,65);")
+    layouts = bound.sql("SELECT id,HEX(modules) FROM eqdkp10_portal_layouts ORDER BY id;")
+    readback = """
+[$modules, $layouts] = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+$available = array_fill_keys($modules, true);
+$dangling = [];
+foreach ($layouts as [$layout, $serialized]) {
+    $blocks = unserialize(hex2bin($serialized), ['allowed_classes' => false]);
+    if (!is_array($blocks)) exit(2);
+    foreach ($blocks as $block => $slots) {
+        if (!is_array($slots)) exit(2);
+        foreach ($slots as $slot => $id) {
+            if (!is_int($id) && (!is_string($id) || !preg_match('/^[0-9]+$/D', $id))) exit(2);
+            if (!isset($available[(int)$id])) $dangling[] = [(int)$layout, $block, $slot, (int)$id];
+        }
+    }
+}
+echo json_encode($dangling, JSON_THROW_ON_ERROR);
+"""
+    data = json.dumps([modules, [row.split("\t", 1) for row in layouts]]).encode()
+    dangling = bound.dc("exec", "-T", "app", "php", "-n", "-r", readback, data=data)
+    # This is the sole missing module occurrence in the pinned original Portal layouts.
+    require(json.loads(dangling) == [[3, "middle", 0, 63]], "prepared layout references differ")
+
+
+def cleanup_session_gate(hostname):
+    require(re.fullmatch(r"[a-f0-9]{12}", hostname), "invalid approved cleanup server")
+    target = (f"BINARY DATABASE()='{DATABASE}' AND BINARY @@hostname='{hostname}' "
+              "AND BINARY CURRENT_USER()='root@localhost' AND @@global.event_scheduler='OFF'")
+    original_counts = ("(SELECT COUNT(*) FROM eqdkp10_styles)=9 AND (SELECT COUNT(*) FROM eqdkp10_portal)=23 AND "
+                       "(SELECT COUNT(*) FROM eqdkp10_styles WHERE style_id=16)=1")
+    return (f"SET @cleanup_gate=IF({target} AND {original_counts},'DO 0','invalid cleanup target'); "
+            "PREPARE cleanup_gate FROM @cleanup_gate; EXECUTE cleanup_gate; DEALLOCATE PREPARE cleanup_gate;\n")
+
+
+def cleanup_prepared_archive(bound):
+    require(PREPARED_ACCOUNTS and not os.path.lexists(READY), "prepared cleanup requires closed readiness")
+    attempt = CACHE / "prepared-cleanup-attempted"
+    require(not os.path.lexists(attempt), "prepared cleanup was already attempted")
+    require(read_checkpoint(CACHE / "archive-counts-complete") == CANDIDATE
+            and (RESTORE / "comparison-complete").is_file(), "verified original restore required before cleanup")
+    path = PROJECT / "database/delete-archivierte.sql"
+    require(path.resolve() == path and path.is_file(), "approved Portal cleanup is unavailable")
+    cleanup = path.read_bytes()
+    require(hashlib.sha256(cleanup).hexdigest() == CLEANUP_HASH, "approved Portal cleanup bytes changed")
+    identity, original = verify_original_accounts(bound)
+    container = identity.splitlines()[0]
+    hostname = read_checkpoint(RESTORE / "isolation-approved")
+    gate = cleanup_session_gate(hostname)
+    verify_archived_counts(bound, container, hostname)
+    verify_prepared_layouts(bound)
+    publish_checkpoint(attempt, identity)
+    expected = (
+        "SELECT COUNT(*) FROM eqdkp10_styles WHERE style_id=16; "
+        "SELECT COUNT(*) FROM eqdkp10_portal; "
+        "SELECT COUNT(*) FROM eqdkp10_portal WHERE id IN (34,42,47,65); "
+        "SELECT COUNT(*) FROM eqdkp10_portal_layouts WHERE modules REGEXP 'i:(34|42|47|65);'; "
+        "SELECT COUNT(*) FROM eqdkp10_users u LEFT JOIN eqdkp10_styles s ON s.style_id=u.user_style "
+        "WHERE s.style_id IS NULL; "
+        "SELECT CONCAT(DATABASE(),':',@@hostname);"
+    )
+    results = bound.sql(gate + cleanup.decode() + "\n" + expected, container=container)
+    require(len(results) == 10 and results[:2] == ["vorher\t9", "vorher\t23"]
+            and results[3:] == ["1", "1", "19", "0", "0", "0", f"{DATABASE}:{hostname}"],
+            "archived style, module or deletion-reference readback differs")
+    require(verify_original_accounts(bound) == (identity, original), "prepared cleanup target changed")
+    verify_prepared_layouts(bound)
+    publish_checkpoint(CACHE / "prepared-accounts-cleanup", original)
+    print("Portal cleanup removed 8 styles and 4 modules. Protected rows and references to deleted IDs verified")
+
+
+def verify_prepared_startup(bound):
+    identity, original = verify_original_accounts(bound)
+    require(not os.path.lexists(READY), "prepared startup probe requires closed public readiness")
+    cron = bound.sql(CRON_EXECUTION)
+    require(cron, "cron readback is empty")
+    probe = """
+import http.client
+from pathlib import Path
+import sys
+sys.path.insert(0, "/opt/project-dev/stressfrei")
+from smoke import matches, MAX_BODY
+
+flag = Path("/run/apache2/.stressfrei-startup-check")
+owner = flag.parent.stat()
+assert owner.st_uid == 0 and not owner.st_mode & 0o022
+with flag.open("x"):
+    pass
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=5)
+    try:
+        conn.request("GET", "/", headers={"Host": "127.0.0.1:" + sys.argv[1]})
+        response = conn.getresponse()
+        body = response.read(MAX_BODY + 1)
+        assert matches(response.status, response.getheader("Location"), response.getheader("Content-Type", ""),
+                       body, "") and b"</html>" in body.lower()
+    finally:
+        conn.close()
+finally:
+    flag.unlink()
+"""
+    bound.dc("exec", "-T", "app", "python3", "-BI", "-c", probe, str(PORT))
+    require(verify_original_accounts(bound) == (identity, original), "prepared startup target changed")
+    require(bound.sql(CRON_EXECUTION) == cron, "cron execution state changed")
+    resolve_input(PROJECT / "database", ARCHIVE_HASH)
+    publish_checkpoint(CACHE / "prepared-accounts-started", original)
+    print("Normal guest startup preserved every protected row. Original Portal archive pin reverified")
+
+
 def provision_importer(bound):
+    require(not PREPARED_ACCOUNTS, "prepared account mode does not provision users")
     require(READY.is_file(), "Portal must be released before provisioning")
     destination = PRIVATE / "credentials/browser.json"
     require(not os.path.lexists(destination), "local importer already provisioned")
@@ -1037,6 +1536,7 @@ def provision_importer(bound):
 
 
 def provision_member(bound):
+    require(not PREPARED_ACCOUNTS, "prepared account mode does not provision users")
     require(READY.is_file(), "Portal must be released before provisioning")
     destination = PRIVATE / "credentials/member.json"
     require(not os.path.lexists(destination), "local member already provisioned")
@@ -1111,8 +1611,7 @@ def observe_smoke(bound):
     require(READY.is_file() and (CACHE / "safe-settings-complete").is_file(), "portal is not released")
     bound.readback()
     safe_state(bound)
-    probe = "SELECT SHA2(CONCAT_WS(':',id,active,extern,ajax,last_run,next_run),256) FROM eqdkp10_cronjobs ORDER BY id;"
-    before = bound.sql(probe)
+    before = bound.sql(CRON_EXECUTION)
     require(before, "cron readback is empty")
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
     try:
@@ -1123,12 +1622,15 @@ def observe_smoke(bound):
                         body, "") and b"</html>" in body.lower(), "expected Portal HTML response did not match")
     finally:
         connection.close()
-    require(bound.sql(probe) == before, "cron execution state changed")
+    require(bound.sql(CRON_EXECUTION) == before, "cron execution state changed")
     print("Portal HTML verified over host loopback; cron state unchanged")
 
 
 def gate_readback(bound):
     observe_smoke(bound)
+    if PREPARED_ACCOUNTS:
+        report_revision(bound, retained_evidence(bound))
+        return
     identity = verify_database(bound)
     member = json.loads((PRIVATE / "credentials/member.json").read_text())["username"]
     require(re.fullmatch(r"CloneMember[0-9a-f]{8}", member), "unexpected local member")
@@ -1315,8 +1817,9 @@ def start_reference(bound, *, restart=False):
         bound.dc("up", "-d", "--no-build", "--", "portal")
 
 
-def resume_reference(bound):
+def resume_reference(bound, *, closed=False):
     require(REFERENCE, "reference lifecycle requires the dedicated reference project")
+    require(not closed or RETAINED_PREPARED, "closed reference start requires the retained comparison")
     model = bound.inspect_model()
     bound.start_guard(PROJECT, MODEL, bound.source, model, state=PRIVATE)
     require(not os.path.lexists(READY) and (CACHE / "safe-settings-complete").read_text() == CANDIDATE,
@@ -1339,7 +1842,10 @@ def resume_reference(bound):
         require(time.monotonic() < deadline, "stopped reference database did not become healthy")
         time.sleep(1)
     require(verify_database(bound) == identity, "verified database identity differs")
-    verify_api_credentials(bound)
+    if closed:
+        verify_prepared_receipts(bound)
+    else:
+        verify_account_setup(bound)
     current = bound.resources()
     require(current.keys() == resources.keys()
             and all(current[name]["Id"] == item["Id"] for name, item in resources.items()),
@@ -1348,17 +1854,48 @@ def resume_reference(bound):
     for name in ("app", "portal"):
         bound.verify_service(name, current[name], model, running=False)
     bound.dc("start", "app", "portal")
-    reopen(bound)
+    if closed:
+        bound.readback()
+    else:
+        reopen(bound)
+
+
+def select_retained_prepared(bound):
+    require(RETAINED_PREPARED and SWITCH_ENABLED and not REFERENCE
+            and bound.revision in {CANDIDATE, RETAINED_SELECTOR_140, RETAINED_SELECTOR_142, RETAINED_SELECTOR_144},
+            "retained selection requires a verified development setup")
+    require(not os.path.lexists(READY) and not os.path.lexists(CACHE / "revision-switch-last")
+            and not os.path.lexists(CACHE / "revision-switch-pending"), "retained selection requires closed original state")
+    require_no_listener()
+    model = bound.inspect_model()
+    resources = bound.resources()
+    require(set(resources) == {"portal", "app", "db"}, "retained services differ")
+    container, schema = database_checkpoint().splitlines()
+    require(resources["db"]["Id"] == container, "retained database changed")
+    for name, item in resources.items():
+        bound.verify_service(name, item, model, running=False)
+    require(stopped_storage_identity(bound)[1] == schema, "retained schema changed")
+    prior = document_sources(bound.revision)
+    require(prior == document_sources(INSTALL_REVISION), "retained document inventory changed")
+    verify_document_links(prior)
+    selection = CACHE / "prepared-retained-selection"
+    publish_checkpoint(selection, INSTALL_REVISION)
+    selection.replace(CACHE / "selected-source")
+    print("Selected exact tooling candidate with retained development enrollment and closed readiness")
 
 
 def main(action, operands):
+    if RETAINED_PREPARED:
+        require(action not in {"prepare", "arm", "restore", "verify-restore", "activate", "start-reference",
+                              "teardown", "teardown-synthetic-remainder"},
+                "retained prepared setup cannot create, restore or remove its enrolled state")
     startup = action in {"prepare", "binding-negative", "tools-only", "e1-images"}
     if SWITCH_ENABLED and action not in {"stop", "teardown"}:
         require(not os.path.lexists(CACHE / "revision-switch-pending"), "Portal revision switch requires scoped recovery")
-        if action in {"arm", "restore", "verify-restore", "activate", "isolation"}:
+        if action in {"arm", "restore", "verify-restore", "activate"} or (action == "isolation" and not RETAINED_PREPARED):
             require(selected_source() == CANDIDATE, "setup requires the original enrolled revision")
     if action not in {"stop", "teardown"}:
-        require_candidate(CANDIDATE if startup else None)
+        require_candidate(CANDIDATE if startup else INSTALL_REVISION if action == "select-retained-prepared" else None)
     if action == "prepare":
         require(not operands, "unexpected operator arguments")
         prepare()
@@ -1398,10 +1935,11 @@ def main(action, operands):
         return
     bound = Bound()
     if action in {"arm", "activate", "stop", "reopen", "teardown", "start-reference", "restart-reference", "resume-reference",
+                  "start-retained-reference", "select-retained-prepared",
                   "record-reference-storage", "diagnostics", "provision-member", "provision-importer"}:
         with bound.lifecycle(PROJECT):
             require_owned()
-            if SWITCH_ENABLED and action not in {"stop", "teardown", "reopen"}:
+            if SWITCH_ENABLED and action not in {"stop", "teardown", "reopen", "select-retained-prepared"}:
                 require_selection(bound.revision)
             operate(action, bound)
     else:
@@ -1413,6 +1951,10 @@ def operate(action, bound):
         start_reference(bound, restart=action == "restart-reference")
     elif action == "resume-reference":
         resume_reference(bound)
+    elif action == "start-retained-reference":
+        resume_reference(bound, closed=True)
+    elif action == "select-retained-prepared":
+        select_retained_prepared(bound)
     elif action == "record-reference-storage":
         record_reference_storage(bound)
     elif action == "readback":

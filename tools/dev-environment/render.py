@@ -16,6 +16,8 @@ BASE = "a2dc5c1fcc5486c2a8d0871f58d1e48576cfce45"
 ITEMS_FIX = "plugins/raidlogimport/includes/rli_item.class.php"
 ITEMS_FIX_BLOB = b"fc5416e4a04e459803907e241c7cd6835df69068"
 FROZEN = "ba8cec352da9e74d9f55138f51f781369a69f97a"
+COMPARISON_PRODUCT = "e8174b83c0e1d39717360dbada16c842af302455"
+PREPARED_ENROLLMENT = "36255d300f41e080df62acdec1d43aa49e9b08be"
 
 
 def git(checkout, *args):
@@ -23,7 +25,8 @@ def git(checkout, *args):
     return subprocess.check_output(["git", "--no-replace-objects", "-C", checkout, *args], env=env)
 
 
-def render(project, checkout, revision, destination, *, reference_port=None, enrollment=None):
+def render(project, checkout, revision, destination, *, reference_port=None, enrollment=None,
+           prepared_accounts=False, retained_prepared=False):
     assert project.resolve(strict=True) == project
     assert checkout.resolve(strict=True) == checkout == project / "src/portal"
     assert git(checkout, "rev-parse", "--show-toplevel").decode().strip() == str(checkout)
@@ -36,10 +39,17 @@ def render(project, checkout, revision, destination, *, reference_port=None, enr
     assert destination.parent.stat().st_mode & 0o077 == 0
     assert not any(c in str(project) for c in '"\\$\n\r')
     changed = git(checkout, "diff", "--name-only", "-z", BASE, revision).split(b"\0")[:-1]
-    if os.fsencode(ITEMS_FIX) in changed:
+    if not prepared_accounts and os.fsencode(ITEMS_FIX) in changed:
         assert git(checkout, "rev-parse", f"{revision}:{ITEMS_FIX}").strip() == ITEMS_FIX_BLOB
         changed.remove(os.fsencode(ITEMS_FIX))
-    if enrollment is None:
+    if retained_prepared:
+        assert prepared_accounts
+    if prepared_accounts:
+        assert (reference_port == 18084 and enrollment is None
+                or reference_port is None and enrollment == (PREPARED_ENROLLMENT if retained_prepared else revision))
+        assert not git(checkout, "diff", "--name-only", COMPARISON_PRODUCT, revision,
+                       "--", ".", f":(exclude){ASSET_ROOT}/")
+    elif enrollment is None:
         assert changed and all(path.startswith(os.fsencode(ASSET_ROOT + "/")) for path in changed)
     else:
         assert reference_port is None and re.fullmatch(r"[0-9a-f]{40}", enrollment)
@@ -68,6 +78,8 @@ def render(project, checkout, revision, destination, *, reference_port=None, enr
         b"@OWNER_CHECKS@": os.fsencode(checks),
         b"@PORT@": str(port).encode(),
         b"@REFERENCE@": b"1" if reference_port is not None else b"0",
+        b"@ACCOUNT_SETUP@": b"preserve" if prepared_accounts else b"retire",
+        b"@RETAINED_SETUP@": b"1" if retained_prepared else b"0",
         b"@CANDIDATE@": (enrollment or portal_revision).encode(),
         b"@LIVE_REVISION@": (b"${DEV_STRESSFREI_REVISION:?launcher revision required}"
                              if enrollment else portal_revision.encode()),
@@ -104,7 +116,8 @@ def render(project, checkout, revision, destination, *, reference_port=None, enr
     print("Installer render materialized")
 
 
-def reference_render(project, checkout, revision, destination, port):
+def reference_render(project, checkout, revision, destination, port, *, prepared_accounts=False,
+                     retained_prepared=False):
     parent = project / ".local/php83-main"
     assert destination == parent / "runtime" and port is not None
     assert parent.resolve() == parent and parent.parent.stat().st_uid == os.geteuid()
@@ -116,7 +129,10 @@ def reference_render(project, checkout, revision, destination, port):
         fcntl.flock(lock, fcntl.LOCK_EX)
         with TemporaryDirectory(prefix="verify-", dir=parent) as temporary:
             staged = Path(temporary) / "render"
-            render(project, checkout, revision, staged, reference_port=port)
+            mode = {"prepared_accounts": True} if prepared_accounts else {}
+            if retained_prepared:
+                mode["retained_prepared"] = True
+            render(project, checkout, revision, staged, reference_port=port, **mode)
             if not os.path.lexists(destination):
                 staged.rename(destination)
                 return
@@ -146,10 +162,14 @@ if __name__ == "__main__":
     parser.add_argument("--reference-port", type=int)
     parser.add_argument("--reuse-reference", action="store_true")
     parser.add_argument("--enrollment", help="existing development installation's state enrollment commit")
+    parser.add_argument("--prepared-accounts", action="store_true", help="fresh Phase 6 comparison only")
+    parser.add_argument("--retained-prepared", action="store_true", help="retain the enrolled Phase 6 comparison")
     options = parser.parse_args()
     if options.reuse_reference:
         assert options.enrollment is None
-        reference_render(options.project, options.checkout, options.revision, options.destination, options.reference_port)
+        reference_render(options.project, options.checkout, options.revision, options.destination, options.reference_port,
+                         prepared_accounts=options.prepared_accounts, retained_prepared=options.retained_prepared)
     else:
         render(options.project, options.checkout, options.revision, options.destination,
-               reference_port=options.reference_port, enrollment=options.enrollment)
+               reference_port=options.reference_port, enrollment=options.enrollment,
+               prepared_accounts=options.prepared_accounts, retained_prepared=options.retained_prepared)

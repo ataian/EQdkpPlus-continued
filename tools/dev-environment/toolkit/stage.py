@@ -36,6 +36,7 @@ CLONE_RESTORE_RUNNER = "382f3606c60c1785896f3dbd8fc29324649eb7f8d61bde31bc764c6c
 PHP83_STATE_RUNNER = "be5a791fc6d20715d857885090e885dd7fca9b36165c02e826acdb07f9332e3e"
 PHP83_TOOLS_RUNNER = "4c6340eca4adfeb9749c08566f7ff8e0327dd9c552dbf4e0d5cd6b8b1b5969ba"
 REVISION_SWITCH_RUNNER = "02bbbd0489c6bdc29b8a9faea82901c93a7e6312c3ab33f54ba90f4d2fe55215"
+RETAINED_START_RUNNER = "9bd67217b8169b995f3fab48bea3ee2825fed2288ccd1c3841d27df1a1757017"
 ISOLATED_LAUNCHER = "700963a8e14517d31569a01dbbd1eb3bb861906e172a9ef0f6d8bcd4aef53e9f"
 
 
@@ -67,7 +68,7 @@ def manifest(root):
 def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_followup=False, v5_workload=False,
                    v5_canonical=False, v8=False, review1=False, review2=False, functional=False, clone_review=False,
                    clone_readiness=False, clone_restore=False, php83_state=False, php83_tools=False,
-                   revision_switch=False):
+                   revision_switch=False, retained_start=False):
     expected = PINNED | ({RUNNER: (CORRECTED_RUNNER, 0o644)} if corrected else {})
     if v4:
         expected[RUNNER] = (V4_RUNNER, 0o644)
@@ -99,6 +100,8 @@ def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_fol
         expected[RUNNER] = (PHP83_TOOLS_RUNNER, 0o644)
     if revision_switch:
         expected[RUNNER] = (REVISION_SWITCH_RUNNER, 0o644)
+    if retained_start:
+        expected[RUNNER] = (RETAINED_START_RUNNER, 0o644)
     if corrected and isolated:
         expected["scripts/dev.sh"] = (ISOLATED_LAUNCHER, 0o755)
     for name, (sha, mode) in expected.items():
@@ -106,8 +109,9 @@ def verify_toolkit(root, *, corrected, isolated=True, v4=False, v5=False, v5_fol
         require((digest(payload), actual_mode) == (sha, mode), f"toolkit file differs from pin: {name}")
 
 
-def stage(source, destination, *, revision_switch=False):
+def stage(source, destination, *, revision_switch=False, retained_start=False):
     verify_toolkit(source, corrected=False)
+    require(not retained_start or revision_switch, "retained start requires the revision switch launcher")
     parent = destination.parent
     require(parent.resolve() == parent and parent.stat().st_uid == os.geteuid()
             and stat.S_IMODE(parent.stat().st_mode) == 0o700, "expected private staging parent")
@@ -123,11 +127,14 @@ def stage(source, destination, *, revision_switch=False):
                  "stressfrei-functional-start.patch", "stressfrei-review-cache.patch", "php83-state.patch", "php83-tools.patch")
     if revision_switch:
         patches += ("revision-switch.patch",)
+    if retained_start:
+        patches += ("retained-start.patch",)
     for name in patches:
         patch = Path(__file__).with_name(name).resolve()
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
                        cwd=destination, check=True, stdout=subprocess.DEVNULL)
-    verify_toolkit(destination, corrected=True, php83_tools=True, revision_switch=revision_switch)
+    verify_toolkit(destination, corrected=True, php83_tools=True, revision_switch=revision_switch,
+                   retained_start=retained_start)
     require({str(path.relative_to(destination)) for path in destination.rglob("*") if path.is_file()}
             == set(PINNED), "unexpected staged toolkit file")
     print(f"Toolkit {PIN} corrected manifest SHA-256 {manifest(destination)}")
@@ -138,8 +145,10 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--revision-switch", action="store_true")
+    parser.add_argument("--retained-start", action="store_true")
     options = parser.parse_args()
     try:
-        stage(options.source, options.destination, revision_switch=options.revision_switch)
+        stage(options.source, options.destination, revision_switch=options.revision_switch,
+              retained_start=options.retained_start)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"Toolkit staging failed: {error}")

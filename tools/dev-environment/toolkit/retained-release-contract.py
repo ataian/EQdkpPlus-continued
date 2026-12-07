@@ -1,17 +1,25 @@
 """Rehearse release and rollback with synthetic state and recorded service calls."""
 
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 try:
     import retained_release
     from retained_release import PORTAL_LABEL, GateError, apply, markers, rollback, verify_release_scope
+finally:
+    sys.path.pop(0)
+
+sys.path.insert(0, "/opt/project-dev/stressfrei")
+try:
+    import portal_ops
+    from restore import Rejected
 finally:
     sys.path.pop(0)
 
@@ -235,3 +243,168 @@ with TemporaryDirectory() as directory:
     else:
         raise AssertionError("unrelated PHP permission change accepted")
     print("Retained release scope rejected unrelated PHP permission changes")
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    receipt = root / "release"
+    revision = Fixture.new
+    operators = []
+    for port in (18083, 18084):
+        private = root / str(port)
+        private.mkdir(mode=0o700)
+        (private / "web/data").mkdir(parents=True)
+        bound = Mock(revision=revision, sql=Mock(return_value=["0", "0"]))
+        ops = Mock(PRIVATE=private, READY=private / "web/.phase1-ready", SIGNIN_KEYS="synthetic predicate",
+                   prepared_release_receipt=Mock(return_value=receipt),
+                   prepared_release_proof=Mock(return_value="synthetic receipt"),
+                   read_checkpoint=portal_ops.read_checkpoint,
+                   verify_database=Mock(return_value="verified fixture"),
+                   verify_signin_pair_receipt=Mock(return_value="protected fixture"),
+                   account_rows_digest=Mock(return_value="protected fixture"))
+        operators.append((ops, bound))
+    (dev, _), (ref, _) = operators
+    original = {"auth_method": "6462"}
+    for failed in (ref.verify_closed_runtime, ref.verify_original_auth_settings, ref.verify_prepared_cleanup_totals):
+        failed.side_effect = GateError("synthetic pre-release drift")
+        try:
+            retained_release.verify_prepared_pair(operators, "synthetic selector", original, closed=True)
+        except GateError as error:
+            assert str(error) == "synthetic pre-release drift"
+        else:
+            raise AssertionError("drift would allow pair publication")
+        failed.side_effect = None
+        assert not any(path.exists() for path in (dev.READY, ref.READY, receipt))
+    assert not dev.publish_checkpoint.called and not ref.publish_checkpoint.called
+    retained_release.verify_prepared_pair(operators, "synthetic selector", original, closed=True)
+
+    def publish(path, text, mode=0o600):
+        path.write_text(text)
+        path.chmod(mode)
+
+    def verify_committed_receipt():
+        with patch.multiple(portal_ops, prepared_release_receipt=dev.prepared_release_receipt,
+                            prepared_release_proof=dev.prepared_release_proof):
+            portal_ops.verify_prepared_release()
+
+    dev.publish_checkpoint.side_effect = publish
+    dev.verify_prepared_release.side_effect = verify_committed_receipt
+    ref.publish_checkpoint.side_effect = OSError("synthetic reference publication failure")
+    try:
+        retained_release.publish_prepared_pair(operators)
+    except OSError as error:
+        assert str(error) == "synthetic reference publication failure"
+    else:
+        raise AssertionError("partial pair publication succeeded")
+    assert not any(path.exists() for path in (dev.READY, ref.READY, receipt))
+    ref.publish_checkpoint.side_effect = publish
+
+    def refuse_receipt(path, text, mode=0o600):
+        if path == receipt:
+            raise OSError("synthetic pair commit failure")
+        publish(path, text, mode)
+
+    dev.publish_checkpoint.side_effect = refuse_receipt
+    try:
+        retained_release.publish_prepared_pair(operators)
+    except OSError as error:
+        assert str(error) == "synthetic pair commit failure"
+    else:
+        raise AssertionError("release succeeded without committing the receipt")
+    assert not any(path.exists() for path in (dev.READY, ref.READY, receipt))
+    dev.publish_checkpoint.side_effect = publish
+
+    def reopen(ops, bound):
+        with patch.multiple(portal_ops, READY=ops.READY, SWITCH_ENABLED=False, RETAINED_PREPARED=True,
+                            selected_source=Mock(return_value=bound.revision), verify_closed_runtime=Mock(),
+                            prepared_release_receipt=ops.prepared_release_receipt,
+                            prepared_release_proof=ops.prepared_release_proof):
+            portal_ops.reopen(bound)
+
+    retained_release.publish_prepared_pair(operators)
+    retained_release.recover_prepared_publication(operators)
+    ref.account_rows_digest.return_value = "synthetic protected drift"
+    try:
+        retained_release.verify_prepared_pair(operators, "synthetic selector", original, closed=True)
+    except GateError as error:
+        assert str(error) == "protected account, factor or permission data differs"
+    else:
+        raise AssertionError("recovery accepted protected drift")
+    failures = []
+    for ops, bound in operators:
+        try:
+            reopen(ops, bound)
+        except Rejected as error:
+            assert str(error) == "fresh closed-pair verification is required"
+        else:
+            failures.append("ordinary reopen admitted after rejected pair recovery")
+            ops.READY.unlink()
+    assert not dev.READY.exists() and not ref.READY.exists()
+    ref.account_rows_digest.return_value = "protected fixture"
+    retained_release.verify_prepared_pair(operators, "synthetic selector", original, closed=True)
+    link = os.link
+
+    def interrupt_after_first_ready(source, target):
+        link(source, target)
+        if target == dev.READY:
+            os._exit(23)
+
+    child = os.fork()
+    if child == 0:
+        with patch.object(os, "link", side_effect=interrupt_after_first_ready):
+            retained_release.publish_prepared_pair(operators)
+        os._exit(24)
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 23
+    assert dev.READY.exists() and not ref.READY.exists()
+    verify_committed_receipt()
+    retained_release.recover_prepared_publication(operators)
+
+    def verify_inventory(ops):
+        with patch.multiple(portal_ops, PRIVATE=ops.PRIVATE, READY=ops.READY):
+            portal_ops.verify_document_links(set())
+
+    for ops, _ in operators:
+        ops.verify_closed_runtime.side_effect = lambda bound, ops=ops: verify_inventory(ops)
+    try:
+        retained_release.verify_prepared_pair(operators, "synthetic selector", original, closed=True)
+    except Rejected as error:
+        failures.append(f"abrupt publication blocked fresh inventory checks: {error}")
+    assert not failures, "; ".join(failures)
+    retained_release.publish_prepared_pair(operators)
+    assert dev.READY.read_text() == ref.READY.read_text() == revision
+    for ops, bound in operators:
+        ops.READY.unlink()
+        reopen(ops, bound)
+        assert ops.READY.read_text() == revision
+    print("Abrupt publication reached fresh inventory checks. Rejected recovery blocked ordinary reopen until pair success")
+
+with TemporaryDirectory() as directory:
+    operators = []
+    for port in (18083, 18084):
+        state = Path(directory) / str(port)
+        state.mkdir()
+        proof = [str(port), "source receipt", "protected aggregate"]
+        ops = Mock(PORT=port, READY=state / "ready", CACHE=state, SIGNIN_PENDING="pending",
+                   plan_signin_retirement=Mock(return_value=tuple(proof + ["session aggregate"])),
+                   recover_signin_retirement=Mock(return_value=proof))
+
+        def mutate(*args, state=state, proof=proof):
+            (state / "pending").touch()
+            return proof
+
+        ops.retire_prepared_signin.side_effect = mutate
+        operators.append((ops, Mock()))
+    (dev, _), (ref, _) = operators
+    mutate_reference = ref.retire_prepared_signin.side_effect
+    ref.retire_prepared_signin.side_effect = GateError("synthetic interruption after first commit")
+    try:
+        retained_release.retire_prepared_pair(operators, "synthetic selector", 1, {})
+    except GateError as error:
+        assert str(error) == "synthetic interruption after first commit"
+    else:
+        raise AssertionError("interrupted retirement returned a pair receipt")
+    ref.retire_prepared_signin.side_effect = mutate_reference
+    pair = retained_release.retire_prepared_pair(operators, "synthetic selector", 1, {})
+    dev.retire_prepared_signin.assert_called_once()
+    dev.recover_signin_retirement.assert_called_once()
+    assert set(pair) == {"18083", "18084"} and not dev.READY.exists() and not ref.READY.exists()
+    print("Interrupted pair retirement recovered the committed target without replay and left both gates closed")

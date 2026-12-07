@@ -102,21 +102,26 @@ def statements(compressed):
     require(not pending, "SQL stream ended with an unfinished statement")
 
 
-def row_count(sql, start):
+def row_count(sql, start, visit=None):
     rows = 0
     while True:
         require(sql[start:start + 1] == b"(", "invalid INSERT tuple")
         start += 1
+        values = [] if visit is not None else None
         while True:
             while start < len(sql) and sql[start] in b" \t\r\n":
                 start += 1
             value = VALUE.match(sql, start)
             require(value, "unsupported INSERT value")
+            if values is not None:
+                values.append(value[0].rstrip())
             start = value.end()
             if sql[start:start + 1] != b",":
                 break
             start += 1
         require(sql[start:start + 1] == b")", "invalid INSERT tuple")
+        if visit is not None:
+            visit(values)
         rows += 1
         start += 1
         while start < len(sql) and sql[start] in b" \t\r\n":
@@ -152,6 +157,72 @@ def scan(compressed, emit=None):
             emit(sql + b"\n")
     require(counts, "SQL stream contains no tables")
     return counts
+
+
+def imported_session_selectors(compressed, salt):
+    selectors = set()
+    schema = None
+    for sql in statements(compressed):
+        create = CREATE.fullmatch(sql)
+        if create and create[1] == b"eqdkp10_sessions":
+            schema = re.findall(rb"^\s*`([a-z0-9_]+)`", create[2], re.M)
+        insert = INSERT.match(sql)
+        if not insert or insert[1] != b"eqdkp10_sessions":
+            continue
+        columns = re.findall(rb"`([a-z0-9_]+)`", insert[0])[1:] or schema
+        require(columns and {b"session_id", b"session_start"} <= set(columns), "source session schema differs")
+        identifier, started = columns.index(b"session_id"), columns.index(b"session_start")
+
+        def remember(values):
+            require(len(values) == len(columns), "source session row shape differs")
+            session_id = values[identifier]
+            start = values[started]
+            require(re.fullmatch(rb"'[a-f0-9]{40}'", session_id) and re.fullmatch(rb"[0-9]+", start),
+                    "unexpected source session identity format")
+            # Match only the imported row identity. The values and selectors are never persisted.
+            identity = salt + session_id[1:-1].hex().upper().encode() + b":" + start
+            fingerprint = hashlib.sha256(identity).hexdigest()
+            require(fingerprint not in selectors, "duplicate source session identity")
+            selectors.add(fingerprint)
+
+        row_count(sql, insert.end(), remember)
+    require(selectors, "pinned source contains no session rows")
+    return selectors
+
+
+def original_auth_settings(compressed):
+    settings = {}
+    schema = None
+    escapes = {b"0": b"\0", b"b": b"\b", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"Z": b"\x1a"}
+    for sql in statements(compressed):
+        create = CREATE.fullmatch(sql)
+        if create and create[1] == b"eqdkp10_config":
+            schema = re.findall(rb"^\s*`([a-z0-9_]+)`", create[2], re.M)
+        insert = INSERT.match(sql)
+        if not insert or insert[1] != b"eqdkp10_config":
+            continue
+        columns = re.findall(rb"`([a-z0-9_]+)`", insert[0])[1:] or schema
+        require(columns and {b"config_name", b"config_plugin", b"config_value"} <= set(columns),
+                "source authentication settings schema differs")
+        key, plugin, value = (columns.index(name) for name in (b"config_name", b"config_plugin", b"config_value"))
+
+        def remember(row):
+            name = row[key][1:-1]
+            if row[plugin] != b"'core'" or (name not in {b"auth_method", b"login_method"} and b"twofactor" not in name.lower()):
+                return
+            require(re.fullmatch(rb"[A-Za-z0-9_]+", name) and name not in settings,
+                    "invalid or duplicate source authentication setting")
+            raw = row[value]
+            if raw == b"NULL":
+                settings[name] = None
+            else:
+                require(re.fullmatch(QUOTED, raw), "unsupported source authentication setting encoding")
+                settings[name] = re.sub(rb"\\(.)|''", lambda match: escapes.get(match[1], match[1]) or b"'",
+                                        raw[1:-1], flags=re.S).hex().upper()
+
+        row_count(sql, insert.end(), remember)
+    require(schema is not None, "pinned source configuration schema is missing")
+    return {name.decode(): value for name, value in settings.items()}
 
 
 def client(address):
