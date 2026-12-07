@@ -6,14 +6,12 @@ if (PHP_SAPI !== 'cli') {
 
 define('EQDKP_INC', true);
 class registry {
-    public static function register($name, $params = []) {
-        if ($name !== 'env') throw new LogicException('Unexpected preview service');
-        return (object) ['httpHost' => 'https://fixture.invalid'];
-    }
-
     public static function fetch($name, $params = []) {
-        if ($name !== 'myemojione') throw new LogicException('Unexpected discussion service');
-        return new class { public function shortcodeToImage($text) { return $text; } };
+        return match ($name) {
+            'env' => (object) ['httpHost' => 'https://fixture.invalid'],
+            'myemojione' => new class { public function shortcodeToImage($text) { return $text; } },
+            default => throw new LogicException('Unexpected fixture service'),
+        };
     }
 }
 abstract class pdh_r_generic {}
