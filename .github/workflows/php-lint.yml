@@ -2,7 +2,7 @@ name: PHP syntax check
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev/php83-security]
   pull_request:
 
 permissions:
