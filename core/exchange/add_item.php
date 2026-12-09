@@ -83,7 +83,7 @@ if (!class_exists('exchange_add_item')){
 					$fltItemValue = (float)$arrBody['item_value'];
 
 					//Item Name
-					$strItemName = filter_var((string)$arrBody['item_name'], FILTER_SANITIZE_STRING);
+					$strItemName = sanitizeText((string)$arrBody['item_name']);
 
 					//Item Raid ID
 					$arrRaidIDList = $this->pdh->get('raid', 'id_list');
@@ -96,7 +96,7 @@ if (!class_exists('exchange_add_item')){
 					if (!in_array($intItempoolID, $arrItempoolIDList)) return $this->pex->error('required data missing', 'itempool does not exist');
 
 					//Item Ingame ID
-					$intIngameID = (isset($arrBody['item_game_id'])) ? filter_var((string)$arrBody['item_game_id'], FILTER_SANITIZE_STRING) : '';
+					$intIngameID = (isset($arrBody['item_game_id'])) ? sanitizeText((string)$arrBody['item_game_id']) : '';
 
 					if($blnTest) return array('test' => 'success');
 

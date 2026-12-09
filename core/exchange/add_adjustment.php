@@ -73,7 +73,7 @@ if (!class_exists('exchange_add_adjustment')){
 					$fltAdjValue = (float)$arrBody['adjustment_value'];
 
 					//Adjustment Reason
-					$strAdjReason = filter_var((string)$arrBody['adjustment_reason'], FILTER_SANITIZE_STRING);
+					$strAdjReason = sanitizeText((string)$arrBody['adjustment_reason']);
 
 					//Adjustment Event ID
 					$arrEventIDList = $this->pdh->get('event', 'id_list');

@@ -506,7 +506,7 @@ if(!class_exists('infotooltip')) {
 			$incomingOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER) ? $_SERVER['HTTP_ORIGIN'] : NULL;
 			if($incomingOrigin === NULL) $incomingOrigin = array_key_exists('ORIGIN', $_SERVER) ? $_SERVER['ORIGIN'] : NULL;
 			if($incomingOrigin === NULL){
-				$strReferer = filter_var($_SERVER['HTTP_REFERER'], FILTER_SANITIZE_STRING);
+				$strReferer = sanitizeText($_SERVER['HTTP_REFERER']);
 				$arrRefererInfo = parse_url($strReferer);
 				if($arrRefererInfo['host'] != "") {
 					$incomingOrigin = $arrRefererInfo['scheme'].'://'.$arrRefererInfo['host'];

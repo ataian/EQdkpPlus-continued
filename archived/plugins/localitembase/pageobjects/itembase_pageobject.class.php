@@ -63,7 +63,7 @@ class itembase_pageobject extends pageobject {
   	$maybeHit = array();
   	
   	if(strlen($strSearchValue)){
-  		$strItemname = filter_var($strSearchValue, FILTER_SANITIZE_STRING);
+  		$strItemname = sanitizeText($strSearchValue);
 
   		$objQuery = $this->db->prepare("SELECT * FROM __plugin_localitembase WHERE item_gameid=?")->execute($strItemname);
   		if($objQuery){
