@@ -168,17 +168,18 @@ if(registry::register('input')->get('out') != ''){
 						registry::register('plus_datahandler')->get('calendar_events', 'time_start', array($calid)),
 						registry::register('plus_datahandler')->get('calendar_events', 'time_end', array($calid)),
 						registry::register('plus_datahandler')->get('calendar_events', 'name', array($calid)),
-						rtrim($description_data)
+						rtrim($description_data),
+						'raid-'.$calid.'@'.registry::register('config')->get('server_name')
 					);
 
 					if($description_usercontent){
-						// Legacy feeds keep the original component as well as its reminder variant.
-						$reminder = clone $e;
-						$reminder->newValarm()
+						// The reminder belongs to the raid event itself. A cloned component
+						// became a second VEVENT with its own UID, so the raid showed up
+						// twice in every calendar client that renders reminders.
+						$e->newValarm()
 							->setAction('DISPLAY')
-							->setDescription($reminder->getSummary())
+							->setDescription($e->getSummary())
 							->setTrigger('-PT1H');
-						$v->setComponent($reminder);
 					}
 				}
 			}

@@ -625,14 +625,23 @@ function create_ical_calendar(){
 	return $calendar;
 }
 
-function add_ical_event($calendar, $start, $end, $summary, $description){
-	return $calendar->newVevent()
+function add_ical_event($calendar, $start, $end, $summary, $description, $uid = null){
+	$event = $calendar->newVevent()
 		->setDtstart(gmdate('Ymd\THis\Z', $start))
 		->setDtend(gmdate('Ymd\THis\Z', $end))
 		->setSummary($summary)
 		->setDescription($description)
 		->setClass('PUBLIC')
 		->setCategories('PERSONAL');
+
+	// A stable UID is what makes a calendar client update an event instead of
+	// adding a new one on every fetch: without it iCalcreator generates a
+	// random UUID each time the component is rendered.
+	if($uid){
+		$event->setUid((string) $uid);
+	}
+
+	return $event;
 }
 
 // returns brightness value from 0 to 255
