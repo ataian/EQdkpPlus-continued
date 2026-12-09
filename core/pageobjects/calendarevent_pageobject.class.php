@@ -572,7 +572,8 @@ class calendarevent_pageobject extends pageobject {
 		$calendar = create_ical_calendar();
 		$raidEventId = $eventdata['extension']['raid_eventid'] ?? 0;
 		$summary = $raidEventId ? $this->pdh->get('event', 'name', array($raidEventId)) : '';
-		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'], $summary, $eventdata['notes'])
+		add_ical_event($calendar, $eventdata['timestamp_start'], $eventdata['timestamp_end'], $summary, $eventdata['notes'],
+			'event-'.$this->url_id.'@'.$this->config->get('server_name'))
 			->setDtstamp(gmdate('Ymd\THis\Z', $this->time->time));
 
 		header('Content-type: text/calendar; charset=utf-8;');

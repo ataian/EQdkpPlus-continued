@@ -46,12 +46,12 @@ class char_profilefieldsfix extends task {
 			
 			foreach($profiledata as $key => $val){
 				if(!is_numeric($val) && stripos($val, '&#') === false) {
-					$profiledata[$key] = filter_var($val, FILTER_SANITIZE_STRING);
+					$profiledata[$key] = sanitizeText($val);
 				}
 			}
 			
 			$membername = $row['member_name'];
-			if(stripos($membername, '&#') === false) $membername = filter_var($membername, FILTER_SANITIZE_STRING);
+			if(stripos($membername, '&#') === false) $membername = sanitizeText($membername);
 			
 			$this->db->prepare("UPDATE __members :p WHERE member_id = ?;")->set(array('profiledata' => json_encode($profiledata), 'member_name' => $membername))->execute($row['member_id']);
 		}

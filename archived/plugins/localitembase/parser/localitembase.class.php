@@ -73,7 +73,7 @@ if(!class_exists('localitembase')) {
 		
 		private function getItemByName($strItemname){
 			//Sanitize, because it is in database sanitized
-			$strItemname = filter_var($strItemname, FILTER_SANITIZE_STRING);
+			$strItemname = sanitizeText($strItemname);
 			
 			$objQuery = $this->db->query("SELECT * FROM __plugin_localitembase WHERE LOWER(item_name) LIKE ".$this->db->escapeString('%'.$this->utf8_strtolower($strItemname).'%'));
 			if($objQuery){

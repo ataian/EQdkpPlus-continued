@@ -82,7 +82,7 @@ if (!class_exists('exchange_raid_signup')){
 								$signupstatus,
 								(isset($arrBody['raidgroup'])) ? intval($arrBody['raidgroup']) : 0,
 								$mystatus['member_id'],
-								(isset($arrBody['note'])) ? filter_var((string)$arrBody['note'], FILTER_SANITIZE_STRING) : '',
+								(isset($arrBody['note'])) ? sanitizeText((string)$arrBody['note']) : '',
 							));
 
 							//Send Notification to Raidlead, Creator and Admins

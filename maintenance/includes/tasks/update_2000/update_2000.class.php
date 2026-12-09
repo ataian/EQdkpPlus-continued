@@ -609,14 +609,14 @@ class update_2000 extends sql_update_task {
 		while($objQuery && $row = $objQuery->fetchAssoc()) {
 			$profiledata			= $this->xmltools->Database2Array($row['profiledata']);
 			foreach($profiledata as $key => $val){
-				if(!is_numeric($val)) $profiledata[$key] = filter_var($val, FILTER_SANITIZE_STRING);
+				if(!is_numeric($val)) $profiledata[$key] = sanitizeText($val);
 			}
 			$profiledata['class']	= $row['class'];
 			$profiledata['race']	= $row['race'];
 			$profiledata['level']	= $row['level'];
 			
 			$membername = $row['member_name'];
-			if(stripos($membername, '&#') === false) $membername = filter_var($membername, FILTER_SANITIZE_STRING);
+			if(stripos($membername, '&#') === false) $membername = sanitizeText($membername);
 			
 			$this->db->prepare("UPDATE __members :p WHERE member_id = ?;")->set(array('profiledata' => json_encode($profiledata), 'member_name' => $membername))->execute($row['member_id']);
 		}
