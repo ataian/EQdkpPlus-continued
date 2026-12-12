@@ -176,10 +176,15 @@ class smf2_bridge extends bridge_generic {
 	}
 
 	public static function expire_owned_login($intUserID, $strMarker) {
+		if ($intUserID <= 0 || !registry::get_const('encryptionKey')) return false;
+
 		// The Portal marker proves ownership of bytes issued at the host-only root scope.
-		// Expiring those bytes in this browser does not need the Forum database.
-		$cookiename = registry::register('config')->get('cmsbridge_sso_cookiename');
-		if ($intUserID <= 0 || !is_string($cookiename) || $cookiename === '' || !registry::get_const('encryptionKey')) return false;
+		// Use SMF's active cookie name even if the Portal bridge setting was edited.
+		$strSettings = dirname(__DIR__, 3).'/forum/Settings.php';
+		if (!is_readable($strSettings)) return false;
+		require $strSettings;
+		if (!is_string($cookiename ?? null) || $cookiename === '') return false;
+
 		$strCookie = $_COOKIE[$cookiename] ?? '';
 		if (!is_string($strCookie)) return false;
 		$strOwner = self::ownership_entry($strCookie, $strMarker);
