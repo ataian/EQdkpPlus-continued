@@ -215,18 +215,24 @@ class bridge extends gen_class {
 		return false;
 	}
 
-	public function complete_smf_login($intUserID, $blnFactorVerified){
+	public function complete_smf_login($intUserID, $blnFactorVerified, $boolRemember){
 		if (!$this->status || !($this->objBridge instanceof smf2_bridge)) return;
 		$arrPending = $this->arrPendingSmfLogin;
 		$this->arrPendingSmfLogin = array();
-		$arrUserdata = array();
-		if (($arrPending[0] ?? 0) === $intUserID){
-			$arrAuthAccounts = $this->pdh->get('user', 'auth_account', array($intUserID));
-			if (empty($arrAuthAccounts['twofactor']) || $blnFactorVerified){
-				$arrUserdata = $arrPending[1];
-			}
+		if ($intUserID <= 0 || ($arrPending[0] ?? 0) !== $intUserID) return;
+
+		// The legacy account getter collapses unreadable data and absent factors.
+		$objAccount = $this->db->prepare('SELECT auth_account FROM __users WHERE user_id=? AND user_active=1')->execute($intUserID);
+		$arrAccount = $objAccount ? $objAccount->fetchAssoc() : false;
+		$strAuthAccount = $arrAccount['auth_account'] ?? null;
+		if (!is_string($strAuthAccount)) return;
+		if ($strAuthAccount !== ''){
+			$strDecoded = $this->crypt->decrypt($strAuthAccount);
+			$arrAuthAccounts = is_serialized($strDecoded) ? @unserialize_noclasses($strDecoded) : false;
+			if (!is_array($arrAuthAccounts) || serialize($arrAuthAccounts) !== $strDecoded) return;
+			if (array_key_exists('twofactor', $arrAuthAccounts) && !$blnFactorVerified) return;
 		}
-		$this->objBridge->complete_login($intUserID, $arrUserdata);
+		$this->objBridge->complete_login($intUserID, $arrPending[1], $boolRemember);
 	}
 
 	/**

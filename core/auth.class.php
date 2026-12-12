@@ -39,6 +39,7 @@ class auth extends user {
 	//minimum session_length
 	private $session_length			= 3600;
 	public $blnFirstVisit		= false;
+	protected $blnUserSessionInserted = false;
 
 	private $settings = array(
 		'session_length'	=> array(
@@ -220,6 +221,7 @@ class auth extends user {
 	* @return true
 	*/
 	public function create ($user_id, $strAutologinKey, $boolSetAutoLogin = false, $strOldSessionKey=false){
+		$this->blnUserSessionInserted = false;
 		if (!$user_id) $user_id = ANONYMOUS;
 		$this->sid = substr(md5(generateRandomBytes(55)).md5(generateRandomBytes()), 0, 40);
 		$strSessionKey = $this->generate_session_key();
@@ -276,7 +278,8 @@ class auth extends user {
 			$this->sid = "sharedbotsession";
 		} else {
 			//Normal User
-			$this->db->prepare('INSERT INTO __sessions :p')->set($arrData)->execute();
+			$objInsert = $this->db->prepare('INSERT INTO __sessions :p')->set($arrData)->execute();
+			$this->blnUserSessionInserted = $objInsert && $objInsert->affectedRows === 1;
 		}
 
 		//generate cookie-Data
@@ -626,8 +629,9 @@ class auth extends user {
 	* Attempt to log out a user
 	*/
 	public function logout() {
-		//Bridge Logout
-		if ($this->config->get('cmsbridge_active') == 1 && !$this->lite_mode){
+		// A previously issued SMF cookie still needs cleanup after SSO is disabled.
+		if (!$this->lite_mode && ($this->config->get('cmsbridge_active') == 1
+			|| ($this->config->get('cmsbridge_type') === 'smf2' && $this->in->getEQdkpCookie('smf2_login') !== ''))){
 			$this->bridge->logout();
 		}
 

@@ -226,9 +226,15 @@ class auth_db extends auth {
 
 			$this->destroy();
 			$this->create($arrStatus['user_id'], (isset($arrStatus['user_login_key']) ? $arrStatus['user_login_key'] : ''), ((isset($arrStatus['autologin'])) ? $arrStatus['autologin'] : $boolSetAutoLogin));
-			if (!empty($arrStatus['status']) && $this->config->get('cmsbridge_active') == 1 && $this->config->get('pk_maintenance_mode') != 1){
-				$blnFactorVerified = $strVerifiedLoginMethod === 'twofactor' || ($arrAfterLogin['twofactor'] ?? false) === true;
-				$this->bridge->complete_smf_login((int)$arrStatus['user_id'], $blnFactorVerified);
+			$intUserID = (int)$arrStatus['user_id'];
+			if ($this->blnUserSessionInserted && $intUserID > 0 && !empty($arrStatus['status']) && $this->config->get('cmsbridge_active') == 1
+				&& $this->config->get('cmsbridge_type') === 'smf2' && $this->config->get('pk_maintenance_mode') != 1){
+				$objSession = $this->db->prepare('SELECT 1 FROM __sessions WHERE session_id=? AND session_user_id=? AND session_key=?')
+					->execute($this->sid, $intUserID, $this->data['session_key']);
+				if ($objSession && $objSession->numRows === 1){
+					$blnFactorVerified = $strVerifiedLoginMethod === 'twofactor' || ($arrAfterLogin['twofactor'] ?? false) === true;
+					$this->bridge->complete_smf_login($intUserID, $blnFactorVerified, $boolSetAutoLogin);
+				}
 			}
 			return true;
 		}

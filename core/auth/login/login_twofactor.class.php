@@ -87,7 +87,7 @@ class login_twofactor extends gen_class {
 
 					$this->tpl->assign_vars(array(
 						'TWOFACTOR_DATA'		=>  $strEncryptedUser.':'.$this->time->time.':'.hash_hmac("sha256", $strEncryptedUser.'_'.$this->time->time.'.'.$arrOptions[0]['user_id'], hash("sha256", registry::get_const('encryptionKey'))),
-						'TWOFACTOR_AUTOLOGIN'	=> ($arrOptions[4]) ? 'checked' : '',
+						'TWOFACTOR_AUTOLOGIN'	=> ($arrOptions[3]) ? 'checked' : '',
 					));
 
 					$blnShowCaptcha = false;

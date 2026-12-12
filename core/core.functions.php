@@ -735,11 +735,11 @@ function set_cookie($name, $cookie_data, $cookie_time, $blnHttpOnly=true){
 	//dont set cookies if we dont have a cookie-name or cookie-path
 	$cname = register('config')->get('cookie_name');
 	$cpath = register('config')->get('cookie_path');
-	if(empty($cname) || empty($cpath)) return;
+	if(empty($cname) || empty($cpath)) return false;
 	
 	//PHP 7.3 allows setting the samesite option
 	if(phpversion() >= "7.3"){
-		setcookie($cname . '_' . $name, $cookie_data, [
+		return setcookie($cname . '_' . $name, $cookie_data, [
 				'expires' => $cookie_time,
 				'path' => $cpath,
 				'domain' => register('config')->get('cookie_domain'),
@@ -748,7 +748,7 @@ function set_cookie($name, $cookie_data, $cookie_time, $blnHttpOnly=true){
 				'samesite' => 'Lax',
 		]);
 	} else {
-		setcookie( $cname . '_' . $name, $cookie_data, $cookie_time, $cpath, register('config')->get('cookie_domain'), register('env')->ssl, $blnHttpOnly);
+		return setcookie( $cname . '_' . $name, $cookie_data, $cookie_time, $cpath, register('config')->get('cookie_domain'), register('env')->ssl, $blnHttpOnly);
 	}
 }
 
