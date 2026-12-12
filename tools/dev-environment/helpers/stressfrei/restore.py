@@ -17,7 +17,7 @@ STATE = Path("/opt/portal-restore")
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_SQL = 256 * 1024 * 1024
 MAX_STATEMENT = 32 * 1024 * 1024
-NAME = rb"`(eqdkp10_[a-z][a-z0-9_]{0,53})`"
+NAME = rb"`((?:eqdkp10_|smf_)[a-z][a-z0-9_]{0,53})`"
 IDENTIFIER = rb"`[a-zA-Z0-9_]+`"
 QUOTED = rb"'(?:[^'\\\x00]|\\[^\x00]|'')*'"
 VALUE = re.compile(
@@ -56,8 +56,8 @@ SET_DIRECTIVE = re.compile(
     rb"(?:CHARACTER_SET_CLIENT|CHARACTER_SET_RESULTS|COLLATION_CONNECTION|TIME_ZONE|"
     rb"UNIQUE_CHECKS|FOREIGN_KEY_CHECKS|SQL_MODE|SQL_NOTES|SQL_QUOTE_SHOW_CREATE)"
     rb"\s*=\s*@(?:OLD_[A-Z_]+|saved_cs_client)|"
-    rb"NAMES utf8mb4|TIME_ZONE='\+00:00'|SQL_MODE='NO_AUTO_VALUE_ON_ZERO'|"
-    rb"character_set_client\s*=\s*utf8mb4"
+    rb"NAMES utf8(?:mb[34])?|TIME_ZONE='\+00:00'|SQL_MODE='NO_AUTO_VALUE_ON_ZERO'|"
+    rb"character_set_client\s*=\s*utf8(?:mb[34])?"
     rb")\s*\*/;", re.I
 )
 SANDBOX = b"/*M!999999\\- enable the sandbox mode */"
@@ -102,21 +102,26 @@ def statements(compressed):
     require(not pending, "SQL stream ended with an unfinished statement")
 
 
-def row_count(sql, start):
+def row_count(sql, start, visit=None):
     rows = 0
     while True:
         require(sql[start:start + 1] == b"(", "invalid INSERT tuple")
         start += 1
+        values = [] if visit is not None else None
         while True:
             while start < len(sql) and sql[start] in b" \t\r\n":
                 start += 1
             value = VALUE.match(sql, start)
             require(value, "unsupported INSERT value")
+            if values is not None:
+                values.append(value[0].rstrip())
             start = value.end()
             if sql[start:start + 1] != b",":
                 break
             start += 1
         require(sql[start:start + 1] == b")", "invalid INSERT tuple")
+        if visit is not None:
+            visit(values)
         rows += 1
         start += 1
         while start < len(sql) and sql[start] in b" \t\r\n":
@@ -129,21 +134,26 @@ def row_count(sql, start):
             start += 1
 
 
-def scan(compressed, emit=None):
+def scan(compressed, emit=None, *, prefix="eqdkp10_"):
+    require(prefix in {"eqdkp10_", "smf_"}, "unsupported dump prefix")
     counts = {}
     for sql in statements(compressed):
         if match := CREATE.fullmatch(sql):
             name = match[1].decode()
             code = CREATE_STRINGS.sub(b" ", match[2])
             code = re.sub(rb"(?<![a-zA-Z0-9_])[0-9]+\.[0-9]+(?![a-zA-Z0-9_])", b"0", code)
-            require(name not in counts and not CREATE_UNSAFE.search(code), "unsupported CREATE form")
+            require(name.startswith(prefix) and name not in counts and not CREATE_UNSAFE.search(code),
+                    "unsupported CREATE form")
             counts[name] = 0
         elif match := INSERT.match(sql):
             name = match[1].decode()
             require(name in counts, "INSERT targets an undeclared table")
             counts[name] += row_count(sql, match.end())
-        elif (DROP.fullmatch(sql) or TABLE_DIRECTIVE.fullmatch(sql) or SET_DIRECTIVE.fullmatch(sql)
-              or sql == b"UNLOCK TABLES;"):
+        elif directive := (DROP.fullmatch(sql) or TABLE_DIRECTIVE.fullmatch(sql)):
+            name, = (value.decode() for value in directive.groups() if value is not None)
+            require(name.startswith(prefix), "out-of-scope table directive")
+            continue
+        elif SET_DIRECTIVE.fullmatch(sql) or sql == b"UNLOCK TABLES;":
             # Omit source drops, locks, key changes and session directives on the empty target.
             continue
         else:

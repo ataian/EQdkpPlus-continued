@@ -1,0 +1,94 @@
+x-runtime: &runtime
+  pull_policy: never
+  dns: [127.0.0.1]
+  cap_drop: [NET_RAW]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: none
+
+x-db: &db
+  <<: *runtime
+  image: mariadb:10.11
+  command: [--skip-name-resolve, --skip-log-bin, --local-infile=0, --event-scheduler=OFF]
+  healthcheck:
+    test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+
+services:
+  portaldb:
+    <<: *db
+    env_file: portaldb.env
+    networks: [portaldb]
+    volumes:
+      - portaldb:/var/lib/mysql
+      - ./credentials/portaldb:/run/secrets/local:ro
+  forumdb:
+    <<: *db
+    env_file: forumdb.env
+    networks: [forumdb]
+    volumes:
+      - forumdb:/var/lib/mysql
+      - ./credentials/forumdb:/run/secrets/local:ro
+  app:
+    <<: *runtime
+    image: ${BASELINE_PHP_IMAGE:?Use the staged launcher image}
+    command: [apache2-foreground]
+    networks:
+      web: {ipv4_address: "@APP_WEB@"}
+      portaldb: {}
+      forumdb: {}
+    labels:
+      org.stressfrei.revision: "@REVISION@"
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    volumes:
+      - ./apache.conf:/etc/apache2/sites-enabled/000-default.conf:ro
+      - ./app-ports.conf:/etc/apache2/ports.conf:ro
+      - ./php.ini:/usr/local/etc/php/conf.d/zz-baseline.ini:ro
+      - ./web:/var/www/html:ro
+      - ./web/eqdkp2/data:/var/www/html/eqdkp2/data
+      - ./web/forum/avatars:/var/www/html/forum/avatars
+      - ./web/forum/cache:/var/www/html/forum/cache
+      - ./attachment-state:/var/www/forum-attachments
+      - ./runtime:/opt/baseline:ro
+  ingress:
+    <<: *runtime
+    image: ${BASELINE_PHP_IMAGE:?Use the staged launcher image}
+    command: [apache2-foreground, -D, BASELINE_INGRESS]
+    labels:
+      org.stressfrei.revision: "@REVISION@"
+    read_only: true
+    tmpfs: [/run, /tmp]
+    networks:
+      default: {}
+      web: {ipv4_address: "@INGRESS_WEB@"}
+    ports:
+      - "127.0.0.1:@PORT@:80"
+    volumes:
+      - ./apache.conf:/etc/apache2/sites-enabled/000-default.conf:ro
+      - ./runtime:/opt/baseline:ro
+
+networks:
+  default:
+    ipam:
+      config: [{subnet: "@SUBNET_0@"}]
+  web:
+    internal: true
+    ipam:
+      config: [{subnet: "@SUBNET_1@"}]
+  portaldb:
+    internal: true
+    ipam:
+      config: [{subnet: "@SUBNET_2@"}]
+  forumdb:
+    internal: true
+    ipam:
+      config: [{subnet: "@SUBNET_3@"}]
+
+volumes:
+  portaldb:
+  forumdb:

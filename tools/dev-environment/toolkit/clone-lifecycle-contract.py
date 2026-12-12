@@ -6,10 +6,309 @@ import json
 from pathlib import Path
 import runpy
 import sqlite3
+import unittest
 import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+if __name__ == "baseline_contract":
+    class BaselineAdmissionContract(unittest.TestCase):
+        def setUp(self):
+            source = Path(__file__).resolve().parents[1] / "portal-smf-baseline/baseline.py"
+            self.baseline = runpy.run_path(str(source))["start_web"].__globals__
+
+        def test_backend_ports_exclude_both_database_interfaces(self):
+            from ipaddress import IPv4Network
+            baseline = self.baseline
+            baseline["SUBNETS"] = list(IPv4Network("10.214.93.0/24").subnets(new_prefix=27))
+            self.assertEqual(baseline["app_ports_config"](), b"Listen 127.0.0.1:80\nListen 10.214.93.34:80\n")
+            baseline["MODEL"] = "synthetic"
+            baseline["docker"] = Mock(return_value=b"0: 00000000:0050 00000000:0000 0A\n")
+            services = {
+                "app": {"Id": "synthetic", "NetworkSettings": {"Networks": {
+                    "synthetic_web": {"IPAddress": "10.214.93.34"},
+                }}},
+            }
+            with self.assertRaisesRegex(ValueError, "backend HTTP listener scope differs"):
+                baseline["verify_backend"](services, ingress_stopped=True)
+
+        def test_native_apache_fixture_holds_failed_backend(self):
+            import http.client
+            import socket
+            import time
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                root.chmod(0o755)
+                readiness = root / "ready"
+                mime_types = root / "mime.types"
+                mime_types.write_text("text/plain txt\n")
+                with socket.socket() as first, socket.socket() as second:
+                    first.bind(("127.0.0.1", 0))
+                    second.bind(("127.0.0.3", 0))
+                    app_port, ingress_port = first.getsockname()[1], second.getsockname()[1]
+                baseline.update(HOST=f"localhost:{ingress_port}", web_addresses=lambda: ("127.0.0.2", "127.0.0.3"))
+                site = baseline["apache_config"]().decode().replace("/opt/baseline/ready", str(readiness))
+                site = site.replace("http://127.0.0.2/", f"http://127.0.0.2:{app_port}/")
+
+                def start(name, port, listeners, flags):
+                    config = root / (name + ".conf")
+                    log = root / (name + ".log")
+                    rendered = site.replace("*:80", f"*:{port}").replace("/dev/null", str(log))
+                    config.write_text('ServerRoot "/etc/apache2"\nIncludeOptional mods-enabled/*.load\n'
+                                      'User www-data\nGroup www-data\n'
+                                      f'ErrorLog "{log}"\nDefaultRuntimeDir "{root}"\nTypesConfig "{mime_types}"\n'
+                                      f'PidFile "{root / (name + ".pid")}"\n' + listeners + rendered)
+                    return subprocess.Popen(["apache2", "-f", config, "-DFOREGROUND", *flags],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+
+                def response(address, port, host):
+                    client = http.client.HTTPConnection(address, port, timeout=1)
+                    try:
+                        client.request("GET", "/", headers={"Host": host})
+                        return client.getresponse().status
+                    finally:
+                        client.close()
+
+                def wait_for(process, address, port, host, status):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline and process.poll() is None:
+                        try:
+                            self.assertEqual(response(address, port, host), status)
+                            return
+                        except ConnectionError:
+                            time.sleep(0.1)
+                    if process.poll() is not None:
+                        message = process.stderr.read().decode(errors="replace").replace(str(root), "[fixture]")
+                        logs = " ".join(path.read_text(errors="replace") for path in root.glob("*.log"))
+                        self.fail(f"synthetic Apache exited ({process.returncode}): "
+                                  + (message + logs).replace(str(root), "[fixture]").strip())
+                    self.fail("synthetic Apache route did not become ready")
+
+                app = start("app", app_port, baseline["app_ports_config"]().decode().replace(":80", f":{app_port}"), ())
+                ingress = None
+                try:
+                    wait_for(app, "127.0.0.2", app_port, baseline["HOST"], 302)
+                    with self.assertRaises(ConnectionRefusedError):
+                        socket.create_connection(("127.0.0.4", app_port), 1)
+                    ingress = start("ingress", ingress_port, f"Listen 127.0.0.3:{ingress_port}\n", ("-D", "BASELINE_INGRESS"))
+                    wait_for(ingress, "127.0.0.3", ingress_port, baseline["HOST"], 503)
+                    self.assertEqual(response("127.0.0.3", ingress_port, f"127.0.0.3:{ingress_port}"), 403)
+                    readiness.touch()
+                    self.assertEqual(response("127.0.0.3", ingress_port, baseline["HOST"]), 302)
+                    readiness.unlink()
+                    app.terminate()
+                    app.wait(timeout=5)
+                    self.assertEqual(response("127.0.0.3", ingress_port, baseline["HOST"]), 503)
+                finally:
+                    for process in (ingress, app):
+                        if process is not None and process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=5)
+                        if process is not None:
+                            process.stderr.close()
+
+        def test_peer_bind_overlap_rejected_after_nonoverlap_control(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                own = root / "owned"
+                sibling = root / "separate"
+                services = {"app": {"Id": "app", "Mounts": [
+                    {"Type": "bind", "Source": str(own), "RW": True},
+                ]}}
+                source = sibling
+
+                def docker(*args):
+                    if args[0] == "ps":
+                        return b"app\npeer\n"
+                    return json.dumps([{"Type": "bind", "Source": str(source), "RW": True}]).encode()
+
+                baseline["docker"] = docker
+                baseline["verify_peer_writes"](services)
+                source = own / "overlap"
+                with self.assertRaisesRegex(ValueError, "peer mount overlaps"):
+                    baseline["verify_peer_writes"](services)
+
+        def test_media_admission_requires_owner_pin_and_rejects_cache_paths(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, "owner-approved media manifest"):
+                    baseline["approved_media"](None, None)
+                manifest = Path(directory) / "manifest.json"
+                payload = json.dumps({"data/" + "a" * 32 + "/files/cache/fixture.png": "b" * 64}).encode()
+                manifest.write_bytes(payload)
+                manifest.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "invalid approved media entry"):
+                    baseline["approved_media"](manifest, hashlib.sha256(payload).hexdigest())
+
+        def test_archive_payload_keeps_both_dumps_in_scope(self):
+            import gzip
+            from io import BytesIO
+            baseline = self.baseline
+            scan = baseline["scan"]
+            for prefix in ("eqdkp10_", "smf_"):
+                name = (prefix + "fixture").encode()
+                schema = b"CREATE TABLE `" + name + b"` (`id` INT) ENGINE=InnoDB;\n"
+                row = b"INSERT INTO `" + name + b"` VALUES (7);\n"
+                drop = b"DROP TABLE IF EXISTS `" + name + b"`;\n"
+                output = BytesIO()
+                charset = b"/*!40101 SET NAMES utf8 */;\n"
+                self.assertEqual(scan(gzip.compress(charset + drop + schema + row), output.write, prefix=prefix),
+                                 {name.decode(): 1})
+                self.assertEqual(output.getvalue(), schema + row)
+            self.assertTrue(baseline["require_import_grant"](
+                "forumdb", "GRANT SELECT, INSERT, CREATE ON `forumdb`.* TO `baseline_import`@`localhost`"))
+            self.assertFalse(baseline["require_import_grant"](
+                "portaldb", "GRANT SELECT, INSERT, CREATE ON `forumdb`.* TO `baseline_import`@`localhost`"))
+
+        def test_missing_staged_files_never_starts_web(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                ready = Path(directory) / "runtime/ready"
+                dc = Mock()
+                baseline.update(STATE=Path(directory), verify_targets=Mock(), dc=dc,
+                                verify_staged_web=Mock(side_effect=ValueError("staged input missing")))
+                with self.assertRaisesRegex(ValueError, "staged input missing"):
+                    baseline["start_web"]()
+                dc.assert_not_called()
+                self.assertFalse(ready.exists())
+
+        def test_restore_client_pins_container_storage_and_session(self):
+            baseline = self.baseline
+            target = {"container": "a" * 64, "hostname": "a" * 12, "storage": ["4:1", "4:2"]}
+            docker = Mock(return_value=b"")
+            baseline.update(verified_target=lambda _: target, docker=docker)
+            baseline["sql"]("portaldb", data=b"-- synthetic archive marker\n", restoring=True)
+            args, kwargs = docker.call_args
+            self.assertEqual(args[:3], ("exec", "-i", target["container"]))
+            self.assertIn("4:2", args)
+            self.assertIn("--skip-reconnect", args)
+            self.assertIn("--defaults-extra-file=/run/secrets/local/import.cnf", args)
+            gate, archive = kwargs["data"].split(b"-- synthetic archive marker")
+            self.assertIn(b"NOT EXISTS", gate)
+            self.assertIn(b"baseline_import@localhost", gate)
+            self.assertIn(b"baseline_import@localhost", archive)
+            self.assertIn(b"BINARY @@hostname='aaaaaaaaaaaa'", gate)
+            self.assertIn(b"EXECUTE baseline_gate", gate)
+            self.assertIn(b"EXECUTE baseline_gate", archive)
+
+        def test_selected_storage_drift_is_rejected(self):
+            baseline = self.baseline
+            original = {"container": "a" * 64, "storage": ["4:1", "4:2"]}
+            baseline.update(private_json=lambda _: {"portaldb": original, "forumdb": {}},
+                            observe_target=lambda _: original | {"storage": ["4:1", "4:3"]})
+            with self.assertRaisesRegex(ValueError, "storage identity changed"):
+                baseline["verified_target"]("portaldb")
+
+        def test_restart_holds_before_rejecting_storage_drift(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                ready = state / "runtime/ready"
+                ready.parent.mkdir()
+                ready.touch()
+                docker = Mock()
+
+                def reject_storage(*, allow_stopped):
+                    self.assertTrue(allow_stopped)
+                    self.assertFalse(ready.exists())
+                    docker.assert_called_once_with("stop", "--time", "10", "a" * 64)
+                    raise ValueError("storage drift")
+
+                baseline.update(STATE=state, verify_staged_web=Mock(), verify_targets=reject_storage,
+                                service_details=Mock(return_value=("a" * 64, {"State": {"Running": True}})), docker=docker)
+                with self.assertRaisesRegex(ValueError, "storage drift"):
+                    baseline["restart"]()
+                self.assertFalse(ready.exists())
+
+        def test_recovery_requires_both_account_records_without_handoff(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                baseline.update(STATE=state, ORIGIN="http://localhost:18091", REVISION="a" * 40,
+                                team_records=Mock(return_value="both synthetic records"))
+                identity = baseline["operation_identity"]()
+                for name, receipt in (
+                    ("provision-verified.json", {"identity": identity, "records": "both synthetic records"}),
+                    ("provision-plan.json", {"identity": identity, "accounts": [
+                        {"username": "SyntheticOne", "role": "member"},
+                        {"username": "SyntheticTwo", "role": "raid-importer"},
+                    ]}),
+                ):
+                    baseline["publish"](state / name, json.dumps(receipt))
+                baseline["verify_provision"]()
+                baseline["team_records"].return_value = "one missing record"
+                with self.assertRaisesRegex(ValueError, "disposable team records differ"):
+                    baseline["verify_provision"]()
+
+        def test_restart_starts_owned_stopped_ids_and_reconciles_pending_provision(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                (state / "activation-verified.json").touch()
+                (state / "provision-plan.json").touch()
+                observed = Mock(return_value=b"healthy\nhealthy\n")
+                release = Mock()
+                baseline.update(STATE=state, close_ingress=lambda: "ingress", verify_staged_web=Mock(),
+                                verify_targets=Mock(), verify_retained_web=lambda name: (name, False),
+                                peer_state=lambda: [], service_details=lambda name, **_: (name, {"State": {"Running": False}}),
+                                docker=observed, verify_networks=Mock(), verify_held_http=Mock(), release=release,
+                                verify_activation_receipt=Mock(), verify_provision=Mock())
+                baseline["restart"]()
+                self.assertEqual([call.args for call in observed.call_args_list if call.args[0] == "start"],
+                                 [("start", name) for name in ("portaldb", "forumdb", "app", "ingress")])
+                self.assertEqual(baseline["verify_targets"].call_args_list[0].kwargs, {"allow_stopped": True})
+                release.assert_not_called()
+                baseline["verify_held_http"].assert_called_once()
+                (state / "provision-verified.json").touch()
+                baseline["restart"]()
+                baseline["verify_provision"].assert_called_once()
+                release.assert_called_once_with([], baseline["verify_provision"])
+
+        def test_release_remains_held_on_backend_failure(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                ready = state / "runtime/ready"
+                ready.parent.mkdir()
+                baseline.update(STATE=state, verify_targets=Mock(), verify_networks=Mock(), verify_release_files=Mock(),
+                                verify_delivery=Mock(), verify_origin=Mock(), verify_held_http=Mock(),
+                                smoke_routes=Mock(side_effect=ValueError("backend failed")))
+                with self.assertRaisesRegex(ValueError, "backend failed"):
+                    baseline["release"]([])
+                self.assertFalse(ready.exists())
+
+        def test_release_mounts_reject_wrong_source_and_stale_bind(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                model = baseline["WEB_BINDS"]["ingress"]
+                mounts, identities = [], []
+                for destination, (relative, writable) in model.items():
+                    source = root / relative
+                    source.touch()
+                    info = source.stat()
+                    identities.append(f"{info.st_dev}:{info.st_ino}")
+                    mounts.append({"Type": "bind", "Destination": destination, "Source": str(source), "RW": writable})
+                target = baseline["APACHE_SITE_TARGET"]
+                observed = "\n".join(identities).encode() + b"\n"
+                docker = Mock(side_effect=lambda *args: (target + "\n").encode() if args[2] == "readlink" else observed)
+                baseline.update(STATE=root, docker=docker)
+                verify = baseline["verify_web_mounts"]
+                verify("ingress", "a" * 64, mounts)
+                wrong = deepcopy(mounts)
+                wrong[0]["Source"] = str(root / "different-file")
+                with self.assertRaisesRegex(ValueError, "bind mounts differ"):
+                    verify("ingress", "a" * 64, wrong)
+                observed = b"1:2\n1:3\n"
+                with self.assertRaisesRegex(ValueError, "mounted paths differ"):
+                    verify("ingress", "a" * 64, mounts)
+
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(BaselineAdmissionContract)
+    assert unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(), "baseline admission contracts failed"
+    raise SystemExit(0)
 
 import portal_ops
 from restore import Rejected
@@ -54,6 +353,7 @@ with TemporaryDirectory() as directory:
                  sql=Mock(return_value=[old_id[:12]]))
     safe = Mock()
     with patch.multiple(portal_ops, CACHE=cache, RESTORE=restore_state, READY=ready, safe_state=safe,
+                        SWITCH_ENABLED=False, PREPARED_ACCOUNTS=False, RETAINED_PREPARED=False,
                         restore_snapshot=Mock(side_effect=AssertionError("restart invoked restore"))):
         portal_ops.arm(bound)
         checkpoint = (cache / "retained-db").read_bytes()
@@ -129,6 +429,7 @@ with TemporaryDirectory() as directory:
     with patch.multiple(portal_ops, PROJECT=project, CACHE=cache, RESTORE=restore_state,
                         READY=state / "ready", MODEL="recorded", Bound=Mock(return_value=bound),
                         require_candidate=Mock(), require_owned=Mock(), resolve_input=Mock(return_value=archive),
+                        SWITCH_ENABLED=False, PREPARED_ACCOUNTS=False, RETAINED_PREPARED=False,
                         verify_archived_counts=archive_counts):
         (restore_state / "restore-attempted").touch()
         (restore_state / "import-complete").touch()
@@ -188,7 +489,7 @@ with TemporaryDirectory() as directory:
     state.mkdir(mode=0o700)
     ready = state / "ready"
     ready.write_text(portal_ops.CANDIDATE)
-    with patch.multiple(portal_ops, PROJECT=project, PRIVATE=state, READY=ready,
+    with patch.multiple(portal_ops, PROJECT=project, PRIVATE=state, READY=ready, SWITCH_ENABLED=False,
                         RAID_HASH=hashlib.sha256(payload).hexdigest()):
         portal_ops.verified_raid_export()
         checked = state / "approved-raid.xml"
@@ -225,7 +526,7 @@ with TemporaryDirectory() as directory:
     cache = project / ".local/dev-cache"
     raw = (ASSETS / "compose.yaml").read_text().replace("@PROJECT@", str(project)).replace(
         "${DEV_STRESSFREI_SOURCE:?launcher source projection required}", str(source))
-    model = json.loads(raw)
+    model = json.loads(raw.replace("/.local/portal-state/", "/.local/portal-state-php83/"))
     env = {"DEV_TOOLS_IMAGE": "test-tools", "DEV_TOOLS_USER": "0:0"}
     for name in ("tools", "portal-tools"):
         model["services"][name] |= {"image": "test-tools", "user": "0:0"}

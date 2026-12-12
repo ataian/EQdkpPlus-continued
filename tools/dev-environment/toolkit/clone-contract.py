@@ -7,8 +7,56 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+if sys.argv[1:] == ["--baseline"]:
+    assets = Path(__file__).resolve().parents[1]
+    scope = runpy.run_path(str(assets / "portal-smf-baseline/baseline.py"))
+    select = scope["select_source"]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        revision = "a" * 40
+        git = Mock(side_effect=[str(root).encode(), revision.encode(), b"?? synthetic",
+                                str(root).encode(), b"b" * 40])
+        with patch.dict(select.__globals__, git=git):
+            try:
+                select(root, revision)
+            except ValueError as error:
+                assert str(error) == "source checkout is dirty"
+            else:
+                raise AssertionError("dirty source was admitted")
+            try:
+                select(root, revision)
+            except ValueError as error:
+                assert str(error) == "source checkout HEAD differs from the selected commit"
+            else:
+                raise AssertionError("wrong source revision was admitted")
+            git.assert_called()
+        clean = [str(root).encode(), revision.encode(), b"", b"H index.php\0", 0]
+        with patch.dict(select.__globals__, git=Mock(side_effect=clean + [revision.encode(), b""])):
+            select(root, revision)
+        with patch.dict(select.__globals__, git=Mock(side_effect=clean + [scope["P0"].encode()])):
+            try:
+                select(root, revision)
+            except ValueError as error:
+                assert str(error) == "source must be on the M0 reference line"
+            else:
+                raise AssertionError("PHP 8.3 history was admitted")
+        for port in (18083, 18084, 18086):
+            try:
+                scope["select_instance"](port, "10.214.87.0/24")
+            except ValueError as error:
+                assert str(error) == "reserved or invalid reference port"
+            else:
+                raise AssertionError("reserved port was admitted")
+    from restore import row_count
+    tuples = []
+    assert row_count(b"(1,'synthetic'),(2,NULL);", 0, tuples.append) == 2
+    assert tuples == [[b"1", b"'synthetic'"], [b"2", b"NULL"]]
+    print("Baseline source selection and archive visitor controls passed", flush=True)
+    runpy.run_path(str(assets / "toolkit/clone-lifecycle-contract.py"), run_name="baseline_contract")
 
 import portal_ops
 import restore
@@ -86,7 +134,11 @@ with TemporaryDirectory() as directory:
     credentials.mkdir()
     ready = private / "ready"
     ready.touch()
-    with patch.object(portal_ops, "PRIVATE", private), patch.object(portal_ops, "READY", ready):
+    with patch.multiple(portal_ops, PRIVATE=private, READY=ready, PREPARED_ACCOUNTS=True):
+        bound = Mock()
+        rejected(portal_ops.provision_importer, "prepared account mode does not provision users", bound)
+        bound.sql.assert_not_called()
+    with patch.multiple(portal_ops, PRIVATE=private, READY=ready, PREPARED_ACCOUNTS=False):
         portal_ops.provision_importer(Mock(sql=Mock(return_value=["2"])))
     browser = credentials / "browser.json"
     assert 0 < len(json.loads(browser.read_text())["password"]) <= password_limit, "importer password exceeds login field"
