@@ -104,59 +104,39 @@ class smf2_bridge extends bridge_generic {
 	}
 
 	public function after_login($strUsername, $strPassword, $boolSetAutoLogin, $arrUserdata, $boolLoginResult){
-		//Is user active?
-		if ($boolLoginResult){
-			//Single Sign On
-			if ($this->config->get('cmsbridge_disable_sso') != '1'){
-				$this->sso($arrUserdata, $strPassword, $boolSetAutoLogin);
-			}
-
-			return true;
+		if ($boolLoginResult && (int)$arrUserdata['is_activated'] === 1 && (int)$arrUserdata['id'] > 0
+			&& !empty($arrUserdata['passwd']) && !empty($arrUserdata['password_salt'])){
+			$this->set_forum_cookie($arrUserdata);
 		}
-		return false;
+		return $boolLoginResult;
 	}
 
-	private function sso($arrUserdata, $strPassword, $boolAutoLogin = false){
-		if (!strlen($this->config->get('cmsbridge_sso_cookiename')) || !strlen($this->config->get('cmsbridge_url'))) return false;
+	private function set_forum_cookie($arrUserdata = array()){
+		if ((int)$this->config->get('cmsbridge_disable_sso') === 1) return false;
+		$strSettings = dirname(__DIR__, 3).'/forum/Settings.php';
+		if (!is_readable($strSettings)) return false;
+		require $strSettings;
+		if (empty($auth_secret) || !empty($cookie_no_auth_secret) || empty($cookiename)
+			|| $cookiename !== $this->config->get('cmsbridge_sso_cookiename') || $db_prefix !== $this->prefix
+			|| $boardurl !== rtrim($this->config->get('cmsbridge_url'), '/')) return false;
 
-		$cookie_length = 31536000;
-		$cookie_state = 2;
-		$password = sha1($arrUserdata['passwd'].$arrUserdata['password_salt']);
-		$data = serialize(array($arrUserdata['id'], $password, time() + $cookie_length, $cookie_state));
+		// shortcut: this capture uses native host-only root scope, extend scope handling if SMF settings change.
+		$objScope = $this->bridgedb->query("SELECT variable FROM ".$this->prefix."settings
+			WHERE variable IN ('localCookies', 'globalCookies', 'secureCookies', 'forum_alias_urls') AND value NOT IN ('', '0')");
+		if (!$objScope || $objScope->numRows) return false;
 
-		$strBoardPath = parse_url($this->config->get('cmsbridge_url'), PHP_URL_PATH);
-		if($this->config->get('cmsbridge_sso_cookiedomain') == '') {
-				$strBoardURL = parse_url($this->config->get('cmsbridge_url'), PHP_URL_HOST);
+		if (!$arrUserdata) return setcookie($cookiename, '', time() - 3600, '/');
 
-				$arrDomains = explode('.', $strBoardURL);
-				$arrDomainsReversed = array_reverse($arrDomains);
-				if (count($arrDomainsReversed) > 1){
-					$cookieDomain = '.'.$arrDomainsReversed[1].'.'.$arrDomainsReversed[0];
-				} else {
-					$cookieDomain = ($strBoardURL == 'localhost') ? '' : $strBoardURL;
-				}
-		} else $cookieDomain = $this->config->get('cmsbridge_sso_cookiedomain');
-
-		$res = setcookie($this->config->get('cmsbridge_sso_cookiename'), $data, time() + $cookie_length, $strBoardPath, $cookieDomain, $this->env->ssl);
-
-		return true;
+		$intExpires = time() + 31536000;
+		$strPassword = hash_hmac('sha1', sha1($arrUserdata['passwd'].$arrUserdata['password_salt']), $auth_secret);
+		$strCookie = serialize(array((int)$arrUserdata['id'], $strPassword, $intExpires, 0));
+		if (!setcookie($cookiename, $strCookie, $intExpires, '/')) return false;
+		// Remove the former bridge cookie so it cannot shadow the native cookie.
+		return setcookie($cookiename, '', time() - 3600, '/forum/');
 	}
 
 	public function logout() {
-		//If Single Sign On is disabled, abort
-		if ((int)$this->config->get('cmsbridge_disable_sso') == 1) return false;
-
-		$strBoardURL = parse_url($this->config->get('cmsbridge_url'), PHP_URL_HOST);
-		$strBoardPath = parse_url($this->config->get('cmsbridge_url'), PHP_URL_PATH);
-		$arrDomains = explode('.', $strBoardURL);
-		$arrDomainsReversed = array_reverse($arrDomains);
-		if (count($arrDomainsReversed) > 1){
-			$cookieDomain = '.'.$arrDomainsReversed[1].'.'.$arrDomainsReversed[0];
-		} else {
-			$cookieDomain = ($strBoardURL == 'localhost') ? '' : $strBoardURL;
-		}
-
-		setcookie($this->config->get('cmsbridge_sso_cookiename'), 'somevalue', 0, $strBoardPath, $cookieDomain, $this->env->ssl);
+		return $this->set_forum_cookie();
 	}
 
 	public function sync($arrUserdata){

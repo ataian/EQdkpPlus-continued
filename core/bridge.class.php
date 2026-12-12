@@ -142,9 +142,12 @@ class bridge extends gen_class {
 			}
 		}
 
-		//Callafter Login - has influence to loginstatus
-		$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
-		$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
+		// SMF issues a Forum credential only after Portal confirms the mapped account.
+		$blnMappedLoginHook = $this->objBridge instanceof smf2_bridge;
+		if (!$blnMappedLoginHook){
+			$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
+			$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
+		}
 
 		//Existiert der User im EQdkp? Wenn nicht, lege ihn an
 		if ($boolLoginResult){
@@ -180,6 +183,15 @@ class bridge extends gen_class {
 
 				//Notify Admins
 				$this->ntfy->add('eqdkp_user_new_registered', $user_id, $arrUserdata['name'], $this->root_path.'admin/manage_users.php'.$this->SID.'&u='.$user_id, false, "", false, array("a_users_man"));
+			}
+		}
+
+		if ($boolLoginResult && $blnMappedLoginHook){
+			if ((int)$user_id <= 0 || !$this->pdh->get('user', 'active', array($user_id))) return false;
+			$arrAuthAccounts = $this->pdh->get('user', 'auth_account', array($user_id));
+			// The Portal second-factor challenge runs after the bridge returns.
+			if (empty($arrAuthAccounts['twofactor'])){
+				$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
 			}
 		}
 
