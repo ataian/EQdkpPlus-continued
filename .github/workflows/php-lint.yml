@@ -1,0 +1,48 @@
+name: PHP syntax check
+
+on:
+  push:
+    branches: [main, dev/php83]
+  pull_request:
+    branches: [main, dev/php83]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: PHP syntax (${{ matrix.scope }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [runtime, tools]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ (matrix.scope == 'tools' || (github.base_ref || github.ref_name) == 'dev/php83') && '8.3' || '7.4' }}
+          coverage: none
+      - name: Lint tracked PHP
+        env:
+          LINT_SCOPE: ${{ matrix.scope }}
+        run: |
+          php -v
+          if [[ "$LINT_SCOPE" == tools ]]; then
+            echo 'Tooling scope includes all tracked PHP under tools/.'
+            paths=('tools/*.php')
+          else
+            echo 'Runtime scope excludes archived/, smf-themes/ and tools/.'
+            paths=('*.php' ':(exclude)archived/**' ':(exclude)smf-themes/**' ':(exclude)tools/**')
+          fi
+          fail=0
+          files=0
+          while IFS= read -r -d '' f; do
+            files=$((files + 1))
+            out=$(php -l "$f" 2>&1) || { echo "::error file=$f::$out"; fail=1; }
+          done < <(git ls-files -z -- "${paths[@]}")
+          echo "checked $files PHP files in $LINT_SCOPE scope"
+          test "$files" -gt 0 && exit "$fail"

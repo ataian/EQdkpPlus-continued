@@ -282,6 +282,7 @@ $lang = array(
 "compare_members" => "Vergleiche Charaktere",
 "login" => "Anmelden",
 "logout" => "Abmelden",
+"forum_logout_incomplete" => "Sie wurden vom Portal abgemeldet. Die Abmeldung vom Forum konnte nicht bestätigt werden. Falls die gemeinsame Anmeldung noch aktiv ist, öffnen Sie das Forum direkt und melden Sie sich dort ab.",
 "logged_in" => "Angemeldet",
 "lost_password" => "Ich habe mein Passwort vergessen",
 "lost_password_email_info" => "Gib deinen Benutzernamen oder deine in den Benutzereinstellungen hinterlegte Email-Adresse an.",

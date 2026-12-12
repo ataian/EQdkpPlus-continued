@@ -329,6 +329,7 @@ $lang = array(
 	"compare_members" => 'Compare characters',
 	"login" => 'Login',
 	"logout" => 'Logout',
+	"forum_logout_incomplete" => 'Portal sign-out finished, but Forum sign-out could not be confirmed. If the shared sign-in is still active, open the Forum directly and use its Logout control.',
 	"logged_in" => 'Registered',
 	"lost_password" => 'Lost Password',
 	"lost_password_email_info" => 'You have to enter the email address which is set in your user settings. This is either the one you used for registration or a different one if you changed it subsequently.',
