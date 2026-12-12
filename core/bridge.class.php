@@ -33,6 +33,7 @@ class bridge extends gen_class {
 	public $prefix			= '';
 	public $objBridge		= false;
 	public $status			= false;
+	private $arrPendingSmfLogin = array();
 
 	/**
 	 * Construct
@@ -105,6 +106,7 @@ class bridge extends gen_class {
 	 * @return boolean|array
 	 */
 	public function login($strUsername, $strPassword, $boolSetAutoLogin = false, $blnCreateUser = true, $boolUsePassword = true){
+		$this->arrPendingSmfLogin = array();
 		if (!$this->status || !$this->objBridge) return false;
 
 		//Check if username is given
@@ -142,9 +144,9 @@ class bridge extends gen_class {
 			}
 		}
 
-		// SMF issues a Forum credential only after Portal confirms the mapped account.
-		$blnMappedLoginHook = $this->objBridge instanceof smf2_bridge;
-		if (!$blnMappedLoginHook){
+		// SMF defers its cookie until Portal authentication is complete.
+		$blnSmfLogin = $this->objBridge instanceof smf2_bridge;
+		if (!$blnSmfLogin){
 			$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
 			$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
 		}
@@ -186,14 +188,8 @@ class bridge extends gen_class {
 			}
 		}
 
-		if ($boolLoginResult && $blnMappedLoginHook){
-			if ((int)$user_id <= 0 || !$this->pdh->get('user', 'active', array($user_id))) return false;
-			$arrAuthAccounts = $this->pdh->get('user', 'auth_account', array($user_id));
-			// The Portal second-factor challenge runs after the bridge returns.
-			if (empty($arrAuthAccounts['twofactor'])){
-				$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
-			}
-		}
+		if ($boolLoginResult && $blnSmfLogin
+			&& ((int)$user_id <= 0 || !$this->pdh->get('user', 'active', array($user_id)))) return false;
 
 		//Geb jetzt das Ergebnis zurück
 		if ($boolLoginResult){
@@ -205,6 +201,9 @@ class bridge extends gen_class {
 			$this->sync_usergroups((int)$arrUserdata['id'], $user_id);
 
 			$arrUserData = $this->pdh->get('user', 'data', array($user_id));
+			if ($blnSmfLogin && $arrUserData){
+				$this->arrPendingSmfLogin = array((int)$user_id, $arrUserdata);
+			}
 
 			return array('status'		=> 1,
 						'user_id'		=> $user_id,
@@ -214,6 +213,20 @@ class bridge extends gen_class {
 		}
 
 		return false;
+	}
+
+	public function complete_smf_login($intUserID, $blnFactorVerified){
+		if (!$this->status || !($this->objBridge instanceof smf2_bridge)) return;
+		$arrPending = $this->arrPendingSmfLogin;
+		$this->arrPendingSmfLogin = array();
+		$arrUserdata = array();
+		if (($arrPending[0] ?? 0) === $intUserID){
+			$arrAuthAccounts = $this->pdh->get('user', 'auth_account', array($intUserID));
+			if (empty($arrAuthAccounts['twofactor']) || $blnFactorVerified){
+				$arrUserdata = $arrPending[1];
+			}
+		}
+		$this->objBridge->complete_login($intUserID, $arrUserdata);
 	}
 
 	/**

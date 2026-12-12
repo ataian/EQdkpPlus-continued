@@ -81,7 +81,7 @@ class login_twofactor extends gen_class {
 				if ($data){
 					$cookie = $this->in->getEQdkpCookie("twofactor");
 					$cookie_secret = unserialize_noclasses(register('encrypt')->decrypt($cookie));
-					if (($cookie_secret['secret'] === hash("sha256", $data['secret'])) && (intval($cookie_secret['user_id'])===intval($arrOptions[0]['user_id']))) return false;
+					if (($cookie_secret['secret'] === hash("sha256", $data['secret'])) && (intval($cookie_secret['user_id'])===intval($arrOptions[0]['user_id']))) return true;
 
 					$strEncryptedUser = register('encrypt')->encrypt(serialize($arrOptions[0]['user_id']));
 

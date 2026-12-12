@@ -103,16 +103,18 @@ class smf2_bridge extends bridge_generic {
 		return $arrReturn;
 	}
 
-	public function after_login($strUsername, $strPassword, $boolSetAutoLogin, $arrUserdata, $boolLoginResult){
-		if ($boolLoginResult && (int)$arrUserdata['is_activated'] === 1 && (int)$arrUserdata['id'] > 0
-			&& !empty($arrUserdata['passwd']) && !empty($arrUserdata['password_salt'])){
-			$this->set_forum_cookie($arrUserdata);
-		}
-		return $boolLoginResult;
+	public function complete_login($intUserID, $arrUserdata){
+		if ($arrUserdata && (int)$arrUserdata['is_activated'] === 1 && (int)$arrUserdata['id'] > 0
+			&& !empty($arrUserdata['passwd']) && !empty($arrUserdata['password_salt'])
+			&& $this->set_forum_cookie($intUserID, $arrUserdata)) return;
+
+		if ($this->in->getEQdkpCookie('smf2_login') !== '') set_cookie('smf2_login', '', -1);
 	}
 
-	private function set_forum_cookie($arrUserdata = array()){
-		if ((int)$this->config->get('cmsbridge_disable_sso') === 1) return false;
+	private function set_forum_cookie($intUserID, $arrUserdata = array()){
+		if ($intUserID <= 0 || (int)$this->config->get('cmsbridge_disable_sso') === 1
+			|| !$this->config->get('cookie_name') || !$this->config->get('cookie_path')
+			|| !registry::get_const('encryptionKey')) return false;
 		$strSettings = dirname(__DIR__, 3).'/forum/Settings.php';
 		if (!is_readable($strSettings)) return false;
 		require $strSettings;
@@ -125,18 +127,33 @@ class smf2_bridge extends bridge_generic {
 			WHERE variable IN ('localCookies', 'globalCookies', 'secureCookies', 'forum_alias_urls') AND value NOT IN ('', '0')");
 		if (!$objScope || $objScope->numRows) return false;
 
-		if (!$arrUserdata) return setcookie($cookiename, '', time() - 3600, '/');
+		if (!$arrUserdata){
+			$strCookie = $_COOKIE[$cookiename] ?? '';
+			if (!is_string($strCookie) || $strCookie === '') return false;
+			$strOwner = $this->in->getEQdkpCookie('smf2_login');
+			if (!hash_equals($this->login_owner($intUserID, $cookiename, $strCookie), $strOwner)) return false;
+			return setcookie($cookiename, '', time() - 3600, '/');
+		}
 
 		$intExpires = time() + 31536000;
 		$strPassword = hash_hmac('sha1', sha1($arrUserdata['passwd'].$arrUserdata['password_salt']), $auth_secret);
 		$strCookie = serialize(array((int)$arrUserdata['id'], $strPassword, $intExpires, 0));
 		if (!setcookie($cookiename, $strCookie, $intExpires, '/')) return false;
+		set_cookie('smf2_login', $this->login_owner($intUserID, $cookiename, $strCookie), $intExpires);
 		// Remove the former bridge cookie so it cannot shadow the native cookie.
-		return setcookie($cookiename, '', time() - 3600, '/forum/');
+		setcookie($cookiename, '', time() - 3600, '/forum/');
+		return true;
+	}
+
+	private function login_owner($intUserID, $strCookieName, $strCookie){
+		return hash_hmac('sha256', 'smf2-login:'.$intUserID.':'.$strCookieName.':'.$strCookie, registry::get_const('encryptionKey'));
 	}
 
 	public function logout() {
-		return $this->set_forum_cookie();
+		if ($this->in->getEQdkpCookie('smf2_login') === '') return true;
+		$boolCleared = $this->set_forum_cookie((int)$this->user->data['user_id']);
+		set_cookie('smf2_login', '', -1);
+		return $boolCleared;
 	}
 
 	public function sync($arrUserdata){

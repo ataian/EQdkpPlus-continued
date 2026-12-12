@@ -45,6 +45,7 @@ class auth_db extends auth {
 		if(!$this->pdl->type_known("login")) $this->pdl->register_type("login", false, array($this, 'pdl_html_format_login'), array(3,4));
 
 		$arrStatus = false;
+		$strVerifiedLoginMethod = '';
 		$this->error = false;
 
 		//Bridge-Login, only if using not a hash
@@ -58,10 +59,14 @@ class auth_db extends auth {
 			$this->pdl->log('login', 'Bridge Login failed or Bridge not activated');
 			//Login-Method Login like OpenID, Facebook, ...
 			if ($this->in->get('lmethod') != ""){
-				$this->pdl->log('login', 'Try Auth-Method Login '.$this->in->get('lmethod'));
-				$arrAuthObject = $this->get_login_objects($this->in->get('lmethod'));
+				$strLoginMethod = $this->in->get('lmethod');
+				$this->pdl->log('login', 'Try Auth-Method Login '.$strLoginMethod);
+				$arrAuthObject = $this->get_login_objects($strLoginMethod);
 				if ($arrAuthObject) $arrStatus = $arrAuthObject->login($strUsername, $strPassword);
-				if ($arrStatus) $this->pdl->log('login', 'Auth-Method Login '.$this->in->get('lmethod').' successful');
+				if ($arrStatus){
+					$strVerifiedLoginMethod = $strLoginMethod;
+					$this->pdl->log('login', 'Auth-Method Login '.$strLoginMethod.' successful');
+				}
 			}
 
 			//Auth Login, because all other failed
@@ -174,7 +179,7 @@ class auth_db extends auth {
 
 		//Auth Method After-Login - reading only
 		$this->pdl->log('login', 'Possible Intercept by Auth Methods');
-		$this->handle_login_functions("after_login", false, array($arrStatus, $strUsername, $strPassword, ((isset($arrStatus['autologin'])) ? $arrStatus['autologin'] : $boolSetAutoLogin)));
+		$arrAfterLogin = $this->handle_login_functions("after_login", false, array($arrStatus, $strUsername, $strPassword, ((isset($arrStatus['autologin'])) ? $arrStatus['autologin'] : $boolSetAutoLogin)));
 
 		if (!$arrStatus){
 			$this->pdl->log('login', 'User login failed');
@@ -221,6 +226,10 @@ class auth_db extends auth {
 
 			$this->destroy();
 			$this->create($arrStatus['user_id'], (isset($arrStatus['user_login_key']) ? $arrStatus['user_login_key'] : ''), ((isset($arrStatus['autologin'])) ? $arrStatus['autologin'] : $boolSetAutoLogin));
+			if (!empty($arrStatus['status']) && $this->config->get('cmsbridge_active') == 1 && $this->config->get('pk_maintenance_mode') != 1){
+				$blnFactorVerified = $strVerifiedLoginMethod === 'twofactor' || ($arrAfterLogin['twofactor'] ?? false) === true;
+				$this->bridge->complete_smf_login((int)$arrStatus['user_id'], $blnFactorVerified);
+			}
 			return true;
 		}
 		return false;
