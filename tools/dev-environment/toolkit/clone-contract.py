@@ -260,7 +260,10 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     print(tooltip.stdout)
 
     def event_uid(result):
-        uids = [line.removeprefix("UID:") for line in result.stdout.splitlines() if line.startswith("UID:")]
+        lines = result.stdout.splitlines()
+        assert lines.count("BEGIN:VEVENT") == lines.count("END:VEVENT") == 1, lines
+        event = lines[lines.index("BEGIN:VEVENT") + 1:lines.index("END:VEVENT")]
+        uids = [line.removeprefix("UID:") for line in event if line.startswith("UID:")]
         assert len(uids) == 1 and not result.stderr, (uids, result.stderr)
         return uids[0]
 
