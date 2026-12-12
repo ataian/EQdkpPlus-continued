@@ -176,7 +176,11 @@ class FixtureCalendar {
                     'notes' => self::NOTE, 'extension' => ['raid_eventid' => 12]],
                 'private_userperm' => $this->eventReader()->get_private_userperm($args[0],
                     $args[1] ?? (str_ends_with($GLOBALS['mode'], '-denied') ? 77 : 31)),
-                'time_start' => $args[0] === 45 ? strtotime('2026-10-29 23:00Z') : self::START,
+                'time_start' => match (true) {
+                    $args[0] === 45 => strtotime('2026-10-29 23:00Z'),
+                    $GLOBALS['mode'] === 'exchange-edited' => self::START + 3600,
+                    default => self::START,
+                },
                 'time_end' => $args[0] === 45 ? strtotime('2026-10-31 23:00Z') : self::END,
                 'allday' => $args[0] === 45 ? 1 : 0,
                 'extension' => [],
@@ -184,7 +188,8 @@ class FixtureCalendar {
                 'private', 'is_owner', 'is_invited', 'joined_invitation', 'check_operatorperm' => false,
                 'creator', 'sharedevent_attendees', 'event_icon' => '',
                 'name' => match ($args[0]) {
-                    42 => self::TITLE, 43 => 'Other private event', 44 => 'Other calendar event',
+                    42 => $GLOBALS['mode'] === 'exchange-edited' ? 'Edited fixture raid' : self::TITLE,
+                    43 => 'Other private event', 44 => 'Other calendar event',
                     45 => 'Málaga synthetic appointment',
                 },
                 'notes' => $args[0] === 43 ? 'Other private note' : self::NOTE,
@@ -251,7 +256,14 @@ final class registry {
         return self::register($name);
     }
     public static function get_const($name): string {
-        return $name === 'root_path' ? '/workspace/' : '/';
+        return match ($name) {
+            'root_path' => '/workspace/',
+            'dbhost' => 'fixture-db',
+            'dbport' => '3306',
+            'dbname' => 'fixture',
+            'table_prefix' => $GLOBALS['mode'] === 'exchange-other-installation' ? 'other_' : 'fixture_',
+            default => '/',
+        };
     }
 }
 
@@ -273,6 +285,12 @@ class pageobject {
 
 $mode = $argv[1];
 date_default_timezone_set('UTC');
+if (in_array($mode, ['single-no-host', 'exchange-no-host'], true)) {
+    unset($_SERVER['HTTP_HOST'], $_SERVER['SERVER_NAME']);
+} elseif (str_starts_with($mode, 'single') || str_starts_with($mode, 'exchange')) {
+    $_SERVER['HTTP_HOST'] = 'fixture.invalid';
+    $_SERVER['SERVER_NAME'] = 'fixture.invalid';
+}
 if ($mode === 'legacy-cipher') {
     require '/workspace/libraries/aes/AES.class.php';
     $password = str_repeat('0123456789abcdef', 2);

@@ -259,6 +259,12 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     assert tooltip.stdout == "Offline raid tooltip used local data" and not tooltip.stderr
     print(tooltip.stdout)
 
+    def event_uid(result):
+        uids = [line.removeprefix("UID:") for line in result.stdout.splitlines() if line.startswith("UID:")]
+        assert len(uids) == 1 and not result.stderr, (uids, result.stderr)
+        return uids[0]
+
+    uids = {}
     for mode in ("single", "exchange", "single-group", "exchange-group", "single-no-host", "exchange-no-host"):
         result = negative_regressions.get(mode) or calendar(mode)
         lines = result.stdout.splitlines()
@@ -268,8 +274,21 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         assert "DTSTART:20261003T103000Z" in lines and "DTEND:20261003T121500Z" in lines
         assert "SUMMARY:Guild’s A & B" in lines
         assert any(line.startswith("DESCRIPTION:Synthetic note") for line in lines)
-        assert any(line.startswith("UID:") and len(line) > 4 for line in lines)
+        assert "BEGIN:VALARM" not in lines
+        uids[mode] = event_uid(result)
         assert not result.stderr, result.stderr
+    for mode, prefix in (("single", "event"), ("exchange", "feed")):
+        assert re.fullmatch(rf"{prefix}-42@[0-9a-f]{{32}}\.eqdkp\.invalid", uids[mode])
+        assert uids[mode] == uids[f"{mode}-group"] == uids[f"{mode}-no-host"] == event_uid(calendar(mode))
+    namespace = uids["exchange"].split("@")[1]
+    assert uids["single"] == f"event-42@{namespace}"
+
+    edited = calendar("exchange-edited")
+    assert event_uid(edited) == uids["exchange"]
+    assert "SUMMARY:Edited fixture raid" in edited.stdout and "DTSTART:20261003T113000Z" in edited.stdout
+    other_installation = event_uid(calendar("exchange-other-installation"))
+    assert re.fullmatch(r"feed-42@[0-9a-f]{32}\.eqdkp\.invalid", other_installation)
+    assert other_installation != uids["exchange"]
 
     for mode, expected in (("exchange-denied", "Permission denied"),
                            ("single-denied", "Private event"),
@@ -290,6 +309,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
     ] and not appointments.stderr
     assert "DTSTART:20261029T230000Z" in appointments.stdout
     assert "DTEND:20261031T230000Z" in appointments.stdout
+    assert event_uid(appointments) == f"feed-45@{namespace}"
     uninvited = calendar("exchange-uninvited")
     assert uninvited.stdout.startswith("BEGIN:VCALENDAR")
     assert "BEGIN:VEVENT" not in uninvited.stdout and not uninvited.stderr
@@ -297,18 +317,18 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
         result = calendar(mode)
         components = [part.split("END:VEVENT\n", 1)[0].splitlines()
                       for part in result.stdout.split("BEGIN:VEVENT\n")[1:]]
-        assert len(components) == 2, (mode, len(components))
-        original, reminder = components
-        assert "BEGIN:VALARM" not in original
-        alarm_at = reminder.index("BEGIN:VALARM")
-        assert reminder[:alarm_at] == original
-        assert reminder[alarm_at:] == ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Guild’s A & B",
-                                       "TRIGGER:-PT1H", "END:VALARM"]
-        assert "SUMMARY:Guild’s A & B" in original and "Your status: Signed up" in result.stdout
+        assert len(components) == 1, (mode, len(components))
+        event = components[0]
+        assert event_uid(result) == uids["exchange"]
+        alarm_at = event.index("BEGIN:VALARM")
+        assert event[alarm_at:] == ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Guild’s A & B",
+                                    "TRIGGER:-PT1H", "END:VALARM"]
+        assert "SUMMARY:Guild’s A & B" in event[:alarm_at] and "Your status: Signed up" in result.stdout
+        assert "DTSTART:20261003T103000Z" in event and "DTEND:20261003T121500Z" in event
         assert "Other private" not in result.stdout and not result.stderr, result.stderr
         if mode == "exchange-fold":
-            description_at = next(index for index, line in enumerate(original) if line.startswith("DESCRIPTION:"))
-            first, continuation = original[description_at:description_at + 2]
+            description_at = next(index for index, line in enumerate(event) if line.startswith("DESCRIPTION:"))
+            first, continuation = event[description_at:description_at + 2]
             assert 74 <= len(first.encode()) <= 75 and continuation == r" \n", (first, continuation)
             escaped_break = r"\n"
             assert first + continuation[1:] == (
@@ -317,7 +337,7 @@ with TemporaryDirectory(prefix="stressfrei-calendar-contract-") as directory:
             )
             assert "\x00" not in result.stdout
             print("Permitted exchange roster preserves its terminal newline at the fold boundary without PHP diagnostics")
-    print("Permitted exchange feeds preserve the original event and its one-hour reminder variant")
+    print("Permitted exchange feeds use stable event UIDs and nest the one-hour reminder in one VEVENT")
     print("Portal calendar entrypoints verified with an inert feed and synthetic roles")
 
 # The whole-tree launcher check selects *.php. These shipped examples and the

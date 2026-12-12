@@ -168,17 +168,15 @@ if(registry::register('input')->get('out') != ''){
 						registry::register('plus_datahandler')->get('calendar_events', 'time_start', array($calid)),
 						registry::register('plus_datahandler')->get('calendar_events', 'time_end', array($calid)),
 						registry::register('plus_datahandler')->get('calendar_events', 'name', array($calid)),
-						rtrim($description_data)
+						rtrim($description_data),
+						'feed-'.$calid.'@'.$v->getConfig('UNIQUE_ID')
 					);
 
 					if($description_usercontent){
-						// Legacy feeds keep the original component as well as its reminder variant.
-						$reminder = clone $e;
-						$reminder->newValarm()
+						$e->newValarm()
 							->setAction('DISPLAY')
-							->setDescription($reminder->getSummary())
+							->setDescription($e->getSummary())
 							->setTrigger('-PT1H');
-						$v->setComponent($reminder);
 					}
 				}
 			}
