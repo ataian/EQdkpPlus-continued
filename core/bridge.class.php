@@ -33,6 +33,7 @@ class bridge extends gen_class {
 	public $prefix			= '';
 	public $objBridge		= false;
 	public $status			= false;
+	private $arrPendingSmfLogin = array();
 
 	/**
 	 * Construct
@@ -102,9 +103,11 @@ class bridge extends gen_class {
 	 * @param boolean $boolSetAutoLogin
 	 * @param boolean $blnCreateUser
 	 * @param boolean $boolUsePassword
+	 * @param boolean $blnDiagnostic Verify SMF credentials and group without mapping or synchronization
 	 * @return boolean|array
 	 */
-	public function login($strUsername, $strPassword, $boolSetAutoLogin = false, $blnCreateUser = true, $boolUsePassword = true){
+	public function login($strUsername, $strPassword, $boolSetAutoLogin = false, $blnCreateUser = true, $boolUsePassword = true, $blnDiagnostic = false){
+		$this->arrPendingSmfLogin = array();
 		if (!$this->status || !$this->objBridge) return false;
 
 		//Check if username is given
@@ -142,9 +145,13 @@ class bridge extends gen_class {
 			}
 		}
 
-		//Callafter Login - has influence to loginstatus
-		$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
-		$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
+		// SMF defers its cookie until Portal authentication is complete.
+		$blnSmfLogin = $this->objBridge instanceof smf2_bridge;
+		if ($blnSmfLogin && $blnDiagnostic) return $boolUsePassword && $boolLoginResult;
+		if (!$blnSmfLogin){
+			$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
+			$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
+		}
 
 		//Existiert der User im EQdkp? Wenn nicht, lege ihn an
 		if ($boolLoginResult){
@@ -183,6 +190,9 @@ class bridge extends gen_class {
 			}
 		}
 
+		if ($boolLoginResult && $blnSmfLogin
+			&& ((int)$user_id <= 0 || !$this->pdh->get('user', 'active', array($user_id)))) return false;
+
 		//Geb jetzt das Ergebnis zurück
 		if ($boolLoginResult){
 			//Userdata-Sync
@@ -193,6 +203,9 @@ class bridge extends gen_class {
 			$this->sync_usergroups((int)$arrUserdata['id'], $user_id);
 
 			$arrUserData = $this->pdh->get('user', 'data', array($user_id));
+			if ($blnSmfLogin && $arrUserData){
+				$this->arrPendingSmfLogin = array((int)$user_id, $arrUserdata);
+			}
 
 			return array('status'		=> 1,
 						'user_id'		=> $user_id,
@@ -202,6 +215,27 @@ class bridge extends gen_class {
 		}
 
 		return false;
+	}
+
+	public function complete_smf_login($intUserID, $blnFactorVerified, $boolRemember){
+		if (!$this->status || !($this->objBridge instanceof smf2_bridge)) return;
+		$arrPending = $this->arrPendingSmfLogin;
+		$this->arrPendingSmfLogin = array();
+		if ($intUserID <= 0 || ($arrPending[0] ?? 0) !== $intUserID) return;
+
+		// The legacy account getter collapses unreadable data and absent factors.
+		$objAccount = $this->db->prepare('SELECT auth_account FROM __users WHERE user_id=? AND user_active=1')->execute($intUserID);
+		$arrAccount = $objAccount ? $objAccount->fetchAssoc() : false;
+		if (!is_array($arrAccount) || !array_key_exists('auth_account', $arrAccount)) return;
+		$strAuthAccount = $arrAccount['auth_account'];
+		if ($strAuthAccount !== null && $strAuthAccount !== ''){
+			if (!is_string($strAuthAccount)) return;
+			$strDecoded = $this->crypt->decrypt($strAuthAccount);
+			$arrAuthAccounts = is_serialized($strDecoded) ? @unserialize_noclasses($strDecoded) : false;
+			if (!is_array($arrAuthAccounts) || serialize($arrAuthAccounts) !== $strDecoded) return;
+			if (array_key_exists('twofactor', $arrAuthAccounts) && !$blnFactorVerified) return;
+		}
+		$this->objBridge->complete_login($intUserID, $arrPending[1], $boolRemember);
 	}
 
 	/**

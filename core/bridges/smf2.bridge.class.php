@@ -103,60 +103,91 @@ class smf2_bridge extends bridge_generic {
 		return $arrReturn;
 	}
 
-	public function after_login($strUsername, $strPassword, $boolSetAutoLogin, $arrUserdata, $boolLoginResult){
-		//Is user active?
-		if ($boolLoginResult){
-			//Single Sign On
-			if ($this->config->get('cmsbridge_disable_sso') != '1'){
-				$this->sso($arrUserdata, $strPassword, $boolSetAutoLogin);
-			}
+	public function complete_login($intUserID, $arrUserdata, $boolRemember){
+		if ($intUserID <= 0 || (int)$this->config->get('cmsbridge_disable_sso') === 1
+			|| (int)$arrUserdata['is_activated'] !== 1 || (int)$arrUserdata['id'] <= 0
+			|| empty($arrUserdata['passwd']) || empty($arrUserdata['password_salt'])) return;
+		$arrSettings = $this->forum_cookie_settings();
+		if (!$arrSettings) return;
+		list($cookiename, $authSecret) = $arrSettings;
 
-			return true;
+		$strCurrentCookie = $_COOKIE[$cookiename] ?? '';
+		if (!is_string($strCurrentCookie)) return;
+		$arrCookie = $this->forum_cookie_data($strCurrentCookie);
+		$strPassword = hash_hmac('sha1', sha1($arrUserdata['passwd'].$arrUserdata['password_salt']), $authSecret);
+		$strPrevious = self::ownership_entry($strCurrentCookie, $this->in->getEQdkpCookie('smf2_login'));
+		$blnOwned = $strPrevious !== ''
+			&& hash_equals(self::login_owner($intUserID, $cookiename, $strCurrentCookie), substr($strPrevious, 64));
+		// Retire the obsolete shadowing cookie even when the native root cookie is kept.
+		setcookie($cookiename, '', time() - 3600, '/forum/');
+		if (!$blnOwned && $arrCookie && (int)$arrCookie[0] === (int)$arrUserdata['id'] && $arrCookie[2] > time()
+			&& hash_equals($strPassword, $arrCookie[1])) return;
+
+		// Match Portal's remembered cookie lifetime. The native payload still carries a timestamp for session cookies.
+		$intExpires = time() + 2592000;
+		$intBrowserExpires = $boolRemember ? $intExpires : 0;
+		$strCookie = serialize(array((int)$arrUserdata['id'], $strPassword, $intExpires, 0));
+		$strMarker = hash('sha256', $strCookie).self::login_owner($intUserID, $cookiename, $strCookie);
+		$intOwnerExpires = $intBrowserExpires;
+		if ($strPrevious !== ''){
+			// Keep the proof for the currently presented cookie if the new Forum cookie cannot be queued.
+			$strMarker .= ':'.$strPrevious;
+			$intOwnerExpires = max($intOwnerExpires, (int)($arrCookie[2] ?? $intExpires));
 		}
-		return false;
+		if (!set_cookie('smf2_login', $strMarker, $intOwnerExpires)) return;
+		setcookie($cookiename, $strCookie, $intBrowserExpires, '/');
 	}
 
-	private function sso($arrUserdata, $strPassword, $boolAutoLogin = false){
-		if (!strlen($this->config->get('cmsbridge_sso_cookiename')) || !strlen($this->config->get('cmsbridge_url'))) return false;
+	private function forum_cookie_settings(){
+		if (!registry::get_const('encryptionKey')) return false;
+		$strSettings = dirname(__DIR__, 3).'/forum/Settings.php';
+		if (!is_readable($strSettings)) return false;
+		require $strSettings;
+		if (empty($auth_secret) || !empty($cookie_no_auth_secret) || empty($cookiename)
+			|| $cookiename !== $this->config->get('cmsbridge_sso_cookiename') || $db_prefix !== $this->prefix
+			|| $boardurl !== rtrim($this->config->get('cmsbridge_url'), '/')) return false;
 
-		$cookie_length = 31536000;
-		$cookie_state = 2;
-		$password = sha1($arrUserdata['passwd'].$arrUserdata['password_salt']);
-		$data = serialize(array($arrUserdata['id'], $password, time() + $cookie_length, $cookie_state));
+		// shortcut: this capture uses native host-only root scope, extend scope handling if SMF settings change.
+		$objScope = $this->bridgedb->query("SELECT variable FROM ".$this->prefix."settings
+			WHERE variable IN ('localCookies', 'globalCookies', 'secureCookies', 'forum_alias_urls') AND value NOT IN ('', '0')");
+		if (!$objScope || $objScope->numRows) return false;
+		return array($cookiename, $auth_secret);
+	}
 
-		$strBoardPath = parse_url($this->config->get('cmsbridge_url'), PHP_URL_PATH);
-		if($this->config->get('cmsbridge_sso_cookiedomain') == '') {
-				$strBoardURL = parse_url($this->config->get('cmsbridge_url'), PHP_URL_HOST);
+	private function forum_cookie_data($strCookie){
+		// Restrict decoding to SMF's numeric member, signature, expiry, and cookie-scope fields.
+		if (!preg_match('~\Aa:[34]:\{i:0;(?:i:\d{1,6}|s:[1-8]:"\d{1,8}");i:1;s:40:"[a-fA-F0-9]{40}";i:2;[id]:\d{1,14};(?:i:3;i:\d;)?\}\z~', $strCookie)) return false;
+		return @unserialize_noclasses($strCookie);
+	}
 
-				$arrDomains = explode('.', $strBoardURL);
-				$arrDomainsReversed = array_reverse($arrDomains);
-				if (count($arrDomainsReversed) > 1){
-					$cookieDomain = '.'.$arrDomainsReversed[1].'.'.$arrDomainsReversed[0];
-				} else {
-					$cookieDomain = ($strBoardURL == 'localhost') ? '' : $strBoardURL;
-				}
-		} else $cookieDomain = $this->config->get('cmsbridge_sso_cookiedomain');
+	private static function ownership_entry($strCookie, $strMarker){
+		if ($strCookie === '') return '';
+		$strFingerprint = hash('sha256', $strCookie);
+		// Existing ownership markers are a single digest without a fingerprint.
+		if (preg_match('/\A[a-f0-9]{64}\z/', $strMarker)) return $strFingerprint.$strMarker;
+		foreach (explode(':', $strMarker, 2) as $strEntry){
+			if (preg_match('/\A[a-f0-9]{128}\z/', $strEntry) && substr($strEntry, 0, 64) === $strFingerprint) return $strEntry;
+		}
+		return '';
+	}
 
-		$res = setcookie($this->config->get('cmsbridge_sso_cookiename'), $data, time() + $cookie_length, $strBoardPath, $cookieDomain, $this->env->ssl);
+	private static function login_owner($intUserID, $strCookieName, $strCookie){
+		return hash_hmac('sha256', 'smf2-login:'.$intUserID.':'.$strCookieName.':'.$strCookie, registry::get_const('encryptionKey'));
+	}
 
+	public static function expire_owned_login($intUserID, $strMarker) {
+		// The Portal marker proves ownership of bytes issued at the host-only root scope.
+		// Expiring those bytes in this browser does not need the Forum database.
+		$cookiename = registry::register('config')->get('cmsbridge_sso_cookiename');
+		if ($intUserID <= 0 || !is_string($cookiename) || $cookiename === '' || !registry::get_const('encryptionKey')) return false;
+		$strCookie = $_COOKIE[$cookiename] ?? '';
+		if (!is_string($strCookie)) return false;
+		$strOwner = self::ownership_entry($strCookie, $strMarker);
+		if ($strOwner === '') return true;
+		if (!hash_equals(self::login_owner($intUserID, $cookiename, $strCookie), substr($strOwner, 64))) return false;
+		if (!setcookie($cookiename, '', time() - 3600, '/')) return false;
+		set_cookie('smf2_login', '', -1);
 		return true;
-	}
-
-	public function logout() {
-		//If Single Sign On is disabled, abort
-		if ((int)$this->config->get('cmsbridge_disable_sso') == 1) return false;
-
-		$strBoardURL = parse_url($this->config->get('cmsbridge_url'), PHP_URL_HOST);
-		$strBoardPath = parse_url($this->config->get('cmsbridge_url'), PHP_URL_PATH);
-		$arrDomains = explode('.', $strBoardURL);
-		$arrDomainsReversed = array_reverse($arrDomains);
-		if (count($arrDomainsReversed) > 1){
-			$cookieDomain = '.'.$arrDomainsReversed[1].'.'.$arrDomainsReversed[0];
-		} else {
-			$cookieDomain = ($strBoardURL == 'localhost') ? '' : $strBoardURL;
-		}
-
-		setcookie($this->config->get('cmsbridge_sso_cookiename'), 'somevalue', 0, $strBoardPath, $cookieDomain, $this->env->ssl);
 	}
 
 	public function sync($arrUserdata){

@@ -81,13 +81,13 @@ class login_twofactor extends gen_class {
 				if ($data){
 					$cookie = $this->in->getEQdkpCookie("twofactor");
 					$cookie_secret = unserialize_noclasses(register('encrypt')->decrypt($cookie));
-					if (($cookie_secret['secret'] === hash("sha256", $data['secret'])) && (intval($cookie_secret['user_id'])===intval($arrOptions[0]['user_id']))) return false;
+					if (($cookie_secret['secret'] === hash("sha256", $data['secret'])) && (intval($cookie_secret['user_id'])===intval($arrOptions[0]['user_id']))) return true;
 
 					$strEncryptedUser = register('encrypt')->encrypt(serialize($arrOptions[0]['user_id']));
 
 					$this->tpl->assign_vars(array(
 						'TWOFACTOR_DATA'		=>  $strEncryptedUser.':'.$this->time->time.':'.hash_hmac("sha256", $strEncryptedUser.'_'.$this->time->time.'.'.$arrOptions[0]['user_id'], hash("sha256", registry::get_const('encryptionKey'))),
-						'TWOFACTOR_AUTOLOGIN'	=> ($arrOptions[4]) ? 'checked' : '',
+						'TWOFACTOR_AUTOLOGIN'	=> ($arrOptions[3]) ? 'checked' : '',
 					));
 
 					$blnShowCaptcha = false;
