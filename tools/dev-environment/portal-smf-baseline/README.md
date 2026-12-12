@@ -206,8 +206,9 @@ read-only mount. It starts or restarts only the enrolled containers. It
 verifies both paired account identities and required access against the
 checkpoint before reopening. Portal credentials can transition from the
 seeded format to a native hash. The running PHP 7.4 app verifies the saved
-disposable password against that hash. The handoff file is independent of
-the persistence check.
+disposable password against that hash. Native SMF logout can rotate the
+cookie salt. Restart checks the Forum member ID, password digest and
+access. The handoff file is independent of the persistence check.
 
 Use `stop` with the same operator, state and image when a documented stop
 is authorized for this exact instance. It stops the verified services and

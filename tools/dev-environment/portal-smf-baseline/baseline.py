@@ -1115,21 +1115,22 @@ def team_records(accounts):
                      "FROM eqdkp10_users u JOIN eqdkp10_groups_users g USING (user_id) "
                      "JOIN eqdkp10_groups_user d ON d.groups_user_id=g.group_id AND d.groups_user_default=1 "
                      "WHERE BINARY u.username=" + selector)
-        forum = sql("forumdb", "SELECT id_member,passwd,id_group,is_activated,password_salt "
+        # Native SMF logout rotates the cookie salt independently of the password digest.
+        forum = sql("forumdb", "SELECT id_member,passwd,id_group,is_activated "
                     "FROM smf_members WHERE BINARY member_name=" + selector)
         grants = sql("portaldb", "SELECT o.auth_value,a.auth_setting FROM eqdkp10_auth_users a "
                      "JOIN eqdkp10_users u USING (user_id) LEFT JOIN eqdkp10_auth_options o USING (auth_id) "
                      "WHERE BINARY u.username=" + selector)
         require(len(portal) == len(forum) == 1, "disposable team records differ")
         portal_id, portal_hash, portal_group, active, confirmed = portal[0].split("\t")
-        forum_id, forum_hash, group, activated, salt = forum[0].split("\t")
+        forum_id, forum_hash, group, activated = forum[0].split("\t")
         require(int(portal_group) > 2 and int(active) == 1 and int(confirmed) >= 0
                 and activated == "1" and group == str(account["smf_group"]),
                 "disposable team account access differs")
         expected = ["a_raid_upd\tY", "a_raidlogimport_dkp\tY"] if account["role"] == "raid-importer" else []
         require(sorted(grants) == expected, "disposable team importer access differs")
-        require(hmac.compare_digest(forum_hash, hashlib.sha1((name.lower() + password).encode()).hexdigest())
-                and salt == account["smf_salt"], "Forum disposable credential continuity differs")
+        require(hmac.compare_digest(forum_hash, hashlib.sha1((name.lower() + password).encode()).hexdigest()),
+                "Forum disposable credential continuity differs")
         legacy = hashlib.sha512((name + password).encode()).hexdigest() + ":" + name
         if not hmac.compare_digest(portal_hash.encode(), legacy.encode()):
             rehashed.append([password, portal_hash])

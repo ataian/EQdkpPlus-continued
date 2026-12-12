@@ -275,23 +275,29 @@ if __name__ == "baseline_contract":
                 baseline["stop"]()
                 observed.assert_called_once_with("stop", "--time", "10", "admitted-forum")
 
-        def test_preserve_identity_across_portal_password_rehash(self):
+        def test_preserve_identity_across_portal_rehash_and_forum_logout(self):
             baseline = self.baseline
             names = ("SyntheticOne", "SyntheticTwo")
             accounts = [
-                {"username": name, "password": f"synthetic-{idx}", "role": role, "smf_group": 7, "smf_salt": "salt"}
+                {"username": name, "password": f"synthetic-{idx}", "role": role, "smf_group": 7, "smf_salt": "1a2b"}
                 for idx, (name, role) in enumerate(zip(names, ("member", "raid-importer")))
             ]
             hashes = [hashlib.sha512((a["username"] + a["password"]).encode()).hexdigest() + ":" + a["username"]
                       for a in accounts]
             ids = [31, 32]
             access = [[], ["a_raid_upd\tY", "a_raidlogimport_dkp\tY"]]
+            forum_rows = [
+                [str(41 + idx), hashlib.sha1((a["username"].lower() + a["password"]).encode()).hexdigest(),
+                 "7", "1", a["smf_salt"]]
+                for idx, a in enumerate(accounts)
+            ]
 
             def read(db, query):
+                self.assertTrue(query.startswith("SELECT "))
                 idx = next(i for i, name in enumerate(names) if baseline["literal"](name) in query)
                 if db == "forumdb":
-                    value = hashlib.sha1((names[idx].lower() + accounts[idx]["password"]).encode()).hexdigest()
-                    return [f"{41 + idx}\t{value}\t7\t1" + ("\tsalt" if "password_salt" in query else "")]
+                    row = forum_rows[idx]
+                    return ["\t".join(row if "password_salt" in query else row[:-1])] if row else []
                 if query.startswith("SELECT u.user_id"):
                     return [f"{ids[idx]}\t{hashes[idx]}\t3\t1\t1"] if ids[idx] else []
                 return access[idx]
@@ -309,6 +315,25 @@ if __name__ == "baseline_contract":
             ).stdout.decode()
             self.assertEqual(baseline["team_records"](accounts), expected)
             hashes[0] = legacy
+            forum_rows[0][-1] = "3c4d"
+            self.assertEqual(baseline["team_records"](accounts), expected)
+
+            forum = forum_rows[0][:]
+            forum_rows[0][0] = "78"
+            self.assertNotEqual(baseline["team_records"](accounts), expected)
+            forum_rows[0] = []
+            with self.assertRaisesRegex(ValueError, "disposable team records differ"):
+                baseline["team_records"](accounts)
+            forum_rows[0] = forum[:]
+            forum_rows[0][2] = "8"
+            with self.assertRaisesRegex(ValueError, "access"):
+                baseline["team_records"](accounts)
+            forum_rows[0] = forum[:]
+            forum_rows[0][1] = forum_rows[1][1]
+            with self.assertRaisesRegex(ValueError, "Forum disposable credential continuity differs"):
+                baseline["team_records"](accounts)
+            forum_rows[0] = forum
+
             ids[0] = 77
             self.assertNotEqual(baseline["team_records"](accounts), expected)
             ids[0] = 0
