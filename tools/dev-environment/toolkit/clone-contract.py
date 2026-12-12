@@ -378,9 +378,9 @@ $roster = new class($metadata) extends content_export {
     public function __construct($metadata) { $this->pdh = $this->config = $metadata; }
 };
 
-if (VERSION_EXT !== '2.3.40' || VERSION_INT !== '2.3.40.0' ||
+if (VERSION_EXT !== '3.0.0' || VERSION_INT !== '3.0.0.0' ||
     $info->get_data([], [])['eqdkp']['version'] !== '' ||
-    $roster->export()['eqdkp']['version'] !== '2.3') {
+    $roster->export()['eqdkp']['version'] !== '3.0') {
     throw new LogicException('Portal version or public export format changed');
 }
 $metadata->token = true;

@@ -506,17 +506,19 @@ if(!class_exists('infotooltip')) {
 			$incomingOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER) ? $_SERVER['HTTP_ORIGIN'] : NULL;
 			if($incomingOrigin === NULL) $incomingOrigin = array_key_exists('ORIGIN', $_SERVER) ? $_SERVER['ORIGIN'] : NULL;
 			if($incomingOrigin === NULL){
-				$strReferer = filter_var($_SERVER['HTTP_REFERER'], FILTER_SANITIZE_STRING);
+				$strReferer = $_SERVER['HTTP_REFERER'] ?? '';
+				if(!is_string($strReferer) || filter_var($strReferer, FILTER_VALIDATE_URL) === false) return;
 				$arrRefererInfo = parse_url($strReferer);
-				if($arrRefererInfo['host'] != "") {
-					$incomingOrigin = $arrRefererInfo['scheme'].'://'.$arrRefererInfo['host'];
-				}
+				$scheme = strtolower($arrRefererInfo['scheme'] ?? '');
+				if(empty($arrRefererInfo['host']) || !in_array($scheme, array('http', 'https'), true)) return;
+				$incomingOrigin = $scheme.'://'.$arrRefererInfo['host'];
 			}
+			if(!is_string($incomingOrigin) || $incomingOrigin === '') return;
 
 			foreach($arrAllowedDomains as $strAllowedDomain){
-				$arrDomainParts = parse_url($strAllowedDomain);
-				if($arrDomainParts['host'] != ""){
-					$pattern = '/^https?:\/\/([\w_-]+\.)*' . $arrDomainParts['host'] . '$/';
+				$allowedHost = parse_url($strAllowedDomain, PHP_URL_HOST);
+				if($allowedHost){
+					$pattern = '/^https?:\/\/([\w_-]+\.)*' . $allowedHost . '$/';
 
 					$allow = preg_match($pattern, $incomingOrigin);
 					if ($allow){

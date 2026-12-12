@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0]
+
+### Changed
+
+- Require PHP 8.3.0 or later.
+
+### Fixed
+
+- Give calendar feeds and single downloads stable event IDs and attach feed reminders to their raid events.
+- Validate the tooltip Referer fallback and escape the installer path check as UTF-8 before bootstrap.
+
 ## [2.3.40] - 2026-12-06
 
 ### Fixed

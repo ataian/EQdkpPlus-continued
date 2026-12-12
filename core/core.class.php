@@ -1291,8 +1291,8 @@ class core extends gen_class {
 			$this->pfh->check_cachefolder();
 
 			// check php-Version
-			if (phpversion() < VERSION_PHP_RQ){
-				$error_message[] = sprintf($this->user->lang('php_too_old'), phpversion(), VERSION_PHP_RQ);
+			if (version_compare(PHP_VERSION, VERSION_PHP_RQ, '<')){
+				$error_message[] = sprintf($this->user->lang('php_too_old'), PHP_VERSION, VERSION_PHP_RQ);
 			}
 
 			if (count($error_message) > 0){

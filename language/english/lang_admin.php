@@ -30,7 +30,7 @@ if (!defined('EQDKP_INC')) {
 //Source-Language: german
 
 $lang = array(
-	"php_warning" => 'The version of PHP on this server will probably no longer be supported by future versions of EQdkp Plus. You should update your PHP-Version at least to Version '.VERSION_PHP_REC.'. For any questions about updating your php version, please contact your hoster.',
+	"php_warning" => 'EQdkp Plus requires PHP '.VERSION_PHP_RQ.' or later. Please contact your hosting provider if you need help updating PHP.',
 	"manitempool_title" => 'Itempool Management',
 	"addevent_title" => 'Add an event',
 	"addnews_title" => 'Add a news',

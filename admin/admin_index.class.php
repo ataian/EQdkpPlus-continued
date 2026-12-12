@@ -358,7 +358,7 @@ class admin_index extends gen_class {
 			'SERVERINFO_CURL'			=> $this->get_curl_setting(1),
 			'SERVERINFO_FOPEN'		=> $this->check_PHP_Function('fopen',1),
 			'SERVERINFO_MYSQL'		=> 'Client ('.$this->db->client_version.')<br/>Server ('.$this->db->server_version.')',
-			'SERVERINFO_PHP'			=> (((phpversion() >= VERSION_PHP_RQ) ? '<span class="positive">' : '<span class="negative">').phpversion().'</span>'),
+			'SERVERINFO_PHP'			=> ((version_compare(PHP_VERSION, VERSION_PHP_RQ, '>=') ? '<span class="positive">' : '<span class="negative">').PHP_VERSION.'</span>'),
 
 			'NUMBER_OF_MEMBERS'		=> $total_members_,
 			'NUMBER_OF_RAIDS'			=> $total_raids,

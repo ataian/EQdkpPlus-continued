@@ -23,22 +23,6 @@ if ( !defined('EQDKP_INC') ){
 	die('Do not access this file directly.');
 }
 
-// Check for required PHP Version and quit exec if requirements are not reached
-if (!version_compare(phpversion(), '7.0.0', ">=")){
-	die('
-		<b>Your PHP Version is outdated!</b><br/><br/>
-		Your PHP Version is outdated and not longer maintained by the PHP project. The Version is end of life. If you are using these releases, you are strongly<br />
-		urged to upgrade to a current version, as using older versions may expose you to security vulnerabilities and bugs that have been<br />
-		fixed in more recent versions of PHP.<br />
-		You are able to check which versions are End of life on the <a href="http://php.net/eol.php" target="_blank">homepage of the PHP Project</a>.<br />
-		As Eqdkp-Plus is a modern Web Application and uses current technology, future versions will not be tested on unsupported PHP Versions and might <br />
-		not work on these PHP Versions. Please do not ask in the official <a href="http://eqdkp-plus.eu">EQdkp-Plus Forum</a> for a comparible release.<br />
-		Please Ask your Hoster or Admin to Upgrade to a recent Version of PHP. If the Hoster refuses to update, you should consider to change Hoster.<br />
-		Security should be worth the effort of a hoster change.<br /><br />
-		You need at least PHP 7.0.x running on your server! <br />
-	');
-}
-
 //eqdkp root path
 if ( !isset($eqdkp_root_path) ){
 	$eqdkp_root_path = './';
@@ -49,6 +33,11 @@ if ( !isset($eqdkp_root_path) ){
 @ini_set("default_charset", "UTF-8");
 
 include_once($eqdkp_root_path.'core/constants.php');
+if (version_compare(PHP_VERSION, VERSION_PHP_RQ, '<')){
+	die('<b>Your PHP Version is outdated!</b><br />Installed PHP version: '.PHP_VERSION
+		.'<br />Required PHP version: '.VERSION_PHP_RQ.' or later.');
+}
+
 include_once($eqdkp_root_path.'core/super_registry.class.php');
 include_once($eqdkp_root_path.'core/registry.class.php');
 include_once($eqdkp_root_path.'core/gen_class.class.php');
