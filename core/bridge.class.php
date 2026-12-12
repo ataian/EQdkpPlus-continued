@@ -103,9 +103,10 @@ class bridge extends gen_class {
 	 * @param boolean $boolSetAutoLogin
 	 * @param boolean $blnCreateUser
 	 * @param boolean $boolUsePassword
+	 * @param boolean $blnDiagnostic Verify SMF credentials and group without mapping or synchronization
 	 * @return boolean|array
 	 */
-	public function login($strUsername, $strPassword, $boolSetAutoLogin = false, $blnCreateUser = true, $boolUsePassword = true){
+	public function login($strUsername, $strPassword, $boolSetAutoLogin = false, $blnCreateUser = true, $boolUsePassword = true, $blnDiagnostic = false){
 		$this->arrPendingSmfLogin = array();
 		if (!$this->status || !$this->objBridge) return false;
 
@@ -146,6 +147,7 @@ class bridge extends gen_class {
 
 		// SMF defers its cookie until Portal authentication is complete.
 		$blnSmfLogin = $this->objBridge instanceof smf2_bridge;
+		if ($blnSmfLogin && $blnDiagnostic) return $boolUsePassword && $boolLoginResult;
 		if (!$blnSmfLogin){
 			$boolLoginResult = $this->objBridge->after_login(unsanitize($strUsername), unsanitize($strPassword), $boolSetAutoLogin, $arrUserdata, $boolLoginResult);
 			$this->pdl->log('login', 'Bridge callafter, Result: '.(($boolLoginResult) ? 'true' : 'false'));
@@ -224,9 +226,10 @@ class bridge extends gen_class {
 		// The legacy account getter collapses unreadable data and absent factors.
 		$objAccount = $this->db->prepare('SELECT auth_account FROM __users WHERE user_id=? AND user_active=1')->execute($intUserID);
 		$arrAccount = $objAccount ? $objAccount->fetchAssoc() : false;
-		$strAuthAccount = $arrAccount['auth_account'] ?? null;
-		if (!is_string($strAuthAccount)) return;
-		if ($strAuthAccount !== ''){
+		if (!is_array($arrAccount) || !array_key_exists('auth_account', $arrAccount)) return;
+		$strAuthAccount = $arrAccount['auth_account'];
+		if ($strAuthAccount !== null && $strAuthAccount !== ''){
+			if (!is_string($strAuthAccount)) return;
 			$strDecoded = $this->crypt->decrypt($strAuthAccount);
 			$arrAuthAccounts = is_serialized($strDecoded) ? @unserialize_noclasses($strDecoded) : false;
 			if (!is_array($arrAuthAccounts) || serialize($arrAuthAccounts) !== $strDecoded) return;

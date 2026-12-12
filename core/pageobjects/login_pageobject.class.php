@@ -164,8 +164,8 @@ class login_pageobject extends pageobject {
 	}
 
 	public function process_logout(){
-		if ($this->user->is_signedin()){
-			$this->user->logout();
+		if ($this->user->is_signedin() && !$this->user->logout()){
+			return message_die($this->user->lang('forum_logout_incomplete'), $this->user->lang('logout'), 'error');
 		}
 		redirect($this->controller_path_plain.$this->SID);
 	}

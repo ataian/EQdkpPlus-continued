@@ -629,13 +629,20 @@ class auth extends user {
 	* Attempt to log out a user
 	*/
 	public function logout() {
-		// A previously issued SMF cookie still needs cleanup after SSO is disabled.
-		if (!$this->lite_mode && ($this->config->get('cmsbridge_active') == 1
-			|| ($this->config->get('cmsbridge_type') === 'smf2' && $this->in->getEQdkpCookie('smf2_login') !== ''))){
-			$this->bridge->logout();
-		}
-
+		$blnSharedLogout = true;
 		if(!$this->lite_mode){
+			if ($this->config->get('cmsbridge_type') === 'smf2'){
+				// Previously issued logins still need cleanup when SSO or the bridge is disabled.
+				$strMarker = $this->in->getEQdkpCookie('smf2_login');
+				if ($strMarker !== ''){
+					require_once $this->root_path.'core/bridges/bridge_generic.class.php';
+					require_once $this->root_path.'core/bridges/smf2.bridge.class.php';
+					$blnSharedLogout = smf2_bridge::expire_owned_login((int)$this->data['user_id'], $strMarker);
+				}
+			} elseif ($this->config->get('cmsbridge_active') == 1){
+				$this->bridge->logout();
+			}
+
 			//Loginmethod logout
 			$arrAuthObjects = $this->get_login_objects();
 			foreach($arrAuthObjects as $strMethods => $objMethod){
@@ -647,6 +654,7 @@ class auth extends user {
 
 		//Destroy this session
 		$this->destroy();
+		return $blnSharedLogout;
 	}
 
 	public function get_available_loginmethods(){

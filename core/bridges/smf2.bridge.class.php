@@ -115,9 +115,11 @@ class smf2_bridge extends bridge_generic {
 		if (!is_string($strCurrentCookie)) return;
 		$arrCookie = $this->forum_cookie_data($strCurrentCookie);
 		$strPassword = hash_hmac('sha1', sha1($arrUserdata['passwd'].$arrUserdata['password_salt']), $authSecret);
-		$strPrevious = $this->ownership_entry($strCurrentCookie);
+		$strPrevious = self::ownership_entry($strCurrentCookie, $this->in->getEQdkpCookie('smf2_login'));
 		$blnOwned = $strPrevious !== ''
-			&& hash_equals($this->login_owner($intUserID, $cookiename, $strCurrentCookie), substr($strPrevious, 64));
+			&& hash_equals(self::login_owner($intUserID, $cookiename, $strCurrentCookie), substr($strPrevious, 64));
+		// Retire the obsolete shadowing cookie even when the native root cookie is kept.
+		setcookie($cookiename, '', time() - 3600, '/forum/');
 		if (!$blnOwned && $arrCookie && (int)$arrCookie[0] === (int)$arrUserdata['id'] && $arrCookie[2] > time()
 			&& hash_equals($strPassword, $arrCookie[1])) return;
 
@@ -125,18 +127,15 @@ class smf2_bridge extends bridge_generic {
 		$intExpires = time() + 2592000;
 		$intBrowserExpires = $boolRemember ? $intExpires : 0;
 		$strCookie = serialize(array((int)$arrUserdata['id'], $strPassword, $intExpires, 0));
-		$strMarker = $this->login_owner($intUserID, $cookiename, $strCookie);
+		$strMarker = hash('sha256', $strCookie).self::login_owner($intUserID, $cookiename, $strCookie);
 		$intOwnerExpires = $intBrowserExpires;
 		if ($strPrevious !== ''){
 			// Keep the proof for the currently presented cookie if the new Forum cookie cannot be queued.
-			$strMarker = hash('sha256', $strCookie).$strMarker;
 			$strMarker .= ':'.$strPrevious;
 			$intOwnerExpires = max($intOwnerExpires, (int)($arrCookie[2] ?? $intExpires));
 		}
 		if (!set_cookie('smf2_login', $strMarker, $intOwnerExpires)) return;
-		if (!setcookie($cookiename, $strCookie, $intBrowserExpires, '/')) return;
-		// Remove the former bridge cookie so it cannot shadow the native cookie.
-		setcookie($cookiename, '', time() - 3600, '/forum/');
+		setcookie($cookiename, $strCookie, $intBrowserExpires, '/');
 	}
 
 	private function forum_cookie_settings(){
@@ -161,10 +160,9 @@ class smf2_bridge extends bridge_generic {
 		return @unserialize_noclasses($strCookie);
 	}
 
-	private function ownership_entry($strCookie){
+	private static function ownership_entry($strCookie, $strMarker){
 		if ($strCookie === '') return '';
 		$strFingerprint = hash('sha256', $strCookie);
-		$strMarker = $this->in->getEQdkpCookie('smf2_login');
 		// Existing ownership markers are a single digest without a fingerprint.
 		if (preg_match('/\A[a-f0-9]{64}\z/', $strMarker)) return $strFingerprint.$strMarker;
 		foreach (explode(':', $strMarker, 2) as $strEntry){
@@ -173,20 +171,20 @@ class smf2_bridge extends bridge_generic {
 		return '';
 	}
 
-	private function login_owner($intUserID, $strCookieName, $strCookie){
+	private static function login_owner($intUserID, $strCookieName, $strCookie){
 		return hash_hmac('sha256', 'smf2-login:'.$intUserID.':'.$strCookieName.':'.$strCookie, registry::get_const('encryptionKey'));
 	}
 
-	public function logout() {
-		if ($this->in->getEQdkpCookie('smf2_login') === '') return true;
-		$intUserID = (int)$this->user->data['user_id'];
-		$arrSettings = $this->forum_cookie_settings();
-		if ($intUserID <= 0 || !$arrSettings) return false;
-		$cookiename = $arrSettings[0];
+	public static function expire_owned_login($intUserID, $strMarker) {
+		// The Portal marker proves ownership of bytes issued at the host-only root scope.
+		// Expiring those bytes in this browser does not need the Forum database.
+		$cookiename = registry::register('config')->get('cmsbridge_sso_cookiename');
+		if ($intUserID <= 0 || !is_string($cookiename) || $cookiename === '' || !registry::get_const('encryptionKey')) return false;
 		$strCookie = $_COOKIE[$cookiename] ?? '';
-		if (!is_string($strCookie) || $strCookie === '') return false;
-		$strOwner = $this->ownership_entry($strCookie);
-		if ($strOwner === '' || !hash_equals($this->login_owner($intUserID, $cookiename, $strCookie), substr($strOwner, 64))) return false;
+		if (!is_string($strCookie)) return false;
+		$strOwner = self::ownership_entry($strCookie, $strMarker);
+		if ($strOwner === '') return true;
+		if (!hash_equals(self::login_owner($intUserID, $cookiename, $strCookie), substr($strOwner, 64))) return false;
 		if (!setcookie($cookiename, '', time() - 3600, '/')) return false;
 		set_cookie('smf2_login', '', -1);
 		return true;

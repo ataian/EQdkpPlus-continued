@@ -79,7 +79,9 @@ class settings_pageobject extends pageobject {
 		$this->pdh->put('user', 'delete_user', array($this->user->id, 0));
 
 		//Logout
-		$this->user->logout();
+		if (!$this->user->logout()){
+			return message_die($this->user->lang('forum_logout_incomplete'), $this->user->lang('logout'), 'error');
+		}
 		redirect('', false, false, false);
 	}
 
