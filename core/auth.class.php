@@ -631,15 +631,14 @@ class auth extends user {
 	public function logout() {
 		$blnSharedLogout = true;
 		if(!$this->lite_mode){
-			if ($this->config->get('cmsbridge_type') === 'smf2'){
-				// Previously issued logins still need cleanup when SSO or the bridge is disabled.
-				$strMarker = $this->in->getEQdkpCookie('smf2_login');
-				if ($strMarker !== ''){
-					require_once $this->root_path.'core/bridges/bridge_generic.class.php';
-					require_once $this->root_path.'core/bridges/smf2.bridge.class.php';
-					$blnSharedLogout = smf2_bridge::expire_owned_login((int)$this->data['user_id'], $strMarker);
-				}
-			} elseif ($this->config->get('cmsbridge_active') == 1){
+			// Disabling the bridge can remove its type while a Portal-issued login is still active.
+			$strMarker = $this->in->getEQdkpCookie('smf2_login');
+			if ($strMarker !== ''){
+				require_once $this->root_path.'core/bridges/bridge_generic.class.php';
+				require_once $this->root_path.'core/bridges/smf2.bridge.class.php';
+				$blnSharedLogout = smf2_bridge::expire_owned_login((int)$this->data['user_id'], $strMarker);
+			}
+			if ($this->config->get('cmsbridge_type') !== 'smf2' && $this->config->get('cmsbridge_active') == 1){
 				$this->bridge->logout();
 			}
 
