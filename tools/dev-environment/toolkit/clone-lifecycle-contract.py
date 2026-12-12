@@ -179,7 +179,7 @@ if __name__ == "baseline_contract":
             baseline = self.baseline
             target = {"container": "a" * 64, "hostname": "a" * 12, "storage": ["4:1", "4:2"]}
             docker = Mock(return_value=b"")
-            baseline.update(verified_target=lambda _: target, docker=docker)
+            baseline.update(verified_target=lambda _: (target, True), docker=docker)
             baseline["sql"]("portaldb", data=b"-- synthetic archive marker\n", restoring=True)
             args, kwargs = docker.call_args
             self.assertEqual(args[:3], ("exec", "-i", target["container"]))
@@ -198,7 +198,7 @@ if __name__ == "baseline_contract":
             baseline = self.baseline
             original = {"container": "a" * 64, "storage": ["4:1", "4:2"]}
             baseline.update(private_json=lambda _: {"portaldb": original, "forumdb": {}},
-                            observe_target=lambda _: original | {"storage": ["4:1", "4:3"]})
+                            observe_target=lambda _, **kwargs: (original | {"storage": ["4:1", "4:3"]}, True))
             with self.assertRaisesRegex(ValueError, "storage identity changed"):
                 baseline["verified_target"]("portaldb")
 
@@ -218,7 +218,7 @@ if __name__ == "baseline_contract":
                     raise ValueError("storage drift")
 
                 baseline.update(STATE=state, verify_staged_web=Mock(), verify_targets=reject_storage,
-                                service_details=Mock(return_value=("a" * 64, {"State": {"Running": True}})), docker=docker)
+                                verify_retained_web=Mock(return_value=("a" * 64, True)), docker=docker)
                 with self.assertRaisesRegex(ValueError, "storage drift"):
                     baseline["restart"]()
                 self.assertFalse(ready.exists())
@@ -251,21 +251,153 @@ if __name__ == "baseline_contract":
                 (state / "provision-plan.json").touch()
                 observed = Mock(return_value=b"healthy\nhealthy\n")
                 release = Mock()
-                baseline.update(STATE=state, close_ingress=lambda: "ingress", verify_staged_web=Mock(),
-                                verify_targets=Mock(), verify_retained_web=lambda name: (name, False),
-                                peer_state=lambda: [], service_details=lambda name, **_: (name, {"State": {"Running": False}}),
+                admitted = {"portaldb": ("admitted-portal", False), "forumdb": ("admitted-forum", True)}
+                web = Mock(side_effect=lambda name: ("admitted-" + name, False))
+                baseline.update(STATE=state, verify_staged_web=Mock(),
+                                verify_targets=Mock(return_value=admitted), verify_retained_web=web,
+                                peer_state=lambda: [], service_details=Mock(side_effect=AssertionError("second lookup")),
                                 docker=observed, verify_networks=Mock(), verify_held_http=Mock(), release=release,
                                 verify_activation_receipt=Mock(), verify_provision=Mock())
+                (state / "runtime").mkdir()
                 baseline["restart"]()
-                self.assertEqual([call.args for call in observed.call_args_list if call.args[0] == "start"],
-                                 [("start", name) for name in ("portaldb", "forumdb", "app", "ingress")])
+                self.assertEqual([call.args for call in observed.call_args_list if call.args[0] != "inspect"], [
+                    ("start", "admitted-portal"), ("restart", "--time", "10", "admitted-forum"),
+                    ("start", "admitted-app"), ("start", "admitted-ingress"),
+                ])
+                self.assertEqual([call.args for call in web.call_args_list], [("ingress",), ("app",)])
                 self.assertEqual(baseline["verify_targets"].call_args_list[0].kwargs, {"allow_stopped": True})
                 release.assert_not_called()
                 baseline["verify_held_http"].assert_called_once()
                 (state / "provision-verified.json").touch()
                 baseline["restart"]()
-                baseline["verify_provision"].assert_called_once()
                 release.assert_called_once_with([], baseline["verify_provision"])
+                observed.reset_mock()
+                baseline["stop"]()
+                observed.assert_called_once_with("stop", "--time", "10", "admitted-forum")
+
+        def test_preserve_identity_across_portal_password_rehash(self):
+            baseline = self.baseline
+            names = ("SyntheticOne", "SyntheticTwo")
+            accounts = [
+                {"username": name, "password": f"synthetic-{idx}", "role": role, "smf_group": 7, "smf_salt": "salt"}
+                for idx, (name, role) in enumerate(zip(names, ("member", "raid-importer")))
+            ]
+            hashes = [hashlib.sha512((a["username"] + a["password"]).encode()).hexdigest() + ":" + a["username"]
+                      for a in accounts]
+            ids = [31, 32]
+            access = [[], ["a_raid_upd\tY", "a_raidlogimport_dkp\tY"]]
+
+            def read(db, query):
+                idx = next(i for i, name in enumerate(names) if baseline["literal"](name) in query)
+                if db == "forumdb":
+                    value = hashlib.sha1((names[idx].lower() + accounts[idx]["password"]).encode()).hexdigest()
+                    return [f"{41 + idx}\t{value}\t7\t1" + ("\tsalt" if "password_salt" in query else "")]
+                if query.startswith("SELECT u.user_id"):
+                    return [f"{ids[idx]}\t{hashes[idx]}\t3\t1\t1"] if ids[idx] else []
+                return access[idx]
+
+            def php_exec(*args, data):
+                self.assertEqual(args[:5], ("exec", "-i", "admitted-app", "php", "-r"))
+                return subprocess.run(["php", "-r", args[-1]], input=data, capture_output=True, check=True).stdout
+
+            baseline.update(sql=read, docker=php_exec, verify_retained_web=lambda _: ("admitted-app", True))
+            expected = baseline["team_records"](accounts)
+            legacy = hashes[0]
+            hashes[0] = subprocess.run(
+                ["php", "-r", "echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT);"],
+                input=accounts[0]["password"].encode(), capture_output=True, check=True,
+            ).stdout.decode()
+            self.assertEqual(baseline["team_records"](accounts), expected)
+            hashes[0] = legacy
+            ids[0] = 77
+            self.assertNotEqual(baseline["team_records"](accounts), expected)
+            ids[0] = 0
+            with self.assertRaisesRegex(ValueError, "disposable team records differ"):
+                baseline["team_records"](accounts)
+            ids[0] = 31
+            access[1] = []
+            with self.assertRaisesRegex(ValueError, "access"):
+                baseline["team_records"](accounts)
+            access[1] = ["a_raid_upd\tY", "a_raidlogimport_dkp\tY"]
+            hashes[0] = hashes[1]
+            with self.assertRaisesRegex(ValueError, "credential"):
+                baseline["team_records"](accounts)
+
+        def test_lint_source_requires_exact_staged_files(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                entry = root / "synthetic.php"
+                entry.write_text("<?php echo 1;")
+                digest = baseline["capture_digest"](root)
+                verify = baseline["verify_lint_source"]
+                verify(root, "a" * 40, digest)
+                entry.write_text("<?php echo 2;")
+                with self.assertRaisesRegex(ValueError, "staged lint source differs"):
+                    verify(root, "a" * 40, digest)
+                entry.unlink()
+                with self.assertRaisesRegex(ValueError, "staged lint source differs"):
+                    verify(root, "a" * 40, digest)
+
+        def test_provision_write_clears_only_after_settlement(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                pending = state / "provision-write-pending.json"
+
+                def execute(db, statement):
+                    self.assertTrue(pending.is_file())
+
+                baseline.update(STATE=state, operation_identity=lambda: {}, sql=execute)
+                baseline["provision_write"]("portaldb", "synthetic successful mutation")
+                self.assertFalse(pending.exists())
+                baseline["sql"] = Mock(side_effect=ValueError("synthetic connection interrupted"))
+                with self.assertRaisesRegex(ValueError, "connection interrupted"):
+                    baseline["provision_write"]("forumdb", "synthetic interrupted mutation")
+                self.assertTrue(pending.is_file())
+                with self.assertRaises(FileExistsError):
+                    baseline["provision_write"]("forumdb", "second synthetic mutation")
+                baseline["sql"].assert_called_once()
+
+        def test_interrupted_provision_refuses_another_mutation(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                (state / "credentials").mkdir()
+                (state / "provision-plan.json").touch()
+                (state / "provision-write-pending.json").touch()
+                ready = state / "runtime/ready"
+                ready.parent.mkdir()
+                ready.touch()
+                sql = Mock()
+                baseline.update(STATE=state, verify_activation_receipt=Mock(), verify_targets=Mock(),
+                                verify_networks=Mock(), verify_release_files=Mock(), peer_state=lambda: [],
+                                verify_held_http=Mock(), sql=sql,
+                                provision_accounts=Mock(side_effect=AssertionError("unsettled write was retried")))
+                with self.assertRaisesRegex(ValueError, "provisioning mutation has not settled"):
+                    baseline["provision"]()
+                sql.assert_not_called()
+                self.assertFalse(ready.exists())
+
+        def test_first_host_ingress_failure_withdraws_readiness(self):
+            baseline = self.baseline
+            with TemporaryDirectory() as directory:
+                state = Path(directory)
+                ready = state / "runtime/ready"
+                ready.parent.mkdir()
+                calls = []
+                def routes(request):
+                    calls.append(request)
+                    if request is baseline["guest_request"]:
+                        self.assertTrue(ready.is_file())
+                        raise ValueError("first host smoke failed")
+                baseline.update(STATE=state, verify_targets=Mock(), verify_networks=Mock(), verify_release_files=Mock(),
+                                verify_delivery=Mock(), verify_origin=Mock(), verify_held_http=Mock(), peer_state=lambda: [],
+                                smoke_routes=routes)
+                with self.assertRaisesRegex(ValueError, "first host smoke failed"):
+                    baseline["release"]([])
+                self.assertEqual(calls, [baseline["backend_guest_request"], baseline["guest_request"]])
+                self.assertFalse(ready.exists())
 
         def test_release_remains_held_on_backend_failure(self):
             baseline = self.baseline

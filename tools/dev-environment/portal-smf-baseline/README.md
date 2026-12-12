@@ -96,9 +96,11 @@ operator command via `systemd-run --user --quiet --pipe --wait --collect
 The staged `test` enters only the baseline admission branch of the existing
 clone contracts. It uses synthetic inputs and recorded calls, and starts a
 portless Apache fixture to check native listener scope and held ingress. The staged
-`check-controls` checks valid and invalid PHP syntax. The portless
-`check` prints the actual PHP version and SAPI, scans the read-only
-committed source, and reports scope, file counts and every failing path,
+`check-controls` checks valid and invalid PHP syntax. Both lint verbs
+verify the mounted source against the staged committed-tree digest at
+invocation and reject changes or missing files before printing lint results.
+The portless `check` prints the actual PHP version and SAPI, then reports
+scope, file counts and every failing path,
 returning nonzero if either scope fails. Runtime scope excludes
 `archived/` and `smf-themes/` (inactive Portal code and separate theme
 assets) and `tools/`. The second pass covers all tracked `*.php` under
@@ -171,7 +173,10 @@ also verifies mount identities and mounted config and source bytes,
 network membership, peer writable storage separation, delivery containment
 and native Portal/Forum startup with PHP 7.4.33.
 
-`activate` localizes the fresh origin while ingress is held.
+`activate` localizes the fresh origin while ingress is held. Each release
+passes backend smoke while held, then runs the first host-ingress smoke.
+If that smoke fails, the operator closes readiness again and reports the
+failure. Standalone `smoke` is read-only.
 `adapt-localhost` verifies the fresh localization and records the exact
 origin in `localhost-verified.json`. `provision` writes two disposable
 paired test accounts to the isolated databases and an owner-only
@@ -198,9 +203,11 @@ Restart first closes the gate and stops the owned ingress. It verifies
 enrolled container and mount identities and the database directory inodes.
 For stopped databases it checks the existing volume through a networkless,
 read-only mount. It starts or restarts only the enrolled containers. It
-verifies the disposable-account plan and completed records fingerprint in
-both databases before reopening. The handoff file is independent of that
-persistence check.
+verifies both paired account identities and required access against the
+checkpoint before reopening. Portal credentials can transition from the
+seeded format to a native hash. The running PHP 7.4 app verifies the saved
+disposable password against that hash. The handoff file is independent of
+the persistence check.
 
 Use `stop` with the same operator, state and image when a documented stop
 is authorized for this exact instance. It stops the verified services and
@@ -212,7 +219,12 @@ After interrupted activation or provisioning, `restart` recovers the
 verified runtime in held mode. Resume the indicated `activate` or
 `provision` on that same instance. Activation rechecks and finishes the
 local configuration. Provision uses the original private plan and verifies
-existing records before writing only missing records. If the completed
+existing records before writing only missing records. An in-flight
+`provision-write-pending.json` receipt is cleared only after the admitted
+SQL session reports successful completion. If it survives interruption,
+provisioning holds ingress and refuses another mutation. Preserve the
+receipt, state and logs for reconciliation of the original write, including
+the Forum member count, before authorizing any retry. If the completed
 provision fingerprint exists, `provision` verifies the saved records and
 can republish a missing handoff without provisioning again. Keep ingress
 held on missing enrollment or persistence evidence, protected input drift,

@@ -1,6 +1,18 @@
 #!/bin/sh
 set -eu
 
+python3 -B -E -c '
+import runpy
+import sys
+from pathlib import Path
+
+try:
+    runpy.run_path(sys.argv[1])["verify_lint_source"](Path("/opt/project-dev/source"), *sys.argv[2:])
+except (OSError, ValueError):
+    sys.exit("Staged lint source could not be verified against the selected committed tree.")
+' "$(dirname "$0")/baseline.py" "$1" "$2"
+shift 2
+
 lint() {
     root=$1
     shift

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import fcntl
 from html.parser import HTMLParser
 import hashlib
+import hmac
 import http.client
 import inspect
 from io import BytesIO
@@ -198,17 +199,18 @@ def observe_target(db, *, allow_stopped=False):
             "database storage identity unavailable")
     hostname = details["Config"]["Hostname"]
     require(hostname == container[:12], "database hostname differs from selected container")
-    return dict(container=container, hostname=hostname, storage=storage,
-                volume=dict(name=volume["Name"], mountpoint=volume["Mountpoint"],
-                            created=volume["CreatedAt"], driver=volume["Driver"]))
+    identity = dict(container=container, hostname=hostname, storage=storage,
+                    volume=dict(name=volume["Name"], mountpoint=volume["Mountpoint"],
+                                created=volume["CreatedAt"], driver=volume["Driver"]))
+    return identity, running
 
 
 def verified_target(db, *, allow_stopped=False):
     expected = private_json("db-admission.json")
     require(set(expected) == set(ARCHIVES), "database admission receipt differs")
-    target = observe_target(db, allow_stopped=True) if allow_stopped else observe_target(db)
-    require(target == expected[db], "selected database or storage identity changed")
-    return target
+    identity, running = observe_target(db, allow_stopped=allow_stopped)
+    require(identity == expected[db], "selected database or storage identity changed")
+    return identity, running
 
 
 def session_gate(db, hostname, *, restoring=False, empty=False):
@@ -225,7 +227,7 @@ def session_gate(db, hostname, *, restoring=False, empty=False):
 
 
 def sql(db, query=None, data=None, *, restoring=False):
-    target = verified_target(db)
+    target, _ = verified_target(db)
     gate = session_gate(db, target["hostname"], restoring=restoring, empty=restoring)
     client = "import.cnf" if restoring else "client.cnf"
     payload = (query.rstrip().removesuffix(";") + ";").encode() if query is not None else data
@@ -267,6 +269,13 @@ def capture_digest(root, exclude=()):
         require(not path.is_symlink() and path.is_file(), "input contains an unsupported file")
         digest.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def verify_lint_source(root, revision, digest):
+    require(re.fullmatch(r"[a-f0-9]{40}", revision) and re.fullmatch(r"[a-f0-9]{64}", digest),
+            "invalid lint source selection")
+    require(capture_digest(root) == digest, "staged lint source differs from the selected committed tree")
+    print(f"Committed lint source verified at {revision}.", flush=True)
 
 
 def read_archives():
@@ -319,7 +328,7 @@ def stage_launcher(selection, tooling):
     selection["operator_sha256"] = capture_digest(operator)
     selection["engine"] = hashlib.sha256((install / "dev.json").read_bytes()).hexdigest()
     prefix = "/opt/project-dev/operator/tools/dev-environment"
-    lint = ["/bin/sh", f"{prefix}/portal-smf-baseline/lint.sh"]
+    lint = ["/bin/sh", f"{prefix}/portal-smf-baseline/lint.sh", selection["revision"], selection["source_sha256"]]
     controls = ["python3", "-B", "-E", f"{prefix}/toolkit/clone-contract.py", "--baseline"]
     save(launcher / "dev.json", json.dumps(dict(
         engine=binding, services=[], cache_dir=str(cache),
@@ -603,7 +612,7 @@ def start_db():
     available_port()
     peers = peer_state()
     dc("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "--", *ARCHIVES)
-    targets = {db: observe_target(db) for db in ARCHIVES}
+    targets = {db: observe_target(db)[0] for db in ARCHIVES}
     require(peer_state() == peers, "peer ingress identity changed during database startup")
     publish(STATE / "db-admission.json", json.dumps(targets))
     print("Two isolated healthy databases admitted.", flush=True)
@@ -675,7 +684,7 @@ def restore_pair():
     require(sql("forumdb", "SELECT value FROM smf_settings WHERE variable='smfVersion'") == ["2.0.7"],
             "restored smfVersion pin differs")
     read_archives()
-    identities = {db: verified_target(db)["container"] for db in ARCHIVES}
+    identities = {db: verified_target(db)[0]["container"] for db in ARCHIVES}
     save(STATE / "pristine-verified.json", json.dumps(identities))
 
 
@@ -691,9 +700,12 @@ def set_portal(key, value, plugin="core"):
 def verify_targets(*, allow_stopped=False):
     identities = private_json("pristine-verified.json")
     require(set(identities) == set(ARCHIVES), "pristine restore receipt differs")
+    admitted = {}
     for db, identity in identities.items():
-        require(verified_target(db, allow_stopped=allow_stopped)["container"] == identity,
-                "restored DB identity changed")
+        target, running = verified_target(db, allow_stopped=allow_stopped)
+        require(target["container"] == identity, "restored DB identity changed")
+        admitted[db] = (target["container"], running)
+    return admitted
 
 
 def portal_origin_config(origin):
@@ -1095,19 +1107,67 @@ def provision_accounts():
 
 def team_records(accounts):
     records = []
+    rehashed = []
     for account in accounts:
-        selector = literal(account["username"])
-        portal = sql("portaldb", "SELECT u.user_id, u.user_password, g.group_id FROM eqdkp10_users u "
-                     "JOIN eqdkp10_groups_users g USING (user_id) WHERE u.username=" + selector)
-        forum = sql("forumdb", "SELECT id_member,passwd,id_group,is_activated FROM smf_members WHERE member_name=" + selector)
-        grants = sql("portaldb", "SELECT a.auth_id,a.auth_setting FROM eqdkp10_auth_users a "
-                     "JOIN eqdkp10_users u USING (user_id) WHERE u.username=" + selector + " ORDER BY a.auth_id")
+        name, password = account["username"], account["password"]
+        selector = literal(name)
+        portal = sql("portaldb", "SELECT u.user_id,u.user_password,g.group_id,u.user_active,u.user_email_confirmed "
+                     "FROM eqdkp10_users u JOIN eqdkp10_groups_users g USING (user_id) "
+                     "JOIN eqdkp10_groups_user d ON d.groups_user_id=g.group_id AND d.groups_user_default=1 "
+                     "WHERE BINARY u.username=" + selector)
+        forum = sql("forumdb", "SELECT id_member,passwd,id_group,is_activated,password_salt "
+                    "FROM smf_members WHERE BINARY member_name=" + selector)
+        grants = sql("portaldb", "SELECT o.auth_value,a.auth_setting FROM eqdkp10_auth_users a "
+                     "JOIN eqdkp10_users u USING (user_id) LEFT JOIN eqdkp10_auth_options o USING (auth_id) "
+                     "WHERE BINARY u.username=" + selector)
         require(len(portal) == len(forum) == 1, "disposable team records differ")
-        records.append([portal[0], forum[0], grants])
+        portal_id, portal_hash, portal_group, active, confirmed = portal[0].split("\t")
+        forum_id, forum_hash, group, activated, salt = forum[0].split("\t")
+        require(int(portal_group) > 2 and int(active) == 1 and int(confirmed) >= 0
+                and activated == "1" and group == str(account["smf_group"]),
+                "disposable team account access differs")
+        expected = ["a_raid_upd\tY", "a_raidlogimport_dkp\tY"] if account["role"] == "raid-importer" else []
+        require(sorted(grants) == expected, "disposable team importer access differs")
+        require(hmac.compare_digest(forum_hash, hashlib.sha1((name.lower() + password).encode()).hexdigest())
+                and salt == account["smf_salt"], "Forum disposable credential continuity differs")
+        legacy = hashlib.sha512((name + password).encode()).hexdigest() + ":" + name
+        if not hmac.compare_digest(portal_hash.encode(), legacy.encode()):
+            rehashed.append([password, portal_hash])
+        records.append([portal_id, portal_group, forum_id, group, expected])
+    if rehashed:
+        program = r"""
+        foreach (json_decode(stream_get_contents(STDIN), true) as [$password, $hash]) {
+            $algo = password_get_info($hash)['algoName'];
+            if (!in_array($algo, ['bcrypt', 'argon2i', 'argon2id'], true) || !password_verify($password, $hash)) {
+                echo '0';
+                exit;
+            }
+        }
+        echo '1';
+        """
+        app, running = verify_retained_web("app")
+        require(running, "admitted app is stopped")
+        require(docker("exec", "-i", app, "php", "-r", program, data=json.dumps(rehashed).encode()) == b"1",
+                "Portal disposable credential continuity differs")
     return hashlib.sha256(json.dumps(records).encode()).hexdigest()
 
 
+PROVISION_PENDING = "provision-write-pending.json"
+
+
+def verify_provision_settled():
+    require(not os.path.lexists(STATE / PROVISION_PENDING), "provisioning mutation has not settled")
+
+
+def provision_write(db, query):
+    pending = STATE / PROVISION_PENDING
+    publish(pending, json.dumps({"identity": operation_identity(), "database": db}))
+    sql(db, query)
+    pending.unlink()
+
+
 def verify_provision():
+    verify_provision_settled()
     expected = private_json("provision-verified.json")
     require(expected == {"identity": operation_identity(), "records": team_records(provision_accounts())},
             "disposable team records differ from the provision checkpoint")
@@ -1121,9 +1181,9 @@ def hold_gate():
 
 
 def close_ingress():
-    ingress, details = service_details("ingress", include_stopped=True)
     hold_gate()
-    if details["State"]["Running"]:
+    ingress, running = verify_retained_web("ingress")
+    if running:
         docker("stop", "--time", "10", ingress)
     return ingress
 
@@ -1148,13 +1208,12 @@ def verify_retained_web(service):
 def stop():
     close_ingress()
     verify_staged_web()
-    verify_targets(allow_stopped=True)
+    targets = verify_targets(allow_stopped=True)
     app, running = verify_retained_web("app")
     if running:
         docker("stop", "--time", "10", app)
-    for db in ARCHIVES:
-        container, details = service_details(db, include_stopped=True)
-        if details["State"]["Running"]:
+    for container, running in targets.values():
+        if running:
             docker("stop", "--time", "10", container)
     print("Owned baseline services stopped. Storage and receipts preserved.", flush=True)
 
@@ -1162,15 +1221,13 @@ def stop():
 def restart():
     ingress = close_ingress()
     verify_staged_web()
-    verify_targets(allow_stopped=True)
-    require(verify_retained_web("ingress")[0] == ingress, "retained ingress changed")
+    admitted = verify_targets(allow_stopped=True)
     app, app_running = verify_retained_web("app")
     peers = peer_state()
     targets = []
-    for db in ARCHIVES:
-        container, details = service_details(db, include_stopped=True)
+    for container, running in admitted.values():
         targets.append(container)
-        docker("restart", "--time", "10", container) if details["State"]["Running"] else docker("start", container)
+        docker("restart", "--time", "10", container) if running else docker("start", container)
     deadline = time.monotonic() + 90
     while docker("inspect", "--format", "{{.State.Health.Status}}", *targets).decode().splitlines() != [
         "healthy",
@@ -1182,7 +1239,6 @@ def restart():
     provisioned = (STATE / "provision-verified.json").exists()
     if provisioned:
         verify_activation_receipt()
-        verify_provision()
     docker("restart", "--time", "10", app) if app_running else docker("start", app)
     docker("start", ingress)
     if not provisioned:
@@ -1240,6 +1296,11 @@ def release(peers, finish=None):
     if finish is not None:
         finish()
     publish(ready, "verified\n", 0o444)
+    try:
+        smoke_routes(guest_request)
+    except BaseException:
+        hold_gate()
+        raise
 
 
 def smoke():
@@ -1322,6 +1383,7 @@ def provision():
     verify_release_files()
     peers = peer_state()
     hold_gate()
+    verify_provision_settled()
     verify_held_http()
     destination = STATE / "credentials/team-vault-handoff.json"
     verified = STATE / "provision-verified.json"
@@ -1360,7 +1422,7 @@ def provision():
             portal_hash = hashlib.sha512((name + password).encode()).hexdigest() + ":" + name
             forum_exists = sql("forumdb", "SELECT COUNT(*) FROM smf_members WHERE member_name=" + literal(name))
             if forum_exists == ["0"]:
-                sql("forumdb", "START TRANSACTION; INSERT INTO smf_members "
+                provision_write("forumdb", "START TRANSACTION; INSERT INTO smf_members "
                     "(member_name,real_name,passwd,password_salt,email_address,date_registered,is_activated,id_group,"
                     "buddy_list,message_labels,openid_uri,signature,ignore_boards) VALUES ("
                     f"{literal(name)},{literal(name)},{literal(smf_hash)},{literal(salt)},{literal(email)},"
@@ -1375,7 +1437,7 @@ def provision():
                 grants = (f"INSERT INTO eqdkp10_auth_users (user_id,auth_id,auth_setting) "
                           f"SELECT @new_user,auth_id,'Y' FROM eqdkp10_auth_options WHERE auth_value IN ({permissions});"
                           if is_importer else "")
-                sql("portaldb", "START TRANSACTION; INSERT INTO eqdkp10_users "
+                provision_write("portaldb", "START TRANSACTION; INSERT INTO eqdkp10_users "
                     "(username,user_password,user_email,auth_account,rules,exchange_key) VALUES "
                     f"({literal(name)},{literal(portal_hash)},'','',1,{literal(secrets.token_hex(16))});"
                     f"SET @new_user=LAST_INSERT_ID(); INSERT INTO eqdkp10_groups_users (group_id,user_id) VALUES "
