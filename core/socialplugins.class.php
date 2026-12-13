@@ -186,43 +186,6 @@ if (!class_exists("socialplugins")) {
 			return array('facebook' => $intShareCount);
 		}
 
-		private function count_google_plusone($urlToShare){
-			$intShareCount = 0;
-
-			$intCache = $this->getCache($urlToShare, 'gplus');
-
-			if ($intCache !== false){
-				$intShareCount = $intCache;
-			} else {
-				$url = "https://clients6.google.com/rpc?key=AIzaSyCKSbrvQasunBoV16zDH9R33D88CeLr9gQ";
-
-				$arrJson = array(
-					'method'		=> 'pos.plusones.get',
-					'id'			=> 'p',
-					'jsonrpc'		=> '2.0',
-					'key'			=> 'p',
-					'apiVersion'	=> 'v1',
-					'params'		=> array(
-						'nolog'   => 'true',
-						'id'      => $urlToShare,
-						'source'  => 'widget',
-						'userId'  => '@viewer',
-						'groupId' => '@self',
-					),
-				);
-
-				$objResult = $this->puf->post($url, json_encode($arrJson), 'application/json');
-				if ($objResult){
-					$arrResult = json_decode($objResult);
-					if (isset($arrResult->result->metadata->globalCounts->count)){
-						$intShareCount = intval($arrResult->result->metadata->globalCounts->count);
-					}
-				}
-				$this->addToCache($urlToShare, 'gplus', $intShareCount);
-			}
-			return array('gplus' => $intShareCount);
-		}
-
 		private function getCache($url, $service){
 			$this->loadCache();
 			if (!isset($this->cache[md5($url)]) && !isset($this->cache[md5($url)][$service])) return false;
